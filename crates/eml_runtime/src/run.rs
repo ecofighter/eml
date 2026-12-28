@@ -75,8 +75,9 @@ pub(crate) fn caller_stack() -> Result<(usize, usize), RuntimeError> {
 ///
 /// # Safety
 /// `loads`のどの`Image`も、表は呼び出しの間生きていて変わらず、どの`Str`もUTF-8を持つ。どの`DatumRow.slot`も、ほかの
-/// 誰も使わない書ける1語で、8にそろう。`DATUM_MASK`の行は、行そのものもその`items`の指す項目も、そのslotを読むコードが
-/// 動きうる間、動かず変わらない。呼び出しは、同じ`loads`のほかのrunと重ならない。
+/// 誰も使わない書ける1語で、8にそろう。`DATUM_MASK`の行は、行そのものもその`items`の指す項目も、そのslotを読むコードか、
+/// 読んだ語を使うコードが動きうる間、動かず変わらない (docs/spec/native.mdの「データ」)。
+/// 呼び出しは、同じ`loads`のほかのrunと重ならない。
 /// `entrances`のthunkと、それが呼ぶエントリ (`entries::<M>()`) は、どれもモード`M`のものである。
 /// `entrances.main.thunk`を`entrances.main.code`と`entrances.argv`で呼ぶことは、`loads`のためにコンパイルしたemlの
 /// コードへの正しい呼び出しであるか、そのコードの規則を守る代役を走らせる。`entrances.root_result`があれば、それを
@@ -512,9 +513,9 @@ fn stop_bit(error: &RuntimeError) -> Option<Stop> {
 ///
 /// # Safety
 /// `image`の表は呼び出しの間生きている。`data`の文字列は正しく、どのslotも`run`の求めるとおりの、ほかの誰も使わない
-/// 書ける1語である。`DATUM_MASK`の行は、行そのものもその`items`の指す項目も、そのslotを読むコードが動きうる間、動かず
-/// 変わらない。書く間にslotを読むコードはない。1回のrunでは、runごとに、そのrunのどのworkerのスレッドも始まる前に
-/// 走る。1つの`Image`のrunは重ならない (`run`の約束) ので、workerのスレッドを始めることが、書いたslotをそのスレッドに
+/// 書ける1語である。`DATUM_MASK`の行は、行そのものもその`items`の指す項目も、そのslotを読むコードか、読んだ語を使う
+/// コードが動きうる間、動かず変わらない (docs/spec/native.mdの「データ」)。書く間にslotを読むコードは
+/// ない。1回のrunでは、runごとに、そのrunのどのworkerのスレッドも始まる前に走る。1つの`Image`のrunは重ならない (`run`の約束) ので、workerのスレッドを始めることが、書いたslotをそのスレッドに
 /// 見せる。セッションでは読み込みごとに1回だけ、どのrunの外で走る (`Session::attach`の約束)。
 pub(crate) unsafe fn fill_data<M: Mode>(
     control: &Arc<Control>,

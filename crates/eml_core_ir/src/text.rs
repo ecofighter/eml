@@ -250,9 +250,7 @@ impl<'p> Printer<'p> {
 
     /// `mask`のない呼び出しには何も書かない。
     fn mask(&self, mask: Option<MaskRef>) -> String {
-        mask.map_or_else(String::new, |mask| {
-            format!("mask {} ", self.writer.mask(mask))
-        })
+        mask.map_or_else(String::new, |mask| format!("{} ", self.writer.mask(mask)))
     }
 }
 

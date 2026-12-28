@@ -81,8 +81,8 @@ fn static_closure<M: Mode>(heap: &mut Heap<M>, arity: u16, code: *const u8) -> W
 ///
 /// # Safety
 /// `row.kind`は`DATUM_EFFECT`、`DATUM_SIG`、`DATUM_MASK`のどれかである。`row.slot`は、ほかの誰も使わない書ける1語で、
-/// 8にそろう。`DATUM_MASK`では、`row`の指す行そのものもその`items`の指す項目も、このslotを読むコードが動きうる間、
-/// 動かず変わらない。
+/// 8にそろう。`DATUM_MASK`では、`row`の指す行そのものもその`items`の指す項目も、このslotを読むコードか、
+/// 読んだ語を使うコードが動きうる間、動かず変わらない (docs/spec/native.mdの「データ」)。
 pub(crate) unsafe fn write_raw(row: &DatumRow) {
     // SAFETY: 呼ぶ側の約束。slotは8にそろう書ける1語で、語もポインタも1語である
     unsafe {

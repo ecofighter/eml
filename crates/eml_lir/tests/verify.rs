@@ -3,8 +3,8 @@
 
 use eml_lir::text;
 use eml_lir::{
-    At, MaskRef, Prim, Program, Rhs, Stmt, StmtKind, verify, verify_flattened, verify_lowered,
-    verify_scopes,
+    At, MaskItem, MaskRef, Prim, Program, Rhs, Stmt, StmtKind, verify, verify_flattened,
+    verify_lowered, verify_scopes,
 };
 use eml_lir::{ScopeId, Source, SourceId, SourceKind, Span, VarId, verify_borrowed};
 
@@ -2931,7 +2931,7 @@ entry f
 yields fn f(s.0: tobj) -> tobj {
   let w.1: evv = prim evv_get()
   let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]
-  let m.4: evv = prim evv_mask[#0](w.1)
+  let m.4: evv = prim evv_mask(mask #0, w.1)
   let r.6: tobj = clause State.get(())
   return r.6
 }
@@ -3258,7 +3258,7 @@ fn an_evidence_names_a_known_effect() {
 fn an_evv_mask_names_known_effects_in_order() {
     let mask = |effects: &str| {
         format!(
-            "{STATE}{COUNTER}mask #0 = [{effects}]\n{ENTRY}fn f(w.0: evv) -> unit {{\n  let m.1: evv = prim evv_mask[#0](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
+            "{STATE}{COUNTER}mask #0 = [{effects}]\n{ENTRY}fn f(w.0: evv) -> unit {{\n  let m.1: evv = prim evv_mask(mask #0, w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
         )
     };
     assert_eq!(check_lowered(&mask("State*2, Counter")), Ok(()));
@@ -3278,10 +3278,13 @@ fn an_evv_mask_names_known_effects_in_order() {
     let mut program = read(&mask("State"));
     let StmtKind::Let {
         var: _,
-        rhs: Rhs::Prim(Prim::EvvMask(mask), _),
+        rhs: Rhs::Prim(Prim::EvvMask, args),
     } = &mut program.functions[1].blocks[0].stmts[0].kind
     else {
         panic!("not an evv_mask");
+    };
+    let eml_lir::Atom::Mask(mask) = &mut args[0] else {
+        panic!("not a mask");
     };
     *mask = program.masks.intern(Vec::new());
     assert_eq!(
@@ -3295,7 +3298,7 @@ fn an_evv_mask_names_known_effects_in_order() {
 fn an_evv_mask_names_each_effect_once() {
     assert_eq!(
         check_lowered(&format!(
-            "{STATE}mask #0 = [State, State@1]\nentry f\nfn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
+            "{STATE}mask #0 = [State, State@1]\nentry f\nfn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask(mask #0, w.0)\n  return m.1\n}}\n"
         )),
         Err(
             "the mask `[State, State@1]` is not in ascending effect order in `mask #0`".to_string()
@@ -3307,14 +3310,17 @@ fn an_evv_mask_names_each_effect_once() {
 #[test]
 fn an_evv_mask_item_skips_some_handler() {
     let mut program = read(&format!(
-        "{STATE}mask #0 = [State]\nentry f\nfn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
+        "{STATE}mask #0 = [State]\nentry f\nfn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask(mask #0, w.0)\n  return m.1\n}}\n"
     ));
     let StmtKind::Let {
         var: _,
-        rhs: Rhs::Prim(Prim::EvvMask(mask), _),
+        rhs: Rhs::Prim(Prim::EvvMask, args),
     } = &mut program.functions[0].blocks[0].stmts[0].kind
     else {
         panic!("not an evv_mask");
+    };
+    let eml_lir::Atom::Mask(mask) = &mut args[0] else {
+        panic!("not a mask");
     };
     let mut items = program.masks[*mask].to_vec();
     items[0].skip = 0;
@@ -3329,19 +3335,22 @@ fn an_evv_mask_item_skips_some_handler() {
 #[test]
 fn an_evv_mask_names_a_known_mask() {
     let mut program = read(&format!(
-        "{STATE}mask #0 = [State]\nentry f\nfn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask[#0](w.0)\n  return m.1\n}}\n"
+        "{STATE}mask #0 = [State]\nentry f\nfn f(w.0: tobj) -> tobj {{\n  let m.1: evv = prim evv_mask(mask #0, w.0)\n  return m.1\n}}\n"
     ));
     let StmtKind::Let {
         var: _,
-        rhs: Rhs::Prim(Prim::EvvMask(mask), _),
+        rhs: Rhs::Prim(Prim::EvvMask, args),
     } = &mut program.functions[0].blocks[0].stmts[0].kind
     else {
         panic!("not an evv_mask");
     };
+    let eml_lir::Atom::Mask(mask) = &mut args[0] else {
+        panic!("not a mask");
+    };
     *mask = MaskRef(1);
     assert_eq!(
         verify_lowered(&program).unwrap_err().message,
-        "`prim evv_mask[#1]` names a mask that is not in the mask table"
+        "unknown mask #1"
     );
 }
 
@@ -6230,4 +6239,319 @@ fn the_values_above_a_field_are_bounded() {
         verify(&program).map_err(|error| error.to_string()),
         Err(message)
     );
+}
+
+/// `mask`を取る関数と、`mask`を一様な引数より後に取る関数。`g`は試す関数である。
+fn mask_program(g: &str) -> String {
+    format!(
+        "\
+layout L {{ L(tobj) }}
+effect E {{ op(int) -> int }}
+mask #0 = [E]
+entry f
+{g}fn takes(m.0: mask, w.1: evv) -> unit {{
+  let r.2: evv = prim evv_mask(m.0, w.1)
+  decref w.1
+  let u.3: unit = prim evv_set(r.2)
+  return u.3
+}}
+uniform from 1 fn keeps(m.0: mask, x.1: tobj) -> tobj {{
+  return x.1
+}}
+fn late(x.0: tobj, m.1: mask) -> tobj {{
+  return x.0
+}}
+fn f() -> unit {{
+  return ()
+}}
+"
+    )
+}
+
+/// `mask`の語は、表の行を指す定数だけから生まれ、関数の引数、ブロックの引数、捕獲だけを通る。ほかの出どころを許すと、
+/// `evv_mask`が確かめずに読む番地を作れる (docs/spec/lir.mdの「値の表現」)。
+#[test]
+fn a_mask_comes_only_from_its_constant() {
+    let body = |params: &str, lines: &str| {
+        check(&mask_program(&format!(
+            "fn g({params}) -> unit {{\n{lines}  return ()\n}}\n"
+        )))
+    };
+    let jump = |value: &str| {
+        check(&mask_program(&format!(
+            "fn g(w.1: evv) -> unit {{\n  jump b1({value})\nb1(m.2: mask):\n  tail call takes(m.2, w.1)\n}}\n"
+        )))
+    };
+    assert_eq!(jump("mask #0"), Ok(()));
+    for (params, line) in [
+        ("w.0: evv", "let r.1: unit = call takes(mask #0, w.0)"),
+        ("", "let c.0: tobj = closure keeps(mask #0)\n  decref c.0"),
+    ] {
+        assert_eq!(body(params, &format!("  {line}\n")), Ok(()), "{line}");
+    }
+    for rhs in [
+        "unbox x.0",
+        "box 1",
+        "extern \"core.Prelude.Num Int.+\"(1, 2)",
+        "call f()",
+        "apply x.0(1)",
+        "closure keeps(mask #0)",
+        "clause E.op(1)",
+        "con L #0(x.0)",
+        "drop x.0",
+        "prim dummy()",
+        "prim evv_get()",
+        "prim yield_cont_take()",
+        "const \"a\"",
+    ] {
+        assert_eq!(
+            body("x.0: tobj", &format!("  let m.1: mask = {rhs}\n")),
+            Err(
+                "`m.1` is mask, but it is not bound by a primitive that returns mask in `g`".into()
+            ),
+            "{rhs}"
+        );
+    }
+    for (params, line, message) in [
+        (
+            "w.0: evv",
+            "let r.1: evv = prim evv_mask(7, w.0)",
+            "argument 0 of `prim evv_mask` is 7, but the primitive takes mask",
+        ),
+        (
+            "w.0: evv, v.1: evv",
+            "let r.2: evv = prim evv_mask(v.1, w.0)",
+            "argument 0 of `prim evv_mask` is `v.1` (evv), but the primitive takes mask",
+        ),
+        (
+            "w.0: evv",
+            "let r.1: unit = call takes(&f, w.0)",
+            "argument 0 of `takes` is &f, but the function takes mask",
+        ),
+        (
+            "w.0: evv, x.1: tobj",
+            "let r.2: unit = call takes(x.1, w.0)",
+            "argument 0 of `takes` is `x.1` (tobj), but the function takes mask",
+        ),
+        (
+            "",
+            "let d.0: obj = con L #0(&takes)\n  decref d.0",
+            "`takes` is used as a value with 0 captures, but its later parameters and its result are not all uniform",
+        ),
+        (
+            "x.0: tobj",
+            "let c.1: tobj = closure late(x.0)\n  decref c.1",
+            "`late` is used as a value with 1 captures, but its later parameters and its result are not all uniform",
+        ),
+        (
+            "",
+            "let c.0: tobj = closure keeps(7)",
+            "argument 0 of a closure of `keeps` is 7, but the function takes mask",
+        ),
+        (
+            "m.0: mask",
+            "let r.1: tobj = apply m.0(1)",
+            "the callee of an apply is `m.0` (mask), but an apply takes tobj",
+        ),
+        (
+            "m.0: mask, c.1: tobj",
+            "let r.2: tobj = apply c.1(m.0)",
+            "argument 0 of an apply is `m.0` (mask), but an apply takes tobj",
+        ),
+        (
+            "m.0: mask",
+            "let d.1: obj = con L #0(m.0)",
+            "argument 0 of a con of `L` #0 is `m.0` (mask), but the layout has tobj",
+        ),
+        (
+            "m.0: mask",
+            "let b.1: tobj = box m.0",
+            "`m.0` (mask) is boxed, but only int, float and enum values and Int and Float constants can be",
+        ),
+        (
+            "m.0: mask",
+            "dup m.0",
+            "`m.0` is duplicated but is not reference counted",
+        ),
+        (
+            "m.0: mask",
+            "decref m.0",
+            "`m.0` is released but is not reference counted",
+        ),
+    ] {
+        assert_eq!(
+            body(params, &format!("  {line}\n")),
+            Err(format!("{message} in `g`")),
+            "{line}"
+        );
+    }
+    assert_eq!(
+        jump("7"),
+        Err("a jump to b1 passes 7 to `m.1` (mask) in `g`".into())
+    );
+    for (g, message) in [
+        (
+            "fn g(m.0: mask) -> mask {\n  return m.0\n}\n",
+            "the function returns mask",
+        ),
+        (
+            "fn g(m.0: mask) -> tobj {\n  return m.0\n}\n",
+            "`m.0` (mask) is returned from a function that returns tobj",
+        ),
+        (
+            "fn g(x.0: obj) -> unit {\n  switch x.0 L { #0(m.1: mask) -> b1 }\nb1:\n  return ()\n}\n",
+            "field 0 of `L` #0 is `m.1` (mask), but the layout has tobj",
+        ),
+        (
+            "fn g(x.0: obj) -> unit {\n  unpack x.0 L #0(m.1: mask)\n  return ()\n}\n",
+            "field 0 of `L` #0 is `m.1` (mask), but the layout has tobj",
+        ),
+        (
+            "fn g() -> unit {\n  let (n.0: int, m.1: mask) = call two()\n  return ()\n}\nfn two() -> (int, tobj) {\n  return (1, ())\n}\n",
+            "`m.1` is mask, but it is not bound by a primitive that returns mask",
+        ),
+    ] {
+        assert_eq!(check(&mask_program(g)), Err(format!("{message} in `g`")));
+    }
+    // boxの挿入より前の段は、戻らない束縛をどの値の位置にも通すが、`mask`の位置には通さない
+    let never = |repr: &str| {
+        check_lowered(&format!(
+            "effect Fail {{ never fail(unit) -> never }}\nentry f\nfn f() -> unit {{\n  let x.0: obj = clause Fail.fail(())\n  jump b1(x.0)\nb1(m.1: {repr}):\n  return ()\n}}\n"
+        ))
+    };
+    assert_eq!(never("int"), Ok(()));
+    assert_eq!(
+        never("mask"),
+        Err("a jump to b1 passes `x.0` (obj) to `m.1` (mask) in `f`".into())
+    );
+}
+
+/// 配置と操作は`mask`を持たず、`mask`の表の項目は、どの関数も使わなくても確かめる (docs/spec/lir.mdの「verifier」)。
+#[test]
+fn a_mask_is_in_no_declaration_and_every_table_entry_is_checked() {
+    let whole = |head: &str| {
+        check(&format!(
+            "{head}entry f\nfn f() -> unit {{\n  return ()\n}}\n"
+        ))
+    };
+    let table = |items: &str| {
+        whole(&format!(
+            "effect E {{ op(int) -> int }}\neffect F {{ op(int) -> int }}\nmask #0 = [{items}]\n"
+        ))
+    };
+    assert_eq!(table("E, F@1*2"), Ok(()));
+    for (result, message) in [
+        (
+            whole("layout L { L(mask) }\n"),
+            "the layout `L` has a field of mask in `L`",
+        ),
+        (
+            check("layout S { S(tobj) }\nentry f\nfn f(x.0: S{mask}) -> unit {\n  return ()\n}\n"),
+            "the struct shape of `S` has a leaf of mask in `S`",
+        ),
+        (
+            whole("effect G { op(mask) -> int }\n"),
+            "the operation `G.op` takes mask in `G`",
+        ),
+        (
+            whole("effect G { op(int) -> mask }\n"),
+            "the operation `G.op` returns mask in `G`",
+        ),
+        (
+            table("#7"),
+            "the mask `[#7]` names effect 7, which is not in the effect table in `mask #0`",
+        ),
+        (
+            table("F, E"),
+            "the mask `[F, E]` is not in ascending effect order in `mask #0`",
+        ),
+        (
+            table("E, E@1"),
+            "the mask `[E, E@1]` is not in ascending effect order in `mask #0`",
+        ),
+    ] {
+        assert_eq!(result, Err(message.into()));
+    }
+    // 次の2つはテキストに書けないので、読んだ後に表へ入れる
+    let interned = |items: Vec<MaskItem>| {
+        let mut program =
+            read("effect E { op(int) -> int }\nentry f\nfn f() -> unit {\n  return ()\n}\n");
+        program.masks.intern(items);
+        verify(&program).map_err(|error| error.to_string())
+    };
+    let item = |skip| MaskItem {
+        effect: 0,
+        keep: 0,
+        skip,
+    };
+    assert_eq!(interned(vec![item(1)]), Ok(()));
+    assert_eq!(
+        interned(Vec::new()),
+        Err("the mask `[]` masks no effect in `mask #0`".into())
+    );
+    assert_eq!(
+        interned(vec![item(0)]),
+        Err("the mask `[E*0]` has an item that skips no handler in `mask #0`".into())
+    );
+}
+
+/// 節の関数は、捕獲にも、evidenceの位置にも、操作の引数の位置にも`mask`を取らない。実行系は節に一様な捕獲と操作の引数を
+/// 渡すので、`mask`の引数は番地でない語を受ける (docs/spec/lir.mdの「エントリの関数の印」)。
+#[test]
+fn a_clause_parameter_is_not_a_mask() {
+    let clause = |params: &str, body: &str| {
+        check(&format!(
+            "{COUNTER}{ENTRY}internal clause Counter.put fn g({params}) -> unit {{\n{body}  return ()\n}}\n"
+        ))
+    };
+    assert_eq!(
+        clause(
+            "c.0: tobj, e.1: cev, n.2: int",
+            "  decref c.0\n  decref e.1\n"
+        ),
+        Ok(())
+    );
+    for (params, body, index) in [
+        ("m.0: mask, e.1: cev, n.2: int", "  decref e.1\n", 0),
+        ("e.0: cev, m.1: mask", "  decref e.0\n", 1),
+        ("m.0: mask, n.1: int", "", 0),
+    ] {
+        assert_eq!(
+            clause(params, body),
+            Err(format!(
+                "`g` is a clause of `Counter.put`, but its parameter {index} is mask in `g`"
+            )),
+            "{params}"
+        );
+    }
+}
+
+/// 実行系が入る関数は`mask`を取らない。実行系は引数に値の語だけを渡す (docs/spec/lir.mdの「verifier」)。
+#[test]
+fn an_entered_function_takes_no_mask() {
+    let entered = |name: &str, param: &str| {
+        let entry = if name == "entry$main" { "" } else { ENTRY };
+        let head = if entry.is_empty() {
+            "entry entry$main\n"
+        } else {
+            ""
+        };
+        check(&format!(
+            "{head}{entry}fn {name}({param}) -> unit {{\n  return ()\n}}\n"
+        ))
+    };
+    let names = eml_extern::RuntimeEntry::ALL
+        .iter()
+        .map(|entry| entry.name());
+    for name in names.chain(["entry$main"]) {
+        assert_eq!(entered(name, "n.0: int"), Ok(()), "{name}");
+        assert_eq!(
+            entered(name, "m.0: mask"),
+            Err(format!(
+                "`{name}` is entered by the run time, but its parameter 0 is mask in `{name}`"
+            ))
+        );
+    }
+    // ほかの関数は`mask`を取れる
+    assert_eq!(entered("g", "m.0: mask"), Ok(()));
 }

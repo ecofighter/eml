@@ -58,10 +58,11 @@ crate::entries::table! {
     ///
     /// # Safety
     /// `Ctx::evv_mask`の前提を守っている (docs/spec/object-model.mdの「基本操作の契約」)。加えて、`mask`は
-    /// `DATUM_MASK`の行の`items`を指す。その行も`items`の指す項目も、そのslotを読むコードが動きうる間、動かず変わらない
-    /// (docs/spec/native.mdの「データ」)。
+    /// `DATUM_MASK`の行の`items`を指す。その行も`items`の指す項目も、そのslotを読むコードか、読んだ語を使うコードが
+    /// 動きうる間、動かず変わらない (docs/spec/native.mdの「データ」)。
     pub(crate) shim[Service] fn evv_mask(ctx, mask: mask, w: evv) -> evv {
-        // SAFETY: 呼ぶ側の約束。この呼び出しはslotを読んだコードから来るので、行も項目も呼び出しの間生きている
+        // SAFETY: 呼ぶ側の約束。`mask`は、呼ぶコードがslotから読んだか、クロージャや継続から受けた語である。どちらでも、
+        // 呼ぶコードは語を使うコードなので、行も項目も呼び出しの間生きている
         let items = unsafe { (*mask.cast::<Slice<MaskRow>>()).as_slice() };
         // SAFETY: 呼ぶ側の約束
         unsafe { ctx.evv_mask(items, w) }

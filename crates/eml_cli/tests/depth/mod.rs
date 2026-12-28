@@ -113,6 +113,35 @@ mod small {
     shapes::each_flat!(case);
 }
 
+/// 広いrowの下の、`mask`つきの呼び出しのIRのテキストは、大きさに比例する。使いごとに項目を書くと、項目の数と使いの数の積で
+/// 伸びる(docs/spec/lir.mdの「正規形」)。定数の分を除くために、大きさを倍にしたときの増分の比を見る。2乗なら比は4に近づく。
+/// 番号の桁が増える分、比は2を少し超える。
+#[test]
+fn the_text_of_masked_calls_grows_with_the_program() {
+    let text = |n: usize| {
+        let files = flat::wide_row_live(n);
+        let dir = write_files(&format!("depth::masked_text_{n}"), &files);
+        let entry = package::for_entry(&dir.join("main.em"), None).expect("the entry loads");
+        let session = Session::load(&entry.request(&files[0].1), &entry.source());
+        let core = session.dump_core(eml_core_ir::Pass::Evidence).0;
+        let lir = session.dump_lir(eml_lir::Pass::Reuse).0;
+        let _ = fs::remove_dir_all(dir);
+        [
+            core.expect("no errors").len(),
+            lir.expect("no errors").len(),
+        ]
+    };
+    let sizes = [64, 128, 256].map(text);
+    for (i, ir) in ["Core IR", "LIR"].into_iter().enumerate() {
+        let [small, middle, large] = sizes.map(|size| size[i]);
+        let ratio = (large - middle) as f64 / (middle - small) as f64;
+        assert!(
+            ratio < 2.2,
+            "{ir}: {small}, {middle}, {large} bytes ({ratio:.2})"
+        );
+    }
+}
+
 /// 平らな形ごとの、releaseで流す守りの大きさの場合。
 mod guard {
     use super::*;

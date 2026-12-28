@@ -10,8 +10,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::syntax::{REPRS, layout_text, mask_text, operation_text, prim_text, repr_text};
 use crate::{
-    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, Fields, FnIdx, Immediates, Layout,
-    LayoutCtor, LayoutId, Mark, MaskItem, Masks, OpRet, Prim, Repr, StructId, StructShape, Structs,
+    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, Fields, FnIdx, Layout, LayoutCtor,
+    LayoutId, Mark, MaskItem, MaskRef, Masks, OpRet, Prim, Repr, StructId, StructShape, Structs,
     VarId, VarInfo, VerifyError,
 };
 
@@ -136,7 +136,7 @@ pub fn clause_function<'v>(
 }
 
 /// 配置のフィールド、構造体の葉、操作の引数と結果、Cの関数の行、関数の結果はどれも文脈のReprを持たず、ランタイムが入る
-/// 関数は文脈のReprを受けない。文脈のReprはランタイムが持つ物体の役を名指し、それは値の中に置かれず、操作やexternのABI
+/// 関数は文脈のReprを受けない。文脈のReprの値は基本操作だけが作って使い、値の中に置かれず、操作やexternのABI
 /// を越えないためである (docs/spec/lir.mdの「verifier」)。`functions`は、関数ごとの名前、引数のRepr、結果のRepr、ランタ
 /// イムがその関数に入るか (プログラムのエントリと`RuntimeEntry::ALL`の関数) を与える。静的なexternの行は、`eml_extern`
 /// のテストがこの規則に結び付ける。
@@ -690,11 +690,14 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    /// クロージャは実行中のevidence、節、リストを捕獲しない。捕獲できるのは退いたevidenceだけである (
-    /// docs/spec/lir.mdの「verifier」)。
+    /// クロージャは実行中のevidence、節、リストを捕獲しない。文脈のReprで捕獲できるのは、退いたevidenceと
+    /// `mask`だけである (docs/spec/lir.mdの「verifier」)。
     pub fn context_captures(&self, target: FnIdx, args: &[Atom]) -> Result<(), String> {
         let captured = args.iter().find_map(|&arg| match arg {
-            Atom::Var(var) if self.repr(var).is_context() && self.repr(var) != Repr::Rev => {
+            Atom::Var(var)
+                if self.repr(var).is_context()
+                    && !matches!(self.repr(var), Repr::Rev | Repr::Mask) =>
+            {
                 Some(var)
             }
             _ => None,
@@ -707,6 +710,14 @@ impl<'a> Context<'a> {
                 self.repr(var).name()
             )),
             None => Ok(()),
+        }
+    }
+
+    /// `mask`の値は表にある`mask`を指す。項目は`masks`が確かめた。
+    pub fn known_mask(&self, mask: MaskRef) -> Result<(), String> {
+        match self.tables.masks.get(mask) {
+            Some(_) => Ok(()),
+            None => Err(format!("unknown mask #{}", mask.0)),
         }
     }
 
@@ -778,8 +789,8 @@ impl<'a> Context<'a> {
     /// `evidence E(state, outer) [entries]`の、境界によらない検査。エントリはエフェクトの操作ごとに1つで、操作の順に
     /// 並ぶ。エントリiは`clause E.i`の印を持つ関数で、「引数の数 - 1 - 操作の引数の数」個を
     /// ちょうど捕まえる。節の呼び出しはエントリを確かめずに読み、操作のシグネチャで呼ぶので、エントリはevidenceを作る所で
-    /// 決める。`rev`のほかの文脈のReprを捕まえるエントリはない。束縛、状態、外側のリスト、捕獲のReprと印は、呼ぶ側が
-    /// 境界の段で比べる (docs/spec/lir.mdの「verifier」)。
+    /// 決める。`rev`と`mask`のほかの文脈のReprを捕まえるエントリはない。束縛、状態、外側のリスト、捕獲のReprと印は、
+    /// 呼ぶ側が境界の段で比べる (docs/spec/lir.mdの「verifier」)。
     pub fn check_evidence(
         &self,
         effect: u32,
@@ -1019,7 +1030,12 @@ impl<'a> Context<'a> {
             Atom::Var(var) => {
                 self.never[var.0 as usize] || Mark::passes_to(self.mark(var), expected)
             }
-            Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) | Atom::Fn(_) => true,
+            Atom::Int(_)
+            | Atom::Float(_)
+            | Atom::Unit
+            | Atom::Tag(_)
+            | Atom::Fn(_)
+            | Atom::Mask(_) => true,
         }
     }
 
@@ -1455,9 +1471,12 @@ impl<'a> Context<'a> {
                 self.repr(var).name()
             )),
             Atom::Var(_) => Ok(()),
-            Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) | Atom::Fn(_) => {
-                Err("a switch on a constant binds fields".to_string())
-            }
+            Atom::Int(_)
+            | Atom::Float(_)
+            | Atom::Unit
+            | Atom::Tag(_)
+            | Atom::Fn(_)
+            | Atom::Mask(_) => Err("a switch on a constant binds fields".to_string()),
         }
     }
 
@@ -1579,21 +1598,13 @@ impl<'a> Context<'a> {
         ))
     }
 
-    /// 根の基本操作はtranslateが、ほかの基本操作はEPが作る。`evv_mask`の番号は`mask`の表にあり(項目は`masks`が
-    /// 確かめる)、引数の数は表の行と同じである。根の番号は表を持たないので確かめない。
+    /// 根の基本操作はtranslateが、ほかの基本操作はEPが作る。引数の数は表の行と同じである。根の番号は表を持たないので
+    /// 確かめない。
+    ///
     /// 範囲の段と所有の段では、引数と結果を直接の呼び出しと同じく互換の位置として比べる(docs/spec/lir.mdの「基本操作」)。
     pub fn check_prim(&self, var: VarId, prim: &Prim, args: &[Atom]) -> Result<(), String> {
         let row = prim.row();
-        // 項目の列を書くので、誤りの文を作るときにだけ呼ぶ
-        let name = || prim_text(self.tables.effects, self.tables.masks, prim);
-        if let Immediates::Mask(mask) = prim.immediates()
-            && self.tables.masks.get(mask).is_none()
-        {
-            return Err(format!(
-                "`prim {}` names a mask that is not in the mask table",
-                name()
-            ));
-        }
+        let name = || prim_text(prim);
         if args.len() != row.params.len() {
             return Err(format!(
                 "`prim {}` takes {} arguments but is given {}",
@@ -1766,6 +1777,10 @@ impl<'a> Context<'a> {
             Atom::Fn(target) => match self.tables.functions.get(target.0 as usize) {
                 Some(function) => format!("&{}", function.name),
                 None => format!("&#{}", target.0),
+            },
+            Atom::Mask(mask) => match self.tables.masks.get(mask) {
+                Some(items) => format!("mask [{}]", mask_text(self.tables.effects, items)),
+                None => format!("mask #{}", mask.0),
             },
         }
     }

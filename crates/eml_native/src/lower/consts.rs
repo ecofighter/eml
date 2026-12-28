@@ -30,7 +30,7 @@ pub enum Datum {
     /// エフェクトのマシンの番号。値は`Program.effects`でのエフェクトの添字を持ち、slotはそのマシンの番号を持つ
     /// (docs/spec/native.mdの「エフェクト」)。
     Effect(u32),
-    /// `evv_mask`の項目の行の番地。値は`Program.masks`の番号を持ち、slotは`Image`の行の`items`の番地を持つ
+    /// `mask`の項目の行の番地。値は`Program.masks`の番号を持ち、slotは`Image`の行の`items`の番地を持つ
     /// (docs/spec/native.mdの「エフェクト」)。
     Mask(MaskRef),
     /// `sig_word`が書けないエントリの署名に、ホストが与える語 (docs/spec/native.mdの「`Image`」)。
@@ -75,7 +75,8 @@ impl Datum {
         }
     }
 
-    /// データの物のバイト数。1語か、`keep`のバイトを8バイトの倍数に切り上げた数である。`keep`は1語以上なので、走査する語のない`release`にもnullでないアドレスを渡せる。
+    /// データの物のバイト数。1語か、`keep`のバイトを8バイトの倍数に切り上げた数である。`keep`は1語以上
+    /// なので、走査する語のない`release`にもnullでないアドレスを渡せる。
     pub fn bytes(&self) -> usize {
         match self {
             Datum::Keep(keep) => keep.len().div_ceil(8).max(1) * 8,

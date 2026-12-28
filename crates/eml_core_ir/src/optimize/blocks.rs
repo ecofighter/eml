@@ -73,7 +73,7 @@ pub(crate) fn constant_target(term: &Term) -> Option<BlockId> {
         Atom::Tag(tag) => CasePattern::Tag(tag),
         Atom::Int(value) => CasePattern::Int(value),
         // `float` の値で分ける `switch` はない
-        Atom::Var(_) | Atom::Float(_) | Atom::Unit | Atom::Fn(_) => return None,
+        Atom::Var(_) | Atom::Float(_) | Atom::Unit | Atom::Fn(_) | Atom::Mask(_) => return None,
     };
     let matched = cases.iter().find(|case| case.patterns.contains(&pattern));
     debug_assert!(

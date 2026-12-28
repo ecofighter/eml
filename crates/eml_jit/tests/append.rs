@@ -798,7 +798,7 @@ fn second() -> unit {
 /// `mask #0`で`A`と`B`を隠す。
 const MASKED: &str = "\
 fn masked(w.0: evv) -> unit {
-  let m.1: evv = prim evv_mask[#0](w.0)
+  let m.1: evv = prim evv_mask(mask #0, w.0)
   decref w.0
   let u.2: unit = prim evv_set(m.1)
   return u.2

@@ -427,7 +427,7 @@ impl<M: Module> FnLower<'_, '_, M> {
                     repr => unreachable!("a box of `{repr:?}` does not pass the verifier"),
                 }
             }
-            Atom::Unit | Atom::Fn(_) => {
+            Atom::Unit | Atom::Fn(_) | Atom::Mask(_) => {
                 unreachable!("a box of {atom:?} does not pass the verifier")
             }
         };

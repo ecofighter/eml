@@ -11,10 +11,9 @@ mod tests;
 
 use crate::{Call, CoreFn, Program, Rhs, TermKind};
 use eml_lir::{
-    Atom, BlockId, Case, CasePattern, EP_COMPOSE, EP_ID, EP_PROMPT, EP_RESUME, EP_REWIND,
-    FloatBits, FnIdx, Mark, MaskRef, Prim, Repr, SourceId, VarId, VarInfo,
+    Atom, BlockId, Case, CasePattern, EP_COMPOSE, EP_ID, EP_MASK, EP_PROMPT, EP_RESUME, EP_REWIND,
+    FloatBits, FnIdx, Mark, Prim, Repr, SourceId, VarId, VarInfo,
 };
-use rustc_hash::FxHashMap;
 
 use split::split;
 
@@ -44,7 +43,7 @@ pub(crate) struct Helpers {
     compose: Option<FnIdx>,
     /// `Trio`の順に並ぶ。3つは互いを参照するので、まとめて作る。
     trio: Option<[FnIdx; 3]>,
-    masks: FxHashMap<MaskRef, FnIdx>,
+    mask: Option<FnIdx>,
 }
 
 /// 互いを参照する`prompt$`、`resume$`、`rewind$`のどれか。
@@ -118,24 +117,12 @@ impl Helpers {
         trio[first as usize]
     }
 
-    /// `mask`の項目は、エフェクトの番号の真に昇順に並び、どれも1つ以上のhandlerを飛ばす。
-    pub(crate) fn mask(&mut self, program: &mut Program, mask: MaskRef) -> FnIdx {
-        if let Some(&helper) = self.masks.get(&mask) {
-            return helper;
-        }
-        let items = &program.masks[mask];
-        debug_assert!(
-            !items.is_empty()
-                && items.is_sorted_by(|a, b| a.effect < b.effect)
-                && items.iter().all(|item| item.skip != 0),
-            "a mask names nonempty items in strictly ascending effect order that each skip a handler"
-        );
-        let name = helpers::mask_name(program, mask);
-        let (helper, root) = reserve_helper(program, &name);
-        self.masks.insert(mask, helper);
-        let body = helpers::mask(helper, name, mask, root);
-        fill(program, helper, body);
-        helper
+    pub(crate) fn mask(&mut self, program: &mut Program) -> FnIdx {
+        *self.mask.get_or_insert_with(|| {
+            let (mask, root) = reserve_helper(program, EP_MASK);
+            fill(program, mask, helpers::mask(mask, root));
+            mask
+        })
     }
 }
 
@@ -219,7 +206,7 @@ fn dummy(ret: Repr, bind: impl FnOnce(VarInfo, Rhs) -> VarId) -> Atom {
         Repr::Enum => Atom::Tag(0),
         Repr::Unit => Atom::Unit,
         Repr::Token => unreachable!("only the LIR reuse pass makes tokens"),
-        Repr::Ev | Repr::Cev | Repr::Rev | Repr::Evv => {
+        Repr::Ev | Repr::Cev | Repr::Rev | Repr::Evv | Repr::Mask => {
             unreachable!("no function returns a context Repr")
         }
     }

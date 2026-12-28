@@ -151,6 +151,7 @@ pub fn kind(repr: Repr) -> Kind {
         | Repr::Cev
         | Repr::Rev
         | Repr::Evv
+        | Repr::Mask
         | Repr::Int
         | Repr::Enum
         | Repr::Unit

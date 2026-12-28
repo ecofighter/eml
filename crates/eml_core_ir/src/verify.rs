@@ -339,6 +339,7 @@ impl<'a> Checker<'a> {
         match atom {
             Atom::Var(var) => self.cx.visible(var),
             Atom::Fn(target) => self.cx.function_value(target),
+            Atom::Mask(mask) => self.cx.known_mask(mask),
             Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) => Ok(()),
         }
     }
@@ -393,7 +394,7 @@ impl<'a> Checker<'a> {
                 {
                     return Err(format!(
                         "`prim {}` is used before the evidence pass",
-                        prim_text(&self.program.effects, &self.program.masks, prim)
+                        prim_text(prim)
                     ));
                 }
                 self.cx.check_prim(var, prim, args)?
@@ -619,10 +620,7 @@ impl<'a> Checker<'a> {
                 state: _,
             } => {}
         }
-        match self.cx.tables.masks.get(mask) {
-            Some(_) => Ok(()),
-            None => Err(format!("unknown mask #{}", mask.0)),
-        }
+        self.cx.known_mask(mask)
     }
 
     /// 節は捕獲の後に「操作の引数 + `k` (再開する操作) + 状態」を、`return` の節は値と状態を受ける
@@ -665,7 +663,9 @@ impl<'a> Checker<'a> {
         let (function, passed) = match atom {
             Atom::Fn(function) => (function, 0),
             Atom::Var(var) => self.cx.closure(var)?,
-            Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) => return None,
+            Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) | Atom::Mask(_) => {
+                return None;
+            }
         };
         let params = self.cx.function(function).ok()?.params;
         Some(params.saturating_sub(passed))

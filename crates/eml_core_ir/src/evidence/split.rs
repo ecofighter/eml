@@ -564,8 +564,9 @@ fn slow_path(
     }
     let mut k = out.prim(&mut stmts, at, "k", Prim::YieldContTake, Vec::new());
     if let Some(mask) = point.mask {
-        let helper = helpers.mask(program, mask);
-        k = out.closure(&mut stmts, at, "k", helper, vec![Atom::Var(k)]);
+        let helper = helpers.mask(program);
+        let captures = vec![Atom::Mask(mask), Atom::Var(k)];
+        k = out.closure(&mut stmts, at, "k", helper, captures);
     }
     // `closure` は引数を1つ以上とるので、捕まえる変数がなければ関数の値にする
     let rest = if point.live.is_empty() {

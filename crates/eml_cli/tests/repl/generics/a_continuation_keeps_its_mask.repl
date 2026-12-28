@@ -1,0 +1,52 @@
+# `mask`の付いた呼び出しの中でyieldした継続を値として残し、後の入力で呼ぶ。継続が捕まえた`mask`の語は、作った入力のslotから
+# 読んだ番地なので、後の入力がほかの`mask`を足しても同じ項目を指し、操作は飛ばした次のhandlerに届く (docs/spec/native.mdの「データ」)
+> effect Ask where
+.   multi ask : Unit -> Int
+.
+> effect S where
+.   put : Int -> Unit
+.
+> effect T where
+.   tell : Int -> Unit
+.
+> leaf : (Unit -> <e> Unit) -> <e> Unit
+. leaf p = p ()
+.
+> f : (Unit -> <e> Unit) -> <S | e> Unit
+. f p = leaf p
+.
+> body : Unit -> <Ask, IO> Unit
+. body u =
+.   handle (handle f (fn () -> put (ask ())) with
+.     | fn put x -> println ("in " ++ show x)) with
+.     | fn put x -> println ("out " ++ show x)
+.
+> data Kept =
+.   | Done
+.   | Kept (Int -> <IO> Kept)
+.
+> start : Unit -> <IO> Kept
+. start u =
+.   handle body () with
+.     | return x -> Done
+.     | ctl ask v k -> Kept k
+.
+> resume : Kept -> Int -> <IO> Unit
+. resume kept n =
+.   match kept with
+.     | Done -> println "done"
+.     | Kept k ->
+.       let r = k n
+.       println "resumed"
+.
+> let kept = start ()
+> g : (Unit -> <e> Unit) -> <T, S | e> Unit
+. g p = leaf p
+.
+> handle (handle (handle g (fn () -> put 1) with
+.   | fn tell x -> println "tell") with
+.   | fn put x -> println "in") with
+.   | fn put x -> println "out"
+.
+> resume kept 2
+> resume kept 3

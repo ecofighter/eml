@@ -38,7 +38,7 @@ fn main(w.0: evv, x.1: tobj, c.2: tobj, n.3: int, d.4: float) -> tobj {
   let s.16: obj = const "text"
   let o.17: int = extern "core.Prelude.Num Int.+"(n.3, -4)
   let v.18: evv = prim evv_get()
-  let u.19: evv = prim evv_mask[#0](v.18)
+  let u.19: evv = prim evv_mask(mask #0, v.18)
   let r.20: tobj = prim root_get[3]()
   let h.21: ev lin = evidence State(x.1, v.18) [&helper, closure helper(x.1, n.3)]
   let z.22: unit = drop h.21

@@ -824,7 +824,7 @@ fn instance_name(shown: &str, name: &str) -> String {
 
 #[test]
 fn a_masked_call_restores_the_evidence_list_and_wraps_the_continuation() {
-    // 遅い道は κ を `mask$[State]` で包んでから `run$k1` を `compose$` で足す。速い道の先頭で `evv_set(w0)` が
+    // 遅い道は κ を `mask$` で包んでから `run$k1` を `compose$` で足す。速い道の先頭で `evv_set(w0)` が
     // `evv` を戻し、`run$k1` の引数に w0 はない
     let text = format!(
         "effect State s where\n  get : Unit -> s\n  put : s -> Unit\n\n{HIDE}run : (Unit -> <e> String) -> <State Int | e> String\nrun cb =\n  let n = get ()\n  let s = cb ()\n  s ++ show n\n\ncb : Unit -> <State String> String\ncb () = get () ++ \"!\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box f = hide 0 cb\n  let r = handle (handle run f with\n                    | ctl get () k -> k 42\n                    | ctl put _ k -> k ()) with\n            | ctl get () k -> k \"str\"\n            | ctl put _ k -> k ()\n  println r"
@@ -845,14 +845,14 @@ fn a_masked_call_restores_the_evidence_list_and_wraps_the_continuation() {
       return d.7
     b2:
       let w.8: evv = prim evv_get()
-      let w.9: evv = prim evv_mask[#0](w.8)
+      let w.9: evv = prim evv_mask(mask #0, w.8)
       let u.10: unit = prim evv_set(w.9)
       let t.11: obj = yields apply cb.0(())
       let y.12: int = prim yielding()
       switch y.12 { 0 -> b4, _ -> b3 }
     b3:
       let k.13: tobj poly = prim yield_cont_take()
-      let k.14: tobj poly = closure "mask$[State]"(k.13)
+      let k.14: tobj poly = closure mask$(mask #0, k.13)
       let c.15: tobj = closure "run<e>$k1"(t.1)
       let k.16: tobj poly = closure compose$(k.14, c.15)
       let u.17: unit = prim yield_cont_set(k.16)
@@ -886,14 +886,14 @@ fn a_masked_call_in_a_continuation_restores_the_evidence_list_before_it_continue
     insta::assert_snapshot!(function(&shown, &format!("{run}$k0")), @r#"
     internal yields uniform from 1 fn "run<e>$k0"(cb.0: tobj, t.1: obj) -> obj {
       let w.2: evv = prim evv_get()
-      let w.3: evv = prim evv_mask[#0](w.2)
+      let w.3: evv = prim evv_mask(mask #0, w.2)
       let u.4: unit = prim evv_set(w.3)
       let t.5: obj = yields apply cb.0(())
       let y.6: int = prim yielding()
       switch y.6 { 0 -> b2, _ -> b1 }
     b1:
       let k.7: tobj poly = prim yield_cont_take()
-      let k.8: tobj poly = closure "mask$[State]"(k.7)
+      let k.8: tobj poly = closure mask$(mask #0, k.7)
       let c.9: tobj = closure "run<e>$k1"(t.1)
       let k.10: tobj poly = closure compose$(k.8, c.9)
       let u.11: unit = prim yield_cont_set(k.10)
@@ -1202,7 +1202,7 @@ fn a_masked_call_in_a_non_yielding_function_has_no_slow_path() {
     insta::assert_snapshot!(function(&shown, "run"), @r#"
     fn run(cb.0: tobj poly) -> int {
       let w.1: evv = prim evv_get()
-      let w.2: evv = prim evv_mask[#0](w.1)
+      let w.2: evv = prim evv_mask(mask #0, w.1)
       let u.3: unit = prim evv_set(w.2)
       let t.4: int = apply cb.0(())
       let u.5: unit = prim evv_set(w.1)
@@ -1458,7 +1458,7 @@ fn g(a.0: tobj, b.1: tobj) -> obj {
     insta::assert_snapshot!(function(&shown, "f"), @"
     yields fn f(a.0: tobj, b.1: tobj) -> obj {
       let w.2: evv = prim evv_get()
-      let w.3: evv = prim evv_mask[#0](w.2)
+      let w.3: evv = prim evv_mask(mask #0, w.2)
       let u.4: unit = prim evv_set(w.3)
       let t.5: obj = par (,) #0(a.0, b.1)
       let u.6: unit = prim evv_set(w.2)
@@ -1468,7 +1468,7 @@ fn g(a.0: tobj, b.1: tobj) -> obj {
     insta::assert_snapshot!(function(&shown, "g"), @"
     fn g(a.0: tobj, b.1: tobj) -> obj {
       let w.2: evv = prim evv_get()
-      let w.3: evv = prim evv_mask[#0](w.2)
+      let w.3: evv = prim evv_mask(mask #0, w.2)
       let u.4: unit = prim evv_set(w.3)
       let t.5: obj = par (,) #0(a.0, b.1)
       let u.6: unit = prim evv_set(w.2)
@@ -1536,7 +1536,7 @@ fn the_ep_helpers_keep_their_names() {
         .iter()
         .map(|f| f.name.as_str())
         .filter(|name| {
-            ["id$", "compose$", "prompt$", "resume$", "rewind$", "mask$["]
+            ["id$", "compose$", "prompt$", "resume$", "rewind$", "mask$"]
                 .iter()
                 .any(|helper| name.contains(helper))
         })
@@ -1544,14 +1544,7 @@ fn the_ep_helpers_keep_their_names() {
     helpers.sort_unstable();
     assert_eq!(
         helpers,
-        [
-            "compose$",
-            "id$",
-            "mask$[Name]",
-            "prompt$",
-            "resume$",
-            "rewind$"
-        ]
+        ["compose$", "id$", "mask$", "prompt$", "resume$", "rewind$"]
     );
     for name in helpers {
         assert!(eml_lir::ep_helper(name), "{name}");

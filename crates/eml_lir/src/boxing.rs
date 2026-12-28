@@ -509,6 +509,7 @@ impl Converter<'_> {
             // 変換の間は関数の並びを可変で借りているので、ほかの関数の名前を引けない。verifier が名前のない関数に使う
             // 番号の形で書く
             Atom::Fn(target) => format!("&#{}", target.0),
+            Atom::Mask(mask) => format!("mask #{}", mask.0),
         };
         panic!(
             "internal error: the boxing pass cannot pass {what} to {} in `{}`",

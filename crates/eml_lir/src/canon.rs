@@ -10,8 +10,8 @@ use rustc_hash::FxHashMap;
 
 use crate::{
     At, Atom, Block, Call, CasePattern, Ctor, FnIdx, LayoutId, LirFn, Mark, MaskRef, Masks, OpRet,
-    Prim, Program, Repr, Rhs, Scope, ScopeId, Source, SourceId, StmtKind, StructId, StructShape,
-    Structs, TermKind, VarId, VarInfo,
+    Program, Repr, Rhs, Scope, ScopeId, Source, SourceId, StmtKind, StructId, StructShape, Structs,
+    TermKind, VarId, VarInfo,
 };
 
 /// プログラムを正規形にする。テキストが参照しない配置、`cfn`、`chandle`、文字列、構造体の形、`mask`、ファイル、ソース、
@@ -337,6 +337,7 @@ impl<'p> Canon<'p> {
             | Repr::Cev
             | Repr::Rev
             | Repr::Evv
+            | Repr::Mask
             | Repr::Token => repr,
         }
     }
@@ -669,6 +670,7 @@ fn visit_atom(atom: &mut Atom, v: &mut impl Visit) {
     match atom {
         Atom::Var(var) => v.var(var),
         Atom::Fn(function) => v.function(function),
+        Atom::Mask(mask) => v.mask(mask),
         Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) => {}
     }
 }
@@ -748,12 +750,7 @@ fn visit_rhs(rhs: &mut Rhs, v: &mut impl Visit) {
             }
         }
         Rhs::Drop(atom) | Rhs::Box(atom) | Rhs::Unbox(atom) => visit_atom(atom, v),
-        Rhs::Prim(prim, args) => {
-            if let Prim::EvvMask(mask) = prim {
-                v.mask(mask);
-            }
-            visit_atoms(args, v);
-        }
+        Rhs::Prim(_, args) => visit_atoms(args, v),
     }
 }
 

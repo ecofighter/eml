@@ -46,7 +46,7 @@ pub struct Program {
     pub layouts: Vec<Layout>,
     /// 構造体の形の表 (`eml_lir::Structs`)。`Repr::Struct` の番号が引き、LIR へそのまま写す。
     pub structs: Structs,
-    /// `mask`の表。`Rhs::Call`と`Prim::EvvMask`の番号が引き、LIRへそのまま写す。
+    /// `mask`の表。`Rhs::Call`と`Atom::Mask`の番号が引き、LIRへそのまま写す。
     pub masks: Masks,
     /// エフェクトの表。添字は `Call::Handle`、`Call::Perform`、`Call::Clause`、基本操作の即値のエフェクトの番号で、
     /// HIR の `EffectId` の添字と同じである。

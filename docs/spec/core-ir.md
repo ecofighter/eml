@@ -144,7 +144,7 @@ translateは決定木の葉で、枝が受け取らない`unr`でない値を`dr
 |---|---|---|
 | handleの箇所の`evidence`の結果と、`prompt$`と`resume$`のフレーム自身のevidence (`ev`) | `lin` | 実行中のevidenceの持ち主は1つで、それを1回消費する ([LIR](lir.md)の「Kind の印」) |
 | 節のエントリのevidence、退いたevidence、`evv`、`unit`と`int`の一時変数(`prompt$`の`s`、つまり`yield_status`の`int`を含む) | `unr` | Perceusか基本操作が`dup`する、実行系の中で共有する入れ物である。操作の節は`Unr`の値しか捕まえない([エフェクトとhandler](effects.md)の「handler の意味」) |
-| 状態 (`ev_take_state`)、κ、`closure resume$`・`closure rewind$`・`closure mask$[..]` で作る継続、handle の箇所の `x = apply body(())`、補助の関数 (`id$`、`compose$`、`prompt$`、`resume$`、`rewind$`、`mask$[..]`) の `ret`、`x`、`k`、`r`、`v` (値) と `resume$` の `s` (状態) と戻り値 | `poly` | `FileIn` を持ちうる。in-place のエントリの状態は、translate がその状態の変数に付けた印を残す (`poly` より正確で、渡せる) |
+| 状態 (`ev_take_state`)、κ、`closure resume$`・`closure rewind$`・`closure mask$` で作る継続、handle の箇所の `x = apply body(())`、補助の関数 (`id$`、`compose$`、`prompt$`、`resume$`、`rewind$`、`mask$`) の `ret`、`x`、`k`、`r`、`v` (値) と `resume$` の `s` (状態) と戻り値 | `poly` | `FileIn` を持ちうる。in-place のエントリの状態は、translate がその状態の変数に付けた印を残す (`poly` より正確で、渡せる) |
 | ダミー (`prim dummy()`) | `poly` | 戻り値の印が `lin` の関数からも返す |
 | EPが作るクロージャ(`f$kN`、作り直す`compose$`、`yielding_entry`の`g`) | 捕まえた値の印の結び | `FileIn`を持つクロージャが`lin`になり、verifierがその`dup`を断れる |
 | `f$kN` と `f$jJ` の引数 | 元の関数の変数の表から写す | 同じ値である |
@@ -163,7 +163,7 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 | `prompt$` の yield と中断の経路 (状態 1、2、3) の `x` | いつもダミー (状態 2 では、巻き戻しが着地で書いたダミー) | 各経路の先頭で `drop x` |
 | `prompt$`の状態0と2の経路の`ev` | フレームの実行中のevidence | 状態を取り出した後に`drop ev` |
 | `prompt$` の中断の経路 (状態 2) の `ret` | `return` の節のクロージャ。捕まえた `FileIn` を持ちうる | 中断の経路の先頭で `drop ret` |
-| `compose$` と `mask$[..]` の遅い道の `r` | いつもダミー | 遅い道の先頭で `drop r` |
+| `compose$`と`mask$`の遅い道の `r` | いつもダミー | 遅い道の先頭で `drop r` |
 | ユーザーの関数の yield の地点の結果 (遅い道) | いつもダミー | 遅い道の先頭で `drop x` |
 
 - `ev`のほかはどれも、結果のReprがRCの対象 (`obj`か`tobj`) で、印が`unr`でないときにだけ出す
@@ -627,7 +627,7 @@ REPLの入力から作る関数`input$N` (Nは入力の番号) は、`()`を1つ
 - 前の入力の `let` の束縛への参照は、どこにあっても `prim root_get[i]()` になる。関数の定義の本体からも参照できる。値の Repr と根の `tobj` の変換は、box の挿入が入れる
 - `:type` の問い合わせの入力の関数 (`InputKind::Query`) は translate に渡らない。`Repl` が lowering しないためで、渡れば内部の誤りである
 - 変換の段の verifier は、translate が出す基本操作として `root_get` と `root_set` と、`var` の節の `empty_mut_array` だけを受ける (下の「verifier」)
-- セッションの item は、種類 (型、コンストラクタ、エフェクト、操作、クラス、メソッド、instance、関数) によらず中段の名前を持つ。前の入力が同じ名前の item を (名前空間によらず) 定義していなければ名前そのもの、定義していれば定義した入力の番号を付けた `名前#N` である。前の入力は変わらないので、前のバージョンの名前は後の入力で変わらない。名前空間の違う同じ名前の item (型とそのコンストラクタ) は IR の別の表に入るので重ならない。エフェクトの名前、`$op$E.op`、`$con$A`、配置の名前、`mask$[E]` も中段の名前から作る。セッションのモジュールの名前 (`<input N>`) は接頭辞にしない
+- セッションの item は、種類 (型、コンストラクタ、エフェクト、操作、クラス、メソッド、instance、関数) によらず中段の名前を持つ。前の入力が同じ名前の item を (名前空間によらず) 定義していなければ名前そのもの、定義していれば定義した入力の番号を付けた `名前#N` である。前の入力は変わらないので、前のバージョンの名前は後の入力で変わらない。名前空間の違う同じ名前の item (型とそのコンストラクタ) は IR の別の表に入るので重ならない。エフェクトの名前、`$op$E.op`、`$con$A`、配置の名前も中段の名前から作る。セッションのモジュールの名前 (`<input N>`) は接頭辞にしない
 - `#`を含む関数の名前は、テキストの形では空白を含む名前と同じく引用符で囲む([LIR](lir.md)の「字句」)。エフェクトと配置の名前は、`#`を含んでも1つの語として読めるので囲まない
 - `$op$`、`$con$`、`$cont$`、`$cont$state`は複数の定義が値として使う`internal`の関数である。どれも値と部分適用でだけ使われ、直接は呼ばれない。ABIは名前の型引数で決まる。`optimize`もこれらを直接呼ばない。引数のそろった`apply`は包んでいる命令に戻すか`apply`のまま残し、これらを複製しない(下の「最適化」の「包む関数」)。どのプログラムでも同じコードになるので、REPLの追記と食い違わない。直接は呼ばれないことを、テストで固定する
 - `optimize` の複製の名前は、呼び出し先の instance の名前と、閉包の関数の名前と捕獲の数から作る (下の「最適化」の「鍵と名前」)。前の入力の高階関数に後の入力のラムダを渡すと、後の入力の関数の名前を含む複製ができる。名前が同じ複製はどの入力でも同じコードになるので、追記の確かめを通る。handler の複製 `<f>{H=<ret>}`、継続の関数 `<f{H}>$h<N>`、節の写し `<g>{k}` の名前も、経路の関数と handle の節の関数の名前だけから決まる (下の「最適化」の「handler の複製」)
@@ -641,7 +641,7 @@ Core IRのテキストは`eml_core_ir::text::write`が書き、`eml_core_ir::tex
 - 右辺は、LIRの右辺から`box`と`unbox`を除き、`perform E.op(..)`、`perform never E.op(..)`、`resume k(v, s)`、`handle E(init, body) { 節 } return r`を足したものである
 - `perform`は`perform <エフェクト名>.<操作名>(…)`と書く。エフェクトの名前は`.`を含みうるが、操作の名前は含まないので、読み手は最後の`.`でエフェクトの名前と操作の名前に分ける(`perform Report.Csv.Parse.next(t.1)`)。再開しない操作の`perform`には`never`を付ける。読み手は`never`を書いたとおりに読み、エフェクトの表と合うかはverifierが確かめる
 - `handle`は`handle Ask(s.0, b.1) { ask: c.2 } return r.3`と書く。括弧の中は、状態の初期値と本体の関数である。節は`操作の名前: 値`をエフェクトの操作の順に並べ、節がなければ`{}`と書く。`resume`は`resume k.1(v.2, s.3)`と書き、括弧の中は値と次の状態である。`resume ()(…)`は、呼ばれる値が`()`の`resume`である
-- `mask`は、LIRと同じくプログラムの宣言の`mask #0 = [State]`の行に書く([LIR](lir.md)の「テキストの形」と「正規形」)。呼び出しは、`let`の右辺の呼び出しの前に`mask #N`と書いて行を指す(`let t.2: tobj = mask #0 yields apply c.0(())`、`let t.3: tobj = mask #0 resume k.1(t.2, ())`、`let t.4: int = mask #1 call f(c.0)`、`let t.5: obj = mask #0 par (,) #0(f.1, g.2)`)。項目はエフェクトの番号の順に並べ、エフェクトの名前の後に、残す数nが0でなければ`@n`を、飛ばす数mが1でなければ`*m`を続けて書く(`[State]`はn = 0、m = 1、`[Yield@1*2]`はn = 1、m = 2)。LIRの`evv_mask`も同じ行を指す(`prim evv_mask[#0](w.1)`)。表の外のエフェクトは`#N`で書く
+- `mask`は、LIRと同じくプログラムの宣言の`mask #0 = [State]`の行に書く([LIR](lir.md)の「テキストの形」と「正規形」)。呼び出しは、`let`の右辺の呼び出しの前に`mask #N`と書いて行を指す(`let t.2: tobj = mask #0 yields apply c.0(())`、`let t.3: tobj = mask #0 resume k.1(t.2, ())`、`let t.4: int = mask #1 call f(c.0)`、`let t.5: obj = mask #0 par (,) #0(f.1, g.2)`)。項目はエフェクトの番号の順に並べ、エフェクトの名前の後に、残す数nが0でなければ`@n`を、飛ばす数mが1でなければ`*m`を続けて書く(`[State]`はn = 0、m = 1、`[Yield@1*2]`はn = 1、m = 2)。定数`mask #N`も同じ行を指す(`prim evv_mask(mask #0, w.1)`)。表の外のエフェクトは`#N`で書く
 - 印の立った`apply`に`mask`があれば、`mask #0 yields apply …`の順に書く。`handle`、`perform`、`clause`の前の`mask`は読みの誤りである(`a mask is only on call, apply, resume and par`)
 - 空の並びの行(`mask #0 = []`)と、項目の`@0`、`*1`、0で始まる数は、書き手が書かない綴りなので読みの誤りである(``write `A` for `A@0` ``、``write `A@1` for `A@1*1` ``)。`*0`は何も飛ばさない項目なので、これも誤りにする(``line 3: `A*0` skips no handler``)
 - 相手のIRにしかない命令の語は、ほかの知らない語と同じ形の誤りになる。Core IRでは``expected a statement, found `tail` ``、``expected a right-hand side, found `box` ``など、LIRでは``expected a right-hand side, found `perform` ``、``expected a right-hand side, found `mask` ``などである
@@ -992,7 +992,7 @@ debugビルドでは、`optimize`の後に変換の段のverifier (`verify_trans
 
 #### EP が作る補助の関数
 
-EPは、使うときだけ次の関数をプログラムに1つずつ足す。どれも`yields`の印を立て、`internal`にしない。多くの定義から直接呼ばれるためで、導出の生成器が作る関数を`internal`にしないのと同じ理由である。`prompt$`はフレーム自身のevidenceを`ev`で、`resume$`と`rewind$`は退いたevidenceを`rev`で受ける。ほかの引数と`ret`は`tobj`で、どれも一様である。`split`は持たない ([LIR](lir.md)の「関数の ABI」)。
+EPは、使うときだけ次の関数をプログラムに1つずつ足す。どれも`yields`の印を立て、`internal`にしない。多くの定義から直接呼ばれるためで、導出の生成器が作る関数を`internal`にしないのと同じ理由である。`prompt$`はフレーム自身のevidenceを`ev`で、`resume$`と`rewind$`は退いたevidenceを`rev`で、`mask$`は飛ばす項目を`mask`で受ける。ほかの引数と`ret`は`tobj`で、どれも一様である。`split`は持たない ([LIR](lir.md)の「関数の ABI」)。
 
 | 関数 | 引数 | 本体 |
 |---|---|---|
@@ -1001,15 +1001,15 @@ EPは、使うときだけ次の関数をプログラムに1つずつ足す。�
 | `prompt$` | `ev`、`ret`、`x` | 下の「handle と `prompt$`」 |
 | `resume$` | `h`、`ret`、`κ`、`v`、`s` | 下の「再開と状態」 |
 | `rewind$` | `h`、`ret`、`s`、`κ`、`v` | `resume$(h, ret, κ, v, s)`を末尾で呼ぶ |
-| `mask$[items]` | `κ`、`v` | 下の「`mask` の包み」。`mask` の項目の並びごとに1つ作り、名前に項目を書く (`mask$[State]`、`mask$[Yield@1]`) |
+| `mask$` | `m`、`κ`、`v` | 下の「`mask` の包み」。`m`は項目を持つ`mask`の定数で、どの`mask`も同じ1つの関数を使う。項目も表の番号も名前に入れない。名前が同じ関数のコードを、プログラムのほかの部分から独立にするためである |
 
-名前は`eml_lir`の定数 (`EP_ID`などと、`mask$[`の頭の`EP_MASK_PREFIX`) で、補助の関数かは`eml_lir::ep_helper`が名前だけで決める。これらの関数のエントリの`evv`は、利用者のプログラムのどの地点の`evv`でもない。そのため、タスクの上限はそこでは起こさない ([ネイティブの実行系](native.md)の「タスクの上限」)。名前だけで決めるので、エントリの`evv`がプログラムの地点のものでない関数をEPに足すときは、その名前を定数と`ep_helper`に足す。どのパスも補助の関数を別の名前で写してはいけない。`compose$$uniform`のような写しは上限を起こす関数に分類され、そのエントリで起こしてしまう。今は補助の関数がどれも一様な`tobj`を返すので、boxの挿入は写しを作らない。名前の組と写しのないことは`crates/eml_core_ir/tests/evidence.rs`の`the_ep_helpers_keep_their_names`が確かめる。
+名前は`eml_lir`の定数 (`EP_ID`など) で、補助の関数かは`eml_lir::ep_helper`が名前だけで決める。これらの関数のエントリの`evv`は、利用者のプログラムのどの地点の`evv`でもない。そのため、タスクの上限はそこでは起こさない ([ネイティブの実行系](native.md)の「タスクの上限」)。名前だけで決めるので、エントリの`evv`がプログラムの地点のものでない関数をEPに足すときは、その名前を定数と`ep_helper`に足す。どのパスも補助の関数を別の名前で写してはいけない。`compose$$uniform`のような写しは上限を起こす関数に分類され、そのエントリで起こしてしまう。今は補助の関数がどれも一様な`tobj`を返すので、boxの挿入は写しを作らない。名前の組と写しのないことは`crates/eml_core_ir/tests/evidence.rs`の`the_ep_helpers_keep_their_names`が確かめる。
 
 補助の関数は、関数と同じ名前の`generated`のソースを根に持ち、その`std`は偽である。文と終端は、根のスコープで位置を持たない ([LIR](lir.md)の「出どころ」)。
 
 補助の関数の中の `apply` (κ、c、`ret`、節の本体を呼ぶもの) は、どれも `yields` の印を立てる。`apply` はどれも一様で、呼ばれる関数の `split` 以降の一様な位置と合う ([LIR](lir.md) の「関数の ABI」)。
 
-EPは次の不変条件を守る。yieldの地点で生きている文脈の変数 (Reprが文脈のReprの変数。[LIR](lir.md)の「値の表現」) はない。ここでyieldの地点で生きている変数とは、継続を作る遅い道の入口で生きている変数のことである。速い道は、取っておいたリストをそのまま使ってよい。文脈の変数を束縛するのは次の5か所だけで、どこでもyieldの地点で生きていない。
+EPは次の不変条件を守る。yieldの地点で生きている文脈の変数 (Reprが、`mask`のほかの文脈のReprの変数。[LIR](lir.md)の「値の表現」) はない。ここでyieldの地点で生きている変数とは、継続を作る遅い道の入口で生きている変数のことである。速い道は、取っておいたリストをそのまま使ってよい。文脈の変数を束縛するのは次の5か所だけで、どこでもyieldの地点で生きていない。
 
 - handleの所 (`w0`、`ev`、`w1`): 印の付いた`apply`はyieldの地点でなく、`call prompt$`が`ev`を消費し、リストはその前に死んでいる
 - `mask`の包み (`w0`、`w1`): 継続の区間は`evv_set(w0)`の後から始まるので、`w0`はそこで生きていない (下の「`mask` の包み」)
@@ -1017,7 +1017,7 @@ EPは次の不変条件を守る。yieldの地点で生きている文脈の変�
 - 再開するエントリと`never`のエントリ (`e`): `yield_to`か`yield_abort`が消費する
 - 補助の関数`prompt$`、`resume$`、`rewind$`、`mask$`: 本体は決まっていて、`mask$`は再開の後にリストを読み直し、`apply`をまたいでクロージャに持たない
 
-クロージャが捕獲するのは、yieldの地点で生きている変数 (継続)、補助の関数の決まった捕獲 (`κ`、`c`、`ret`、`h: rev`、状態)、ソースの値だけである。そのため、どのクロージャも`ev`、`cev`、`evv`を捕獲せず、クロージャは退いたevidenceだけを捕獲するというverifierの規則は、EPが作るどのプログラムも拒まない ([LIR](lir.md)の「verifier」)。
+クロージャが捕獲するのは、yieldの地点で生きている変数 (継続)、補助の関数の決まった捕獲 (`κ`、`c`、`ret`、`h: rev`、`m: mask`、状態)、ソースの値だけである。そのため、どのクロージャも`ev`、`cev`、`evv`を捕獲せず、文脈のReprでは退いたevidenceと`mask`だけを捕獲するというverifierの規則は、EPが作るどのプログラムも拒まない ([LIR](lir.md)の「verifier」)。
 
 `prompt$`の`ev_retire`の時点では、ふつう持ち主の参照だけがある。リストは`prompt$`の初めの`evv_set(w)`で替わり、yieldと`prompt$`の間のフレームは戻り、`yield_finish`は宛先を手放し、リストや実行中のevidenceを持つクロージャはない。そのため退かせる操作はevidenceそのものを返す。別の参照が残るときは、`ev_retire`がevidenceを写し、結果は同じになる。
 
@@ -1206,27 +1206,27 @@ in-place のエントリは、translate が作った節の関数 g から、EP �
 
 #### `mask` の包み
 
-translate の `mask` 付きの呼び出し (直接の呼び出し、`apply`、`resume` から作った `apply`) を、囲む関数が `yields` なら次の形にする。`items` は呼び出しの `mask` の項目の並びで、`prim evv_mask` の即値と `mask$` の名前にそのまま渡す。
+translate の `mask` 付きの呼び出し (直接の呼び出し、`apply`、`resume` から作った `apply`) を、囲む関数が `yields` なら次の形にする。`mask #N`は呼び出しの`mask`の番号の定数で、`evv_mask`の引数と`mask$`の捕獲にそのまま渡す。
 
 ```
   let w0 = prim evv_get()
-  let w1 = prim evv_mask[items](w0)
+  let w1 = prim evv_mask(mask #N, w0)
   let u = prim evv_set(w1)
   let x = <mask を外した呼び出し>
   let y: int = prim yielding()
   switch y { 0 -> b_fast, _ -> b_slow }
 b_slow:
-  (κ を mask$[items](κ) で包み、その上で f$kN を compose$ で足して、ダミーを返す)
+  (κ を mask$(mask #N, κ) で包み、その上で f$kN を compose$ で足して、ダミーを返す)
 b_fast:
   let u2 = prim evv_set(w0)
   (元のブロックの残り)
 ```
 
-- 遅い道は、κ を `compose$(mask$[items](κ), f$kN)` にする。`mask$` が内側のフレームの再開のときに `evv` を整え、`f$kN` が f の残りを続ける
+- 遅い道は、κを`compose$(mask$(mask #N, κ), f$kN)`にする。`mask$` が内側のフレームの再開のときに `evv` を整え、`f$kN` が f の残りを続ける
 - `f$kN` の区間は、`evv_set(w0)` の後から始まる。`w0` は区間で生きていないので捕獲しない。再開した後の `evv` は、外側の包むフレームが作り直した `evv` で、`mask$` が戻るときにそれへ戻すので、f の残りはその `evv` で動く
-- `mask$[items](κ, v)` は、再開されたとき、`w = evv_get()` を得て、`evv` を `evv_mask[items](w)` にし、`r = apply κ(v)` を呼ぶ。yield していなければ `evv` を `w` に戻して r を返す。yield 中なら、`drop r` の後、もう一度 `mask$` で包んでダミーを返す
+- `mask$(m, κ, v)`は、再開されたとき、`w = evv_get()`を得て、`evv`を`evv_mask(m, w)`にし、`r = apply κ(v)` を呼ぶ。yield していなければ `evv` を `w` に戻して r を返す。yield 中なら、`drop r` の後、もう一度`mask$(m, κ')`で包んでダミーを返す
 - 囲む関数が `yields` なら、呼ばれる関数が `yields` でなくても、`mask` 付きの呼び出しを yield の地点にする。遅い道で κ を `mask$` で包むためである
-- 囲む関数が`yields`でなければ、呼び出しもyieldしない。残っている項目は、`never`の操作を持つエフェクトのものだけである(上の「`mask`の項目の除去」)。包みは`evv_get`、`evv_mask[items]`、`evv_set`、呼び出し、`evv_set(w0)`だけにし、yieldの確かめと遅い道を置かない
+- 囲む関数が`yields`でなければ、呼び出しもyieldしない。残っている項目は、`never`の操作を持つエフェクトのものだけである(上の「`mask`の項目の除去」)。包みは`evv_get`、`evv_mask`、`evv_set`、呼び出し、`evv_set(w0)`だけにし、yieldの確かめと遅い道を置かない
 - `mask` 付きの末尾の位置の呼び出しの後には `evv_set(w0)` が続くので、末尾呼び出しにならない
 - 包みの`evv_get`、`evv_mask`、前後の`evv_set`と、`mask`を外した呼び出しは、もとの`mask`付きの呼び出しの出どころを持つ
 

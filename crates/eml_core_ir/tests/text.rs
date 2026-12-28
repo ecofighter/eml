@@ -544,7 +544,7 @@ entry f
 yields fn f(s.0: tobj, o.1: tobj, c.2: tobj, k.3: tobj) -> tobj {
   let w.4: tobj = prim evv_get()
   let e.5: obj = evidence State(s.0, w.4) [&g, closure g(o.1)]
-  let m.6: tobj = prim evv_mask[#0](w.4)
+  let m.6: tobj = prim evv_mask(mask #0, w.4)
   let r.7: tobj = clause State.get(())
   let t.8: tobj = mask #1 yields apply c.2(r.7)
   let p.9: tobj = perform State.get(())

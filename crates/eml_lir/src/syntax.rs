@@ -17,8 +17,8 @@ use rustc_hash::FxHashMap;
 
 use crate::origins::{self, At, Scope, ScopeId, Source, SourceId, SourceKind, Span};
 use crate::{
-    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, Fields, FloatBits, FnIdx, Immediates,
-    Layout, LayoutCtor, LayoutId, Loc, MAX_STRUCT_DEPTH, Mark, MaskItem, MaskRef, Masks, OpRet,
+    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, Fields, FloatBits, FnIdx, Layout,
+    LayoutCtor, LayoutId, Loc, MAX_STRUCT_DEPTH, Mark, MaskItem, MaskRef, Masks, OpRet,
     OperationInfo, Prim, ReadError, Repr, StructShape, Structs, VarId, VarInfo,
 };
 
@@ -65,20 +65,11 @@ pub fn operation_text(effects: &[EffectInfo], effect: u32, op: u32) -> String {
     )
 }
 
-/// 誤りの文に書く基本操作。テキストの番号は文だけでは読めないので、`evv_mask`には項目を書く(`evv_mask[State*2]`)。
-/// 表にない`mask`は`#N`で書く。
-pub fn prim_text(effects: &[EffectInfo], masks: &Masks, prim: &Prim) -> String {
+/// 基本操作の名前と、あれば根の番号。
+pub fn prim_text(prim: &Prim) -> String {
     let name = prim.name();
-    match prim.immediates() {
-        Immediates::None => name.to_string(),
-        Immediates::Mask(mask) => {
-            let items = masks.get(mask);
-            let items =
-                items.map_or_else(|| format!("#{}", mask.0), |items| mask_text(effects, items));
-            format!("{name}[{items}]")
-        }
-        Immediates::Root(root) => format!("{name}[{root}]"),
-    }
+    prim.root()
+        .map_or_else(|| name.to_string(), |root| format!("{name}[{root}]"))
 }
 
 /// 関数と、`extern`の後のexternと`cfn`の名前。空でなく、どの字も0x21〜0x7Eにあり、字句を区切る字と`< > #`の
@@ -164,13 +155,14 @@ const PUNCTS: &[char] = &['(', ')', '{', '}', '[', ']', ','];
 
 /// テキストの形で名前を書くRepr。値のReprと文脈のReprである。構造体は形の中身を書き、tokenはreuseのパスだけが作るので
 /// 別に扱う。
-pub(crate) const REPRS: [Repr; 10] = [
+pub(crate) const REPRS: [Repr; 11] = [
     Repr::Obj,
     Repr::TObj,
     Repr::Ev,
     Repr::Cev,
     Repr::Rev,
     Repr::Evv,
+    Repr::Mask,
     Repr::Int,
     Repr::Float,
     Repr::Enum,
@@ -1437,15 +1429,11 @@ impl<'t> Reader<'t> {
         Ok(())
     }
 
-    /// プログラムの`mask`の行を指す`#N`。
+    /// `mask`の後の、プログラムの`mask`の行を指す`#N`。
     pub fn mask_ref(&mut self) -> Result<MaskRef, ReadError> {
         let line = self.line();
         let word = self.word()?;
-        self.mask_word(&word, line)
-    }
-
-    fn mask_word(&self, word: &str, line: usize) -> Result<MaskRef, ReadError> {
-        let mask = tag_number(word)
+        let mask = tag_number(&word)
             .map(MaskRef)
             .ok_or_else(|| error(line, format!("expected a mask `#N`, found `{word}`")))?;
         match self.masks.get(mask) {
@@ -1707,23 +1695,15 @@ impl<'t> Reader<'t> {
         } else {
             None
         };
-        let one = |immediates: Option<Vec<(usize, String)>>, needs: &str, takes: &str| {
-            let immediates = immediates
-                .ok_or_else(|| error(line, format!("`{name}` needs an immediate `[{needs}]`")))?;
-            match <[_; 1]>::try_from(immediates) {
-                Ok([immediate]) => Ok(immediate),
-                Err(_) => Err(error(line, format!("`{name}` takes one {takes}"))),
-            }
-        };
         let kind = Prim::by_name(&name)
             .ok_or_else(|| error(line, format!("unknown primitive `{name}`")))?;
-        match kind.immediates() {
-            Immediates::Mask(_) => {
-                let (line, word) = one(immediates, "#N", "mask")?;
-                Ok(Prim::EvvMask(self.mask_word(&word, line)?))
-            }
-            Immediates::Root(_) => {
-                let (line, word) = one(immediates, "Root", "root")?;
+        match (kind.root(), immediates) {
+            (None, None) => Ok(kind),
+            (None, Some(_)) => Err(error(line, format!("`{name}` takes no immediate"))),
+            (Some(_), None) => Err(error(line, format!("`{name}` needs an immediate `[Root]`"))),
+            (Some(_), Some(immediates)) => {
+                let [(line, word)] = <[_; 1]>::try_from(immediates)
+                    .map_err(|_| error(line, format!("`{name}` takes one root")))?;
                 let root = number(&word).ok_or_else(|| {
                     error(line, format!("expected a root number, found `{word}`"))
                 })?;
@@ -1732,12 +1712,6 @@ impl<'t> Reader<'t> {
                 } else {
                     Prim::RootSet(root)
                 })
-            }
-            Immediates::None => {
-                if immediates.is_some() {
-                    return Err(error(line, format!("`{name}` takes no immediate")));
-                }
-                Ok(kind)
             }
         }
     }
@@ -1776,6 +1750,9 @@ impl<'t> Reader<'t> {
         if word == "&" && matches!(self.peek(), Some(Tok::Str(_))) {
             let name = self.name()?;
             return Ok(Atom::Fn(self.resolve_function(&name, line)?));
+        }
+        if word == "mask" {
+            return Ok(Atom::Mask(self.mask_ref()?));
         }
         self.atom_word(state, &word, line)
     }
@@ -2686,14 +2663,14 @@ impl<'p> Writer<'p> {
         }
     }
 
-    /// プログラムの`mask`の行を指す`#N`。番号は、テキストに最初に現れた順に振る(docs/spec/lir.mdの「正規形」)。
+    /// プログラムの`mask`の行を指す`mask #N`。番号は、テキストに最初に現れた順に振る(docs/spec/lir.mdの「正規形」)。
     pub fn mask(&self, mask: MaskRef) -> String {
         let used = &mut *self.used.borrow_mut();
         let number = *used.mask_numbers.entry(mask).or_insert_with(|| {
             used.mask_order.push(mask);
             used.mask_order.len() as u32 - 1
         });
-        format!("#{number}")
+        format!("mask #{number}")
     }
 
     /// `[std] kind "name" [@"path":line:column..line:column]`。
@@ -2795,13 +2772,7 @@ impl<'p> Writer<'p> {
 
     /// `prim op(args)`。
     pub fn prim_call(&self, vars: &[VarInfo], prim: &Prim, args: &[Atom]) -> String {
-        let name = prim.name();
-        let name = match prim.immediates() {
-            Immediates::None => name.to_string(),
-            Immediates::Mask(mask) => format!("{name}[{}]", self.mask(mask)),
-            Immediates::Root(root) => format!("{name}[{root}]"),
-        };
-        format!("prim {name}({})", self.atoms(vars, args))
+        format!("prim {}({})", prim_text(prim), self.atoms(vars, args))
     }
 
     /// `switch v [L] { … }`。
@@ -2862,6 +2833,7 @@ impl<'p> Writer<'p> {
             Atom::Unit => "()".to_string(),
             Atom::Tag(tag) => format!("#{tag}"),
             Atom::Fn(target) => format!("&{}", self.callee(*target)),
+            Atom::Mask(mask) => self.mask(*mask),
         }
     }
 

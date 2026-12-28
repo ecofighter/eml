@@ -736,7 +736,7 @@ entry f
 yields fn f(s.0: tobj) -> tobj {
   let w.1: evv = prim evv_get()
   let e.2: ev lin = evidence State(s.0, w.1) [&g, &p]
-  let m.4: evv = prim evv_mask[#0](w.1)
+  let m.4: evv = prim evv_mask(mask #0, w.1)
   let r.6: tobj = clause State.get(())
   return r.6
 }
@@ -850,7 +850,7 @@ fn an_evidence_names_a_known_effect() {
 fn an_evv_mask_names_known_effects_in_order() {
     let mask = |effects: &str| {
         format!(
-            "{STATE}{COUNTER}mask #0 = [{effects}]\nentry f\nfn f() -> unit {{\n  let w.0: evv = prim evv_get()\n  let m.1: evv = prim evv_mask[#0](w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
+            "{STATE}{COUNTER}mask #0 = [{effects}]\nentry f\nfn f() -> unit {{\n  let w.0: evv = prim evv_get()\n  let m.1: evv = prim evv_mask(mask #0, w.0)\n  let u.2: unit = prim evv_set(m.1)\n  return u.2\n}}\n"
         )
     };
     assert_eq!(check_evidence(&mask("State*2, Counter")), Ok(()));
@@ -870,16 +870,41 @@ fn an_evv_mask_names_known_effects_in_order() {
     let mut program = read(&mask("State"));
     let StmtKind::Let {
         var: _,
-        rhs: Rhs::Prim(Prim::EvvMask(mask), _),
+        rhs: Rhs::Prim(Prim::EvvMask, args),
     } = &mut program.functions[0].blocks[0].stmts[1].kind
     else {
         panic!("not an evv_mask");
     };
-    *mask = program.masks.intern(Vec::new());
+    args[0] = eml_lir::Atom::Mask(program.masks.intern(Vec::new()));
     assert_eq!(
         verify_evidence(&program).unwrap_err().message,
         "the mask `[]` masks no effect"
     );
+}
+
+/// EPの段は、定数`mask #N`の番号を、`evv_mask`の引数でも捕獲でも表と比べる。テキストは表にない番号を読まないので、
+/// 読んだ後で番号を変える。
+#[test]
+fn a_mask_constant_names_a_known_mask() {
+    let text = format!(
+        "{STATE}mask #0 = [State]\nentry f\nfn f() -> tobj {{\n  let w.0: evv = prim evv_get()\n  let m.1: evv = prim evv_mask(mask #0, w.0)\n  let c.2: tobj = closure keeps(mask #0)\n  return c.2\n}}\nfn keeps(m.0: mask, x.1: tobj) -> tobj {{\n  return x.1\n}}\n"
+    );
+    assert_eq!(check_evidence(&text), Ok(()));
+    for at in [1, 2] {
+        let mut program = read(&text);
+        let StmtKind::Let {
+            var: _,
+            rhs: Rhs::Prim(_, args) | Rhs::MakeClosure(_, args),
+        } = &mut program.functions[0].blocks[0].stmts[at].kind
+        else {
+            panic!("no arguments");
+        };
+        args[0] = eml_lir::Atom::Mask(eml_lir::MaskRef(1));
+        assert_eq!(
+            verify_evidence(&program).unwrap_err().message,
+            "unknown mask #1"
+        );
+    }
 }
 
 /// 表にないエフェクトの操作の印は、操作の番号より先にエフェクトを報告する。

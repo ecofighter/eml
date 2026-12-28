@@ -47,7 +47,7 @@ pub use limits::{LimitError, Refusal, limits};
 pub use origins::{At, Scope, ScopeId, Source, SourceId, SourceKind, Span};
 pub use perceus::perceus;
 pub use pipeline::{Pass, passes_until};
-pub use prim::{Immediates, Prim, PrimRow, Step};
+pub use prim::{Prim, PrimRow, Step};
 pub use reuse::reuse;
 pub use trusted::Trusted;
 pub use verify::{verify, verify_borrowed, verify_flattened, verify_lowered, verify_scopes};
@@ -69,7 +69,7 @@ pub struct Program {
     pub layouts: Vec<Layout>,
     /// 構造体の形の表。`Repr::Struct` の番号が引く。
     pub structs: Structs,
-    /// `mask`の表。`Prim::EvvMask`の番号が引く。
+    /// `mask`の表。`Atom::Mask`の番号が引く。
     pub masks: Masks,
     /// エフェクトの表。添字は `Call::Clause` と基本操作の即値のエフェクトの番号で、HIR の `EffectId` の添字と同じで
     /// ある。
@@ -1431,6 +1431,8 @@ pub enum Atom {
     Tag(u32),
     /// 捕まえた変数のない関数の値。クロージャを確保しない。RC の対象ではない (docs/spec/core-ir.md)。
     Fn(FnIdx),
+    /// `Program.masks`の`mask`。`mask`の語の唯一の出どころである (docs/spec/lir.mdの「値の表現」)。
+    Mask(MaskRef),
 }
 
 impl Atom {
@@ -1444,6 +1446,7 @@ impl Atom {
             // 引数のないコンストラクタは、`enum` のタグにも、`tobj` の即値にもなる
             Atom::Tag(_) => matches!(expected, Repr::Enum | Repr::TObj),
             Atom::Fn(_) => expected == Repr::TObj,
+            Atom::Mask(_) => expected == Repr::Mask,
         }
     }
 
@@ -1455,7 +1458,9 @@ impl Atom {
         match self {
             Atom::Var(var) => structs.compatible(vars[var.0 as usize].repr, expected),
             Atom::Unit => expected.compatible(Repr::Unit),
-            Atom::Int(_) | Atom::Float(_) | Atom::Tag(_) | Atom::Fn(_) => self.fits(vars, expected),
+            Atom::Int(_) | Atom::Float(_) | Atom::Tag(_) | Atom::Fn(_) | Atom::Mask(_) => {
+                self.fits(vars, expected)
+            }
         }
     }
 }
@@ -1483,21 +1488,20 @@ pub const IO_OTHER: u32 = 4;
 pub const IO_CANCELLED: u32 = 5;
 pub const IO_RESOURCE_LIMIT: u32 = 9;
 
-/// EPが作る補助の関数の名前 (docs/spec/core-ir.mdの「EPが作る補助の関数」)。`mask$[..]`は飛ばす項目ごとに
-/// 1つあるので、名前の頭だけを持つ。EPが関数を作るときも、実行系がエントリの行の種類を決めるときもこれを使う。
+/// EPが作る補助の関数の名前 (docs/spec/core-ir.mdの「EPが作る補助の関数」)。EPが関数を作るときも、実行系が
+/// エントリの行の種類を決めるときもこれを使う。
 pub const EP_ID: &str = "id$";
 pub const EP_COMPOSE: &str = "compose$";
 pub const EP_PROMPT: &str = "prompt$";
 pub const EP_RESUME: &str = "resume$";
 pub const EP_REWIND: &str = "rewind$";
-pub const EP_MASK_PREFIX: &str = "mask$[";
+pub const EP_MASK: &str = "mask$";
 
 /// `name`がEPの補助の関数か。そのエントリの`evv`は利用者のプログラムのどの地点の`evv`でもないので、実行系は
 /// タスクの上限をそこでは起こさない (docs/spec/native.mdの「タスクの上限」)。名前は`$`を含み利用者が書けないので、
 /// 名前だけで決まる。
 pub fn ep_helper(name: &str) -> bool {
-    [EP_ID, EP_COMPOSE, EP_PROMPT, EP_RESUME, EP_REWIND].contains(&name)
-        || name.starts_with(EP_MASK_PREFIX)
+    [EP_ID, EP_COMPOSE, EP_PROMPT, EP_RESUME, EP_REWIND, EP_MASK].contains(&name)
 }
 
 /// translateが作るエントリの関数の名前の頭 (docs/spec/core-ir.mdの「変換の規則」)。
