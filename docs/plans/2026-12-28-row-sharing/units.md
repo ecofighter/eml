@@ -1,4 +1,4 @@
-# Units 1 to 11
+# Units 1 to 11, with 5b
 
 Each unit is one commit with the workspace green. It carries its own spec and docs text and its own changes to tests. Definitions, rules, criteria and docs text are in `rows.md` and `masks.md`; the changes to tests are in `tests.md`. Line numbers are those of commit 2ef9f1251.
 
@@ -13,6 +13,7 @@ Each unit is one commit with the workspace green. It carries its own spec and do
 | 3 | `EffectSet`, `EffectRow`; six catalogue rows | 1, 2 | hard: the core of the stage; a wrong mask is memory unsafety |
 | 4 | remove `row_alias`, `shared_rows` | 3 | standard, deletion |
 | 5 | `WrittenLabels`; `allowing_arrow`; rows `wide_row_instances`, `wide_row_method` | 3 | standard |
+| 5b | the type arguments of a row are a shared slice | 5 | standard |
 | 6 | mask table per program, interned once per body | 3 | standard: text format and verifier, wide but mechanical |
 | 7 | run-time form of a mask | 6 | hard: `unsafe`, pointer provenance, `eml_heap` |
 | 8 | the mask as a value; guard of `wide_row_live` | 7 | hard: a verifier rule stands between the IR and an unchecked dereference |
@@ -90,6 +91,15 @@ bash nix/crate-graph.sh --check                 # exit 0
   - `bash bench/compile.sh --only '^cat_wide_row_(instances|method)$'`: exit 0.
   - `cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^depth::guard::wide_row_(instances|method)$/)'`: 2 passed.
   - `cargo nextest run -p eml_types --lib -E 'test(sums_and_differences_match_counts)'`: 1 passed.
+
+## Unit 5b: shared type arguments
+
+- Work: `EffectRow` holds its arguments as `Arc<[A]>`; an empty list takes `Arc::default()`; `concat` shares the slice of one side when the other has none. Since unit 4 every field type had its own copy of the arguments of the row argument (memory n*k).
+- Files: `eml_types/src/effects.rs`, `table/{mod,row}.rs`, `check/{mod,input}.rs`, `shape/fields.rs` (test); types.md, architecture.md, status.md.
+- Tests first: `shape::fields::tests::the_field_types_of_a_value_share_the_arguments_of_its_row_argument`. It fails when `concat` copies the slice (`to_vec`).
+- Checks: the common checks; the ignored tests of `eml_types` and `scaling::` in release (`-j 1`); `bash bench/compile.sh --only '^cat_(wide_row|row_arg)'` exits 0, and no row is more than 2 % above unit 5 in instructions at its largest size.
+- No catalogue row: the program that shows the memory (`pfields`, `rows.md` section 8) stays quadratic in instructions because of the export.
+- No expected value changes.
 
 ## Unit 6: one mask table per program
 

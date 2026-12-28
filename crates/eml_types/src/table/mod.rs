@@ -92,7 +92,7 @@ pub(crate) type Labels = EffectRow<Ty, ()>;
 impl Row {
     /// ラベルのないrow。
     pub fn end(tail: Tail) -> Row {
-        EffectRow::new(EffectSet::default(), Vec::new(), tail)
+        EffectRow::new(EffectSet::default(), Arc::default(), tail)
     }
 
     pub fn pure() -> Row {

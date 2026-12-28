@@ -369,6 +369,71 @@ data H a <e> = | H (Unit -> <e> a)
         assert_eq!(fields.ty(&mut table, node, 0, &mut nodes), first);
     }
 
+    /// フィールドの型がrowの引数の型引数を写すと、n個のフィールドとm個のラベルでm×n個の型引数になる。読む型は同じなので、
+    /// 並びが同じ場所にあることを確かめる。
+    #[test]
+    fn the_field_types_of_a_value_share_the_arguments_of_its_row_argument() {
+        let (program, _) = crate::test_program_with_files(
+            "\
+effect Tick where
+  tick : Unit -> Int
+
+effect Put a where
+  put : a -> Unit
+
+data F <e> = | F { run : Unit -> <e> Int }
+data R <e> = | R { a : Unit -> <e> Int, b : Unit -> <Tick | e> Int, c : F <e> }
+",
+        );
+        let context = Context::new(&program);
+        let signatures: Signatures = crate::check::signatures(&program, &context);
+        let effect = |name: &str| {
+            let mut effects = program.effects();
+            effects.find(|(_, effect)| effect.name == name).unwrap().0
+        };
+        let (id, constructor) = (program.constructors())
+            .find(|(_, c)| c.name == "R")
+            .unwrap();
+        let mut table = Table::new(&context);
+        let label = Label {
+            effect: effect("Put"),
+            args: vec![table.int],
+        };
+        let tail = table.fresh_row_var();
+        let argument = table.row(vec![label], Tail::Var(tail));
+        assert_eq!(argument.args().len(), 1);
+        let node = table.alloc(TyShape::Con(
+            constructor.ty,
+            Vec::new(),
+            vec![argument.clone()],
+        ));
+        let mut nodes = FieldNodes::default();
+        let types = signatures
+            .fields(id)
+            .all(&mut table, node, &mut nodes)
+            .to_vec();
+        for ty in types {
+            let row = match table.shape(ty) {
+                TyShape::Fn { row, .. } => row,
+                TyShape::Con(_, _, rows) => &rows[0],
+                _ => unreachable!("the fields are arrows and data types"),
+            };
+            assert!(std::ptr::eq(row.args(), argument.args()));
+        }
+
+        // 束縛した末尾を通して読むときも、型引数は束縛の並びを指す
+        let put = Label {
+            effect: effect("Put"),
+            args: vec![table.unit],
+        };
+        let open = Row::end(Tail::Var(tail));
+        let bound = table.row(vec![put], Tail::Closed);
+        assert_eq!(table.unify_row(&open, &bound), Ok(()));
+        let first = table.resolve_row(&open);
+        assert_eq!(first.args().len(), 1);
+        assert!(std::ptr::eq(table.resolve_row(&open).args(), first.args()));
+    }
+
     /// 上限`bound`の下の、joinでない上限の集まり。
     fn joined(lin: &Bounds<Linearity>, bound: Bound<Linearity>) -> FxHashSet<Bound<Linearity>> {
         let mut leaves = FxHashSet::default();

@@ -1350,7 +1350,7 @@ fn check_main(
         types.intern(TypeKind::Fn {
             param: types.unit(),
             lin: Lin::Unr,
-            row: RowType::new(effects, Vec::new(), None),
+            row: RowType::new(effects, Arc::default(), None),
             ret: types.unit(),
         })
     };

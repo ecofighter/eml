@@ -3,6 +3,8 @@
 //! シグネチャなしで、局所の`let`と同じく単相に推論する。入力の関数はほかの関数から参照されないので、1つだけのSCCとして、
 //! ほかの関数と同じ道でKindを解いて書き出す。
 
+use std::sync::Arc;
+
 use eml_diagnostics::{Diagnostic, Label, SourceFiles};
 use eml_hir::{EffectId, FunctionId, Generics, InputKind, Program, ValueItem};
 use rustc_hash::FxHashMap;
@@ -209,7 +211,11 @@ pub(super) fn finish_input(
     let function_ty = types.intern(TypeKind::Fn {
         param: types.unit(),
         lin: Lin::Unr,
-        row: RowType::new(context.collect(labels.iter().copied()), Vec::new(), None),
+        row: RowType::new(
+            context.collect(labels.iter().copied()),
+            Arc::default(),
+            None,
+        ),
         ret: ty,
     });
     signatures

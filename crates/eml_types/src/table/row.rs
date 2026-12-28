@@ -3,6 +3,7 @@ use rustc_hash::FxHashSet;
 use super::level::Member;
 use super::unify::Meet;
 use super::*;
+use crate::effects::share;
 use crate::walk::any_preorder;
 
 /// 範囲の外へ出るかを調べる印。`var`の地点のエフェクト、rigidな型の定数 (領域の定数と操作ごとの型変数)、
@@ -23,7 +24,7 @@ impl Table<'_> {
             .collect(labels.iter().map(|label| label.effect));
         labels.sort_by_key(|label| self.context.effects[label.effect].key);
         let args = labels.into_iter().flat_map(|label| label.args).collect();
-        EffectRow::new(effects, args, tail)
+        EffectRow::new(effects, share(args), tail)
     }
 
     /// 束縛済みのrow変数を展開したrow。変数ごとに覚えた結果を使うので、同じrowを何度読んでも、写すのはラベルの型引数
@@ -104,8 +105,8 @@ impl Table<'_> {
     ) -> EffectRow<Ty, U> {
         let effects = self.context.plus(front.effects(), back.effects());
         let args = match (front.args().is_empty(), back.args().is_empty()) {
-            (true, _) => back.args().to_vec(),
-            (_, true) => front.args().to_vec(),
+            (true, _) => back.shared_args(),
+            (_, true) => front.shared_args(),
             _ => {
                 // 型引数の短い並びのラベルだけをたどり、長い並びは区間ごと写す。同じエフェクトの型引数は、`front`の
                 // ものを前に置く (docs/spec/types.mdの「推論」)
@@ -137,7 +138,7 @@ impl Table<'_> {
                     (read, taken) = (at, next);
                 }
                 args.extend_from_slice(&long.1[read..]);
-                args
+                share(args)
             }
         };
         EffectRow::new(effects, args, back.tail)
@@ -157,7 +158,7 @@ impl Table<'_> {
                 start = end;
             }
         }
-        EffectRow::new(effects, args, ())
+        EffectRow::new(effects, share(args), ())
     }
 
     /// 2つのrowの同じエフェクトのラベルを前から対にした組のうち、型引数が違うもの。左は`a`である。

@@ -592,20 +592,30 @@ impl EffectSets {
 
 /// エフェクトのrow。推論の表、`Shape`、`TypeStore`が、違う型引数で使う。
 ///
-/// エフェクトの集合だけを共有し、ラベルの型引数は、正規順に平らに並べて自分で持つ。型引数を集合に入れないのは、解く前の
-/// 型が等しいかどうかは、後の束縛で変わるからである。同じエフェクトのラベルの型引数は、内側のものから並べる
+/// ラベルの型引数は、集合に入れずに、正規順に平らに並べて持つ。解く前の型が等しいかどうかは、後の束縛で変わるからで
+/// ある。並びは変更せずにrowの間で共有する。1つのrowの引数の型は、そのrow変数を使う型のすべてに入るので、写せば型の数と
+/// ラベルの数の積の大きさになる。同じエフェクトのラベルの型引数は、内側のものから並べる
 /// (docs/spec/types.mdの「推論」)。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EffectRow<A, T> {
     effects: EffectSet,
-    args: Vec<A>,
+    args: Arc<[A]>,
     pub tail: T,
+}
+
+/// 型引数の並びを共有する形にする。空の並びは、rowごとに確保せず、標準ライブラリが持つ1つを指す。
+pub(crate) fn share<A>(args: Vec<A>) -> Arc<[A]> {
+    if args.is_empty() {
+        Arc::default()
+    } else {
+        args.into()
+    }
 }
 
 impl<A, T> EffectRow<A, T> {
     /// `args`は、`effects`のラベルの型引数を正規順に並べたものである。型引数の数の合わないラベルは、HIRが誤りのrowに
     /// する (E1015)ので、ここには来ない。
-    pub(crate) fn new(effects: EffectSet, args: Vec<A>, tail: T) -> EffectRow<A, T> {
+    pub(crate) fn new(effects: EffectSet, args: Arc<[A]>, tail: T) -> EffectRow<A, T> {
         debug_assert_eq!(
             args.len(),
             effects.args(),
@@ -627,11 +637,20 @@ impl<A, T> EffectRow<A, T> {
         &self.args
     }
 
+    /// `args`を写さずに持つためのもの。
+    pub(crate) fn shared_args(&self) -> Arc<[A]> {
+        Arc::clone(&self.args)
+    }
+
     /// 型引数と末尾を写したrow。エフェクトの集合は共有する。
     pub fn map<B, U>(&self, arg: impl FnMut(&A) -> B, tail: U) -> EffectRow<B, U> {
         EffectRow {
             effects: self.effects.clone(),
-            args: self.args.iter().map(arg).collect(),
+            args: if self.args.is_empty() {
+                Arc::default()
+            } else {
+                self.args.iter().map(arg).collect()
+            },
             tail,
         }
     }
@@ -698,7 +717,7 @@ pub(crate) fn test_row(
     let mut labels = labels;
     labels.sort_by_key(|label| facts(label).key);
     let args = labels.into_iter().flat_map(|label| label.args).collect();
-    EffectRow::new(effects, args, tail)
+    EffectRow::new(effects, share(args), tail)
 }
 
 #[cfg(test)]

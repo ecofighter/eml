@@ -50,7 +50,7 @@ The three guards run `check`, every dump and the passes to LIR at their full siz
 - `eml_cli` `bench::owned_variants`, `scaling::{a_cps_chain_of_int_continuations_keeps_the_stack_flat, a_tail_apply_from_lambda_to_lambda_grows_the_heap_only_by_its_closures}`. In the first of the two `scaling` tests the last copy of the chain has a hashed name, because its key is now over 80 characters; the chain keeps its length.
 - The `@#` names in the hand-written LIR of `eml_lir/tests` are input and keep 16 digits.
 
-Units 1, 2, 4, 5 and 9 change no expected value.
+Units 1, 2, 4, 5, 5b and 9 change no expected value.
 
 ## 3. New tests
 
@@ -60,6 +60,7 @@ Units 1, 2, 4, 5 and 9 change no expected value.
 | 3 | `eml_types` `effects::tests::sums_and_differences_match_counts` (4,000 random sums and differences against a map of counts, also `len`, `count`, `find` and equality; keys with arity 0 to 2, some extern), `sets_of_two_makers_are_never_taken_for_each_other` (two sets with one number); `table::tests::a_mask_agrees_with_counting_the_written_labels` (2,000 seeds; it must fail when `keep` is always 0); `an_extern_effect_with_a_parameter_is_only_reported` in `tests/check.rs` (the checker reports the error and does not panic) |
 | 3 | depth shapes and catalogue rows `wide_row_handles`, `wide_row_join`, `wide_row_half`, `wide_row_record`, `wide_row_missing`; the catalogue row of `row_arg_projections` |
 | 5 | depth shapes and catalogue rows `wide_row_instances`, `wide_row_method`; an arm with `Cut::All` in `sums_and_differences_match_counts` |
+| 5b | `eml_types` `shape::fields::tests::the_field_types_of_a_value_share_the_arguments_of_its_row_argument` |
 | 6 | UI `run/effects/mask_of_many_effects.em` |
 | 6 | `eml_lir` `text::a_repeated_mask_list_is_refused`, `text::an_unused_mask_is_accepted` (to write) |
 | 7 | `eml_jit` `effects::masks_under_awkward_effect_names_have_their_own_data` |
