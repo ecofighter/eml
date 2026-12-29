@@ -2855,7 +2855,7 @@ fn owned_variants() {
     scripts/wc:
     scripts/grep:
     scripts/logstat:
-    scripts/csv2jsonl: convert$handle0$yield@#22031fe5edd465bb$owned convert$handle0$yield@#315c772923134341$owned rows$let$after_quote@#e184ce0ea59753f6$h0$owned rows$let$after_quote@#e184ce0ea59753f6$owned rows$let$field@#fb526ad2d9943e53$h0$owned rows$let$field@#fb526ad2d9943e53$hj13$owned rows$let$field@#fb526ad2d9943e53$owned rows$let$in_quotes@#a330da13ffd556f8$owned rows$let$row_start@#74a7b3a5e5e7a0fe$owned
+    scripts/csv2jsonl: convert$handle0$yield@#c81e0c50e090d076bad92b61ce29c12e$owned convert$handle0$yield@#d0303c006a32e94aa7a5e6a665293645$owned rows$let$after_quote{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$h0$owned rows$let$after_quote{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$owned rows$let$field{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$h0$owned rows$let$field{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$hj13$owned rows$let$field{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$owned rows$let$in_quotes{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$owned rows$let$row_start{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$owned
     scripts/deploy:
     total: 9
     ");

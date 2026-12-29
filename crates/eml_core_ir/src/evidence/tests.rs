@@ -3,7 +3,7 @@
 
 use crate::text::{read, write};
 use crate::{Program, Rhs, StmtKind, TermKind, verify_evidence};
-use eml_lir::{BlockId, FnIdx, MaskItem, Prim};
+use eml_lir::{BlockId, FnIdx, MaskItem, Prim, Repr};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::split::{Annotations, split};
@@ -68,17 +68,17 @@ fn split_named(program: &mut Program, name: &str, annotations: &Annotations) {
 
 #[test]
 fn helpers_have_their_final_form() {
-    // `prompt$` は `resume$` と `rewind$` を参照するので、まとめて作られる。同じ項目の `mask$` は1つである
+    // `prompt$` は `resume$` と `rewind$` を参照するので、まとめて作られる。`mask$` は1つである
     let mut program = program(
         "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
     );
     let mut helpers = Helpers::default();
     let id = helpers.id(&mut program);
     let prompt = helpers.prompt(&mut program);
-    let state = mask(&mut helpers, &mut program, item(0, 0, 1));
+    let state = helpers.mask(&mut program);
     assert_eq!(helpers.id(&mut program), id);
     assert_eq!(helpers.prompt(&mut program), prompt);
-    assert_eq!(mask(&mut helpers, &mut program, item(0, 0, 1)), state);
+    assert_eq!(helpers.mask(&mut program), state);
     insta::assert_snapshot!(shown(&program), @r#"
     effect State { get(unit) -> tobj }
     entry main
@@ -88,24 +88,23 @@ fn helpers_have_their_final_form() {
     fn main() -> unit {
       return ()
     }
-    yields fn "mask$[State]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
-      mask #0 = [State]
-      let w.2: evv = prim evv_get()
-      let m.3: evv = prim evv_mask[#0](w.2)
-      let u.4: unit = prim evv_set(m.3)
-      let r.5: tobj poly = yields apply k.0(v.1)
-      let y.6: int = prim yielding()
-      switch y.6 { 0 -> b2, _ -> b1 }
+    yields fn mask$(m.0: mask, k.1: tobj poly, v.2: tobj poly) -> tobj poly {
+      let w.3: evv = prim evv_get()
+      let w.4: evv = prim evv_mask(m.0, w.3)
+      let u.5: unit = prim evv_set(w.4)
+      let r.6: tobj poly = yields apply k.1(v.2)
+      let y.7: int = prim yielding()
+      switch y.7 { 0 -> b2, _ -> b1 }
     b1:
-      let u.7: unit = drop r.5
-      let k.8: tobj poly = prim yield_cont_take()
-      let k.9: tobj poly = closure "mask$[State]"(k.8)
-      let u.10: unit = prim yield_cont_set(k.9)
-      let d.11: obj poly = prim dummy()
-      return d.11
+      let u.8: unit = drop r.6
+      let k.9: tobj poly = prim yield_cont_take()
+      let k.10: tobj poly = closure mask$(m.0, k.9)
+      let u.11: unit = prim yield_cont_set(k.10)
+      let d.12: obj poly = prim dummy()
+      return d.12
     b2:
-      let u.12: unit = prim evv_set(w.2)
-      return r.5
+      let u.13: unit = prim evv_set(w.3)
+      return r.6
     }
     yields fn prompt$(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
       let w.3: evv = prim ev_take_evv(ev.0)
@@ -255,59 +254,51 @@ fn rewind_requested_first_numbers_the_trio_as_rewind_resume_prompt() {
     assert_trio(Trio::Rewind, ["rewind$", "resume$", "prompt$"]);
 }
 
-fn item(effect: u32, keep: u32, skip: u32) -> MaskItem {
-    MaskItem { effect, keep, skip }
-}
-
-/// 項目1つの`mask`の補助の関数。
-fn mask(helpers: &mut Helpers, program: &mut Program, item: MaskItem) -> FnIdx {
-    let mask = program.masks.intern(vec![item]);
-    helpers.mask(program, mask)
-}
-
+/// 補助の関数の名前もコードも`mask`によらない。項目や番号が入ると、同じ名前の関数のコードがプログラムのほかの部分で変わる
+/// (docs/spec/lir.mdの「追記」)。
 #[test]
-fn a_mask_with_kept_handlers_is_named_by_its_items() {
+fn every_mask_shares_one_helper() {
     let mut program = program(
-        "effect State { get(unit) -> tobj }\neffect Yield { y(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
-    );
-    let mut helpers = Helpers::default();
-    let kept = mask(&mut helpers, &mut program, item(1, 1, 1));
-    assert_eq!(program.function(kept).name, "mask$[Yield@1]");
-    assert!(
-        shown(&program).contains("mask #0 = [Yield@1]"),
-        "{}",
-        shown(&program)
-    );
+        "\
+effect State { get(unit) -> tobj }
+effect Yield { y(unit) -> tobj }
+mask #0 = [State*2]
+mask #1 = [State, Yield@1]
+entry main
+fn main() -> unit {
+  return ()
 }
-
-#[test]
-fn a_mask_names_its_items() {
-    let mut program = program(
-        "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
+yields fn f(c.0: tobj) -> tobj {
+  let a.1: tobj = mask #0 yields apply c.0(1)
+  let b.2: tobj = mask #1 yields apply c.0(a.1)
+  return b.2
+}
+",
     );
-    let mut helpers = Helpers::default();
-    let once = mask(&mut helpers, &mut program, item(0, 0, 1));
-    let twice = mask(&mut helpers, &mut program, item(0, 0, 2));
-    assert_ne!(once, twice);
-    assert_eq!(program.function(twice).name, "mask$[State*2]");
+    super::evidence(&mut program);
+    let shown = shown(&program);
+    for made in ["closure mask$(mask #0, ", "closure mask$(mask #1, "] {
+        assert!(shown.contains(made), "{shown}");
+    }
+    assert_eq!(shown.matches("fn mask$").count(), 1, "{shown}");
 }
 
 #[test]
 fn a_masked_point_wraps_the_continuation_and_resumes_after_restoring_the_evv() {
     // `call p()` は `yields` でない相手への呼び出しだが、`mask` の呼び出しなので地点になる。遅い道は κ を
-    // `mask$[State]` で包み、続きは `evv_set(w.2)` の後から始まるので `w.2` を捕まえない。handle の本体の
+    // `mask$` で包み、続きは `evv_set(w.2)` の後から始まるので `w.2` を捕まえない。handle の本体の
     // `yields apply` は地点にしない
     let mut program = program(
         "\
 effect State { get(unit) -> tobj }
+mask #0 = [State]
 entry p
 fn p() -> int {
   return 2
 }
 yields fn f(a.0: int, h.1: tobj) -> int {
-  mask #0 = [State]
   let w.2: tobj = prim evv_get()
-  let m.3: tobj = prim evv_mask[#0](w.2)
+  let m.3: tobj = prim evv_mask(mask #0, w.2)
   let u.4: unit = prim evv_set(m.3)
   let x.5: int = call p()
   let u.6: unit = prim evv_set(w.2)
@@ -318,7 +309,11 @@ yields fn f(a.0: int, h.1: tobj) -> int {
 ",
     );
     let at = (BlockId(0), 3);
-    let mask = program.masks.intern(vec![item(0, 0, 1)]);
+    let mask = program.masks.intern(vec![MaskItem {
+        effect: 0,
+        keep: 0,
+        skip: 1,
+    }]);
     let annotations = Annotations {
         not_yield_points: FxHashSet::from_iter([(BlockId(0), 5)]),
         masked: FxHashMap::from_iter([(at, mask)]),
@@ -327,6 +322,7 @@ yields fn f(a.0: int, h.1: tobj) -> int {
     split_named(&mut program, "f", &annotations);
     insta::assert_snapshot!(shown(&program), @r#"
     effect State { get(unit) -> tobj }
+    mask #0 = [State]
     entry p
     yields fn compose$(k.0: tobj poly, c.1: tobj poly, x.2: tobj poly) -> tobj poly {
       let r.3: tobj poly = yields apply k.0(x.2)
@@ -344,16 +340,15 @@ yields fn f(a.0: int, h.1: tobj) -> int {
       return t.10
     }
     yields fn f(a.0: int, h.1: tobj) -> int {
-      mask #0 = [State]
       let w.2: tobj = prim evv_get()
-      let m.3: tobj = prim evv_mask[#0](w.2)
+      let m.3: tobj = prim evv_mask(mask #0, w.2)
       let u.4: unit = prim evv_set(m.3)
       let x.5: int = call p()
       let y.6: int = prim yielding()
       switch y.6 { 0 -> b2, _ -> b1 }
     b1:
       let k.7: tobj poly = prim yield_cont_take()
-      let k.8: tobj poly = closure "mask$[State]"(k.7)
+      let k.8: tobj poly = closure mask$(mask #0, k.7)
       let c.9: tobj = closure f$k0(a.0, h.1)
       let k.10: tobj poly = closure compose$(k.8, c.9)
       let u.11: unit = prim yield_cont_set(k.10)
@@ -369,24 +364,23 @@ yields fn f(a.0: int, h.1: tobj) -> int {
       let s.4: int = extern "core.Prelude.Num Int.+"(x.2, a.0)
       return s.4
     }
-    yields fn "mask$[State]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
-      mask #0 = [State]
-      let w.2: evv = prim evv_get()
-      let m.3: evv = prim evv_mask[#0](w.2)
-      let u.4: unit = prim evv_set(m.3)
-      let r.5: tobj poly = yields apply k.0(v.1)
-      let y.6: int = prim yielding()
-      switch y.6 { 0 -> b2, _ -> b1 }
+    yields fn mask$(m.0: mask, k.1: tobj poly, v.2: tobj poly) -> tobj poly {
+      let w.3: evv = prim evv_get()
+      let w.4: evv = prim evv_mask(m.0, w.3)
+      let u.5: unit = prim evv_set(w.4)
+      let r.6: tobj poly = yields apply k.1(v.2)
+      let y.7: int = prim yielding()
+      switch y.7 { 0 -> b2, _ -> b1 }
     b1:
-      let u.7: unit = drop r.5
-      let k.8: tobj poly = prim yield_cont_take()
-      let k.9: tobj poly = closure "mask$[State]"(k.8)
-      let u.10: unit = prim yield_cont_set(k.9)
-      let d.11: obj poly = prim dummy()
-      return d.11
+      let u.8: unit = drop r.6
+      let k.9: tobj poly = prim yield_cont_take()
+      let k.10: tobj poly = closure mask$(m.0, k.9)
+      let u.11: unit = prim yield_cont_set(k.10)
+      let d.12: obj poly = prim dummy()
+      return d.12
     b2:
-      let u.12: unit = prim evv_set(w.2)
-      return r.5
+      let u.13: unit = prim evv_set(w.3)
+      return r.6
     }
     fn p() -> int {
       return 2
@@ -606,13 +600,13 @@ fn compose_and_mask_drop_r_on_their_slow_paths() {
     );
     let mut helpers = Helpers::default();
     helpers.compose(&mut program);
-    mask(&mut helpers, &mut program, item(0, 0, 1));
+    helpers.mask(&mut program);
     let shown = write(&erase_origins(&program));
-    for name in ["compose$", "mask$[State]"] {
+    for name in ["compose$", "mask$"] {
         let slow = block_lines(&shown, name, "b1");
         assert_eq!(
             drops(&slow[..1]),
-            [if name == "compose$" { "r.3" } else { "r.5" }],
+            [if name == "compose$" { "r.3" } else { "r.6" }],
             "{shown}"
         );
         assert_eq!(drops(&slow).len(), 1, "{shown}");
@@ -625,7 +619,8 @@ fn compose_and_mask_drop_r_on_their_slow_paths() {
 
 /// EPはdocs/spec/core-ir.mdの「EP が作る補助の関数」の不変条件を守る。yieldの地点で生きている文脈の変数はない。プログラムは
 /// 文脈の変数を束縛するすべての形 (handleの所、`mask`の包み、underの形のエントリ、再開するエントリ、`never`のエントリ、補助
-/// の関数) を持ち、EPの出力のどのyieldの地点でも、遅い道の入口で生きている変数は文脈のReprを持たない。
+/// の関数) を持ち、EPの出力のどのyieldの地点でも、遅い道の入口で生きている変数は`mask`のほかの文脈のReprを
+/// 持たない。
 /// 継続は遅い道で作るので、そこで生きている変数が継続の区間に持ち越すものである。速い道は`mask`の包みが`w0`を使うので見ない。
 #[test]
 fn no_context_variable_is_live_at_a_yield_point() {
@@ -635,12 +630,12 @@ layout (,) { (,)(tobj, tobj) }
 effect Ask { ask(tobj) -> tobj }
 effect Log { log(tobj) -> tobj }
 effect Fail { never fail(tobj) -> never }
+mask #0 = [Ask]
 entry g
 fn g(x.0: tobj) -> tobj {
   return x.0
 }
 yields fn main() -> tobj {
-  mask #0 = [Ask]
   let r.0: tobj = handle Ask((), &body) { ask: &ask } return &ret
   let r.1: tobj = handle Log((), &body) { log: &log } return &ret
   let r.2: tobj = handle Fail((), &body) { fail: &fail } return &ret
@@ -708,7 +703,7 @@ fn ret(x.0: tobj, s.1: unit) -> tobj {
             points += 1;
             for &var in &live_in[slow.0 as usize] {
                 assert!(
-                    !function.repr(var).is_context(),
+                    !function.repr(var).is_context() || function.repr(var) == Repr::Mask,
                     "`{}.{}` is live at a yield point of `{}`\n{shown}",
                     function.vars[var.0 as usize].name,
                     var.0,
@@ -717,6 +712,6 @@ fn ret(x.0: tobj, s.1: unit) -> tobj {
             }
         }
     }
-    // `body`、`log$entry`、`main`、`compose$`、`mask$[Ask]`のyieldの地点
+    // `body`、`log$entry`、`main`、`compose$`、`mask$`のyieldの地点
     assert!(points >= 5, "{points}\n{shown}");
 }

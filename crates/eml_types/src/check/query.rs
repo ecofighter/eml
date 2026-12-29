@@ -49,10 +49,9 @@ enum Visit {
 fn each_visit(table: &Table<'_>, (ty, negative): State, mut f: impl FnMut(Visit)) {
     let state = |ty: Ty, negative: bool| Visit::State((table.resolve(ty), negative));
     let row = |row: &Row, tail_negative: bool, f: &mut dyn FnMut(Visit)| {
-        for label in table.resolved_labels(row) {
-            label.args.iter().for_each(|&arg| f(state(arg, negative)));
-        }
-        if let Tail::Var(var) = table.resolved_tail(row) {
+        let row = table.resolve_row(row);
+        row.args().iter().for_each(|&arg| f(state(arg, negative)));
+        if let Tail::Var(var) = row.tail {
             f(Visit::Tail(var, tail_negative));
         }
     };
@@ -244,10 +243,7 @@ mod tests {
     const DOUBLINGS: usize = 64;
 
     fn open(tail: RowVar) -> Row {
-        Row {
-            labels: Vec::new(),
-            tail: Tail::Var(tail),
-        }
+        Row::end(Tail::Var(tail))
     }
 
     fn rows(found: &Occurrences) -> Vec<(RowVar, usize, bool)> {

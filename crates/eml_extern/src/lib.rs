@@ -176,6 +176,9 @@ pub enum Repr {
     Rev,
     /// リスト`evv`。`()`か、節点のリストである。
     Evv,
+    /// `mask`の表の行を指す、数えない1語。定数`Atom::Mask`だけが作り、`evv_mask`が確かめずに読む
+    /// (docs/spec/lir.mdの「値の表現」)。
+    Mask,
     /// reuse の token。解放した箱を指すか、空を表す1語で、RC の対象ではない。LIR の reuse のパスだけが作り、extern の
     /// 行、配置、操作の表、Core IR には現れない (docs/spec/object-model.md の「reuse」)。
     Token,
@@ -194,21 +197,29 @@ impl Repr {
     pub fn is_rc(self) -> bool {
         match self {
             Repr::Obj | Repr::TObj | Repr::Ev | Repr::Cev | Repr::Rev | Repr::Evv => true,
-            Repr::Int | Repr::Float | Repr::Enum | Repr::Unit | Repr::Token | Repr::Struct(_) => {
-                false
-            }
+            Repr::Int
+            | Repr::Float
+            | Repr::Enum
+            | Repr::Unit
+            | Repr::Mask
+            | Repr::Token
+            | Repr::Struct(_) => false,
         }
     }
 
-    /// 値の参照 (`obj`か`tobj`)。文脈のReprはRCの対象だが値ではないので、自分とだけ互換である (docs/spec/lir.mdの
+    /// 値の参照 (`obj`か`tobj`)。文脈のReprは値ではないので、自分とだけ互換である (docs/spec/lir.mdの
     /// 「値の表現」)。
     pub fn is_value_ref(self) -> bool {
         matches!(self, Repr::Obj | Repr::TObj)
     }
 
-    /// 文脈のRepr (`ev`、`cev`、`rev`、`evv`)。ランタイムが持つ物体の役である (docs/spec/lir.mdの「値の表現」)。
+    /// 文脈のRepr (`ev`、`cev`、`rev`、`evv`、`mask`)。基本操作だけが使い、値の中には置かれない
+    /// (docs/spec/lir.mdの「値の表現」)。
     pub fn is_context(self) -> bool {
-        matches!(self, Repr::Ev | Repr::Cev | Repr::Rev | Repr::Evv)
+        matches!(
+            self,
+            Repr::Ev | Repr::Cev | Repr::Rev | Repr::Evv | Repr::Mask
+        )
     }
 
     /// 箱を要する Repr。一様な位置との間で `box` と `unbox` を要する。`unit` は命令なしで `tobj` と行き来するので
@@ -250,6 +261,7 @@ impl Repr {
             Repr::Cev => "cev",
             Repr::Rev => "rev",
             Repr::Evv => "evv",
+            Repr::Mask => "mask",
             Repr::Token => "token",
             Repr::Struct(_) => "struct",
         }

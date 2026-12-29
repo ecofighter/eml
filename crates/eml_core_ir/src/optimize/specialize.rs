@@ -4,7 +4,7 @@
 //! 名前の複製は同じコードになる (docs/spec/lir.mdの「追記」)。
 
 use super::known::{self, Callee, KnownClosure};
-use crate::fnv::Fnv;
+use crate::name_hash::{Domain, Key as NameKey};
 use crate::{Call, CoreFn, Program, Rhs, StmtKind};
 use eml_lir::{Atom, Ctor, FnIdx, Layout, Mark, Repr, Structs, VarId, VarInfo, push_var};
 use rustc_hash::FxHashMap;
@@ -13,7 +13,7 @@ use rustc_hash::FxHashMap;
 pub(crate) const MAX_KEY_DEPTH: usize = 4;
 
 /// 名前の上限の文字数。超えた名前は、translate の instance の名前と同じくハッシュの形にする。
-const NAME_LIMIT: usize = 64;
+const NAME_LIMIT: usize = 80;
 
 /// 複製が受け取る既知の閉包の形。`captures` は閉包の関数の捕獲の位置の引数の Repr と印で、閉包の関数と捕獲の数で
 /// 決まる。捕獲の値そのものは鍵に入れず、複製の引数として渡す。捕獲の Repr を関数の側にそろえるのは、名前 (関数の
@@ -255,7 +255,7 @@ pub(crate) fn key_depth(depths: &[usize], key: &Key) -> usize {
 /// `<callee>{<i>=<closure fn>/<captures>, …}`。捕獲のない閉包は`/<captures>`を省く。`con`の形は
 /// `<配置> #<タグ>(<フィールド>, …)`で、フィールドは閉包の形か、値のまま渡すフィールドの`_`である。handleの節の
 /// 複製は`<callee>@{…} via <owner>`である。上限を超えた名前は、呼び出し先の`@`より前の部分に、名前全体のハッシュを
-/// 付けた`<base>@#<16 hex>`にする。
+/// 付けた`<base>@#<32 hex>`にする。
 ///
 /// 捕獲のReprと印は閉包の関数と捕獲の数で決まり (`Specializer::shape`)、値のフィールドのReprと印はコンストラクタで
 /// 決まるので、名前は鍵を区別する。同じ関数の部分適用でも、捕獲の数が違えば複製の引数が違う。数を書かないと、同じ
@@ -296,7 +296,7 @@ pub(crate) fn copy_name(callees: &[Callee], layouts: &[Layout], key: &Key) -> St
 }
 
 /// 上限を超えた複製の名前 `name` を、呼び出し先 `callee` の名前の `@` より前の部分に、`name` 全体のハッシュを付けた
-/// `<base>@#<16 hex>` にする。上限以内ならそのまま返す。handler への特殊化の複製も同じ形にする
+/// `<base>@#<32 hex>` にする。上限以内ならそのまま返す。handler への特殊化の複製も同じ形にする
 /// (docs/spec/core-ir.md の「鍵と名前」)。
 ///
 /// `@` は鍵の `{…}` の外で探す。後の回の handler の複製は内側の複製 `f{H=…}` を呼び出し先にするので、鍵の中の `@`
@@ -317,9 +317,9 @@ pub(crate) fn limited(callee: &str, name: String) -> String {
             c == '@' && depth == 0
         })
         .map_or(callee.len(), |(at, _)| at);
-    let mut state = Fnv::new();
-    state.text(&name);
-    format!("{}@#{:016x}", &callee[..end], state.0)
+    let mut key = NameKey::new(Domain::Copy);
+    key.text(&name);
+    format!("{}@#{:032x}", &callee[..end], key.finish())
 }
 
 /// 引数を特殊化してよい位置。本体でその引数を `apply` するか、直接の呼び出しに渡すか、`closure` で捕まえるか、

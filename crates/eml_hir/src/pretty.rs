@@ -733,14 +733,14 @@ impl Printer<'_> {
 
     /// 書いた row。省略した row は `None` である。
     fn row(&self, types: &la_arena::Arena<TypeRef>, row: &RowRef) -> Option<String> {
-        let effect_names = |effects: &[EffectRef]| -> Vec<String> {
-            effects
-                .iter()
-                .map(|effect| {
+        let effect_names = |labels: &WrittenLabels| -> Vec<String> {
+            labels
+                .iter(self.program)
+                .map(|(effect, args)| {
                     let mut text = NamesView::canonical(&self.program.names)
-                        .effect(effect.effect)
+                        .effect(effect)
                         .to_string();
-                    for &arg in &effect.args {
+                    for &arg in args {
                         write!(text, " {}", self.ty_atom(types, arg)).unwrap();
                     }
                     text
@@ -749,13 +749,13 @@ impl Printer<'_> {
         };
         Some(match row {
             RowRef::Omitted => return None,
-            RowRef::Closed { effects, .. } => format!("<{}>", effect_names(effects).join(", ")),
-            RowRef::Open { effects, tail, .. } => {
+            RowRef::Closed { labels, .. } => format!("<{}>", effect_names(labels).join(", ")),
+            RowRef::Open { labels, tail, .. } => {
                 let tail = &self.generics.row_vars()[*tail].name;
-                if effects.is_empty() {
+                if labels.effects.is_empty() {
                     format!("<{tail}>")
                 } else {
-                    format!("<{} | {tail}>", effect_names(effects).join(", "))
+                    format!("<{} | {tail}>", effect_names(labels).join(", "))
                 }
             }
             RowRef::Error => "<error>".to_string(),

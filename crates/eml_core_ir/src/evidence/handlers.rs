@@ -284,7 +284,7 @@ fn clause_target(function: &CoreFn, value: Atom) -> FnIdx {
                 } if *var == value => Some(*target),
                 _ => None,
             }),
-        Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) => None,
+        Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) | Atom::Mask(_) => None,
     };
     closure.unwrap_or_else(|| {
         panic!(
@@ -641,6 +641,7 @@ fn atom_repr(atom: Atom) -> Repr {
         Atom::Float(_) => Repr::Float,
         Atom::Unit => Repr::Unit,
         Atom::Tag(_) => Repr::Enum,
+        Atom::Mask(_) => Repr::Mask,
         Atom::Fn(_) | Atom::Var(_) => Repr::TObj,
     }
 }
@@ -752,7 +753,7 @@ impl Out<'_> {
             return;
         };
         let outer = self.prim("w", Prim::EvvGet, Vec::new());
-        let masked = self.prim("w", Prim::EvvMask(mask), vec![Atom::Var(outer)]);
+        let masked = self.prim("w", Prim::EvvMask, vec![Atom::Mask(mask), Atom::Var(outer)]);
         self.prim("u", Prim::EvvSet, vec![Atom::Var(masked)]);
         // 子は親へyieldせず、子の`Panic`の中断もyieldでないので、`mask`があっても`par`を地点にしない (docs/spec/core-ir.mdの「yield の地点」)
         if yields && !matches!(target, Call::Par { .. }) {

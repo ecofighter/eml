@@ -1093,7 +1093,7 @@ fn helpers_are_generated() {
         "effect State s where\n  get : Unit -> s\n  put : s -> Unit\n\n{HIDE}run : (Unit -> <e> String) -> <State Int | e> String\nrun cb =\n  let n = get ()\n  let s = cb ()\n  s ++ show n\n\ncb : Unit -> <State String> String\ncb () = get () ++ \"!\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box f = hide 0 cb\n  let r = handle (handle run f with\n                    | ctl get () k -> k 42\n                    | ctl put _ k -> k ()) with\n            | ctl get () k -> k \"str\"\n            | ctl put _ k -> k ()\n  println r"
     );
     let program = eml_test_support::core_until(text.as_str(), Pass::Evidence);
-    for name in ["prompt$", "resume$", "mask$[State]"] {
+    for name in ["prompt$", "resume$", "mask$"] {
         let function = program
             .functions
             .iter()
@@ -1152,16 +1152,15 @@ fn the_mask_wrapper_and_the_next_continuation_call_take_the_calls_origin() {
     insta::assert_snapshot!(function(&shown, &run), @r#"
     internal yields uniform from 1 fn "run<e>$k0"(cb.0: tobj, t.1: obj) -> obj {
       scope s0: function "run" @"test.em":11:5..14:9
-      mask #0 = [State]
       let w.2: evv = prim evv_get() @"test.em":13:11
-      let w.3: evv = prim evv_mask[#0](w.2) @"test.em":13:11
+      let w.3: evv = prim evv_mask(mask #0, w.2) @"test.em":13:11
       let u.4: unit = prim evv_set(w.3) @"test.em":13:11
       let t.5: obj = yields apply cb.0(()) @"test.em":13:11
       let y.6: int = prim yielding() @"test.em":13:11
       switch y.6 { 0 -> b2, _ -> b1 } @"test.em":13:11
     b1:
       let k.7: tobj poly = prim yield_cont_take() @"test.em":13:11
-      let k.8: tobj poly = closure "mask$[State]"(k.7) @"test.em":13:11
+      let k.8: tobj poly = closure mask$(mask #0, k.7) @"test.em":13:11
       let c.9: tobj = closure "run<e>$k1"(t.1) @"test.em":13:11
       let k.10: tobj poly = closure compose$(k.8, c.9) @"test.em":13:11
       let u.11: unit = prim yield_cont_set(k.10) @"test.em":13:11

@@ -7,7 +7,7 @@ use eml_diagnostics::{Diagnostic, FileId, Label, TextRange};
 use eml_extern::{CInt, ExternType, c_faults};
 use eml_hir::{
     Builtin, CDecl, EffectId, FunctionId, FunctionKind, ModuleOrigin, NamesView, Program, RowRef,
-    Signature, TypeDefId, TypeDefKind, TypeRefId, TypeRefKind,
+    Signature, TypeDefId, TypeDefKind, TypeRefId, TypeRefKind, WrittenLabels,
 };
 use rustc_hash::FxHashSet;
 
@@ -541,13 +541,13 @@ impl<'a> Checker<'a> {
     }
 
     fn row_matches(&self, row: &RowRef, expected: &[Expected]) -> bool {
-        let effects = match row {
-            RowRef::Omitted => &[][..],
-            RowRef::Closed { effects, .. } => effects,
+        let (effects, args) = match row {
+            RowRef::Omitted => (&[][..], &[][..]),
+            RowRef::Closed { labels, .. } => (&labels.effects[..], &labels.args[..]),
             RowRef::Open { .. } => return false,
             RowRef::Error => return true,
         };
-        let written: FxHashSet<EffectId> = effects.iter().map(|effect| effect.effect).collect();
+        let written: FxHashSet<EffectId> = effects.iter().copied().collect();
         let wanted: FxHashSet<EffectId> = expected
             .iter()
             .filter_map(|expected| match expected {
@@ -559,7 +559,7 @@ impl<'a> Checker<'a> {
         expected.iter().all(|e| matches!(e, Expected::Effect(_)))
             && written.len() == effects.len()
             && written == wanted
-            && effects.iter().all(|effect| effect.args.is_empty())
+            && args.is_empty()
     }
 
     fn show_effects(&self, effects: &[Expected]) -> String {
@@ -574,12 +574,12 @@ impl<'a> Checker<'a> {
     }
 
     fn show_row(&self, row: &RowRef) -> String {
-        let effect_names = |effects: &[eml_hir::EffectRef]| -> Vec<String> {
-            effects
-                .iter()
-                .map(|effect| {
-                    let mut text = self.names.effect(effect.effect).to_string();
-                    for &arg in &effect.args {
+        let effect_names = |labels: &WrittenLabels| -> Vec<String> {
+            labels
+                .iter(self.program)
+                .map(|(effect, args)| {
+                    let mut text = self.names.effect(effect).to_string();
+                    for &arg in args {
                         write!(text, " {}", self.atom(arg)).unwrap();
                     }
                     text
@@ -588,13 +588,13 @@ impl<'a> Checker<'a> {
         };
         match row {
             RowRef::Omitted => "<>".to_string(),
-            RowRef::Closed { effects, .. } => format!("<{}>", effect_names(effects).join(", ")),
-            RowRef::Open { effects, tail, .. } => {
+            RowRef::Closed { labels, .. } => format!("<{}>", effect_names(labels).join(", ")),
+            RowRef::Open { labels, tail, .. } => {
                 let tail = &self.signature.generics.row_vars()[*tail].name;
-                if effects.is_empty() {
+                if labels.effects.is_empty() {
                     format!("<{tail}>")
                 } else {
-                    format!("<{} | {tail}>", effect_names(effects).join(", "))
+                    format!("<{} | {tail}>", effect_names(labels).join(", "))
                 }
             }
             RowRef::Error => "<error>".to_string(),
@@ -695,10 +695,7 @@ enum Expected {
 
 fn row_args(row: &RowRef) -> Vec<TypeRefId> {
     match row {
-        RowRef::Closed { effects, .. } | RowRef::Open { effects, .. } => effects
-            .iter()
-            .flat_map(|effect| effect.args.iter().copied())
-            .collect(),
+        RowRef::Closed { labels, .. } | RowRef::Open { labels, .. } => labels.args.clone(),
         RowRef::Omitted | RowRef::Error => Vec::new(),
     }
 }
@@ -706,7 +703,7 @@ fn row_args(row: &RowRef) -> Vec<TypeRefId> {
 fn row_is_empty(row: &RowRef) -> bool {
     match row {
         RowRef::Omitted | RowRef::Error => true,
-        RowRef::Closed { effects, .. } => effects.is_empty(),
+        RowRef::Closed { labels, .. } => labels.effects.is_empty(),
         RowRef::Open { .. } => false,
     }
 }

@@ -149,11 +149,12 @@ impl Table<'_> {
 
     /// row の多重度の成分。ラベルごとのエフェクトの多重度と、末尾の row 変数の σ である。
     pub fn row_multiplicities(&self, row: &Row) -> Vec<Bound<Multiplicity>> {
-        let mut mults: Vec<Bound<Multiplicity>> = self
-            .resolved_labels(row)
-            .map(|label| Bound::Const(self.effect_multiplicity(label.effect)))
-            .collect();
-        if let Tail::Var(var) = self.resolved_tail(row) {
+        let row = self.resolve_row(row);
+        let mut mults = Vec::new();
+        if !row.effects().is_empty() {
+            mults.push(Bound::Const(row.effects().multiplicity()));
+        }
+        if let Tail::Var(var) = row.tail {
             mults.push(Bound::Var(self.row_multiplicity_var(var)));
         }
         mults
@@ -269,9 +270,7 @@ impl Table<'_> {
                     {
                         rows.push(tail);
                     }
-                    for label in row.labels {
-                        work.extend(label.args);
-                    }
+                    work.extend(row.args());
                 }
             });
         }
@@ -304,7 +303,7 @@ impl Table<'_> {
                     if let ArrowLin::Var(v) = m {
                         push_unique(&mut lin, *v);
                     }
-                    if let Tail::Var(tail) = self.resolve_row(row).tail
+                    if let Tail::Var(tail) = self.resolved_tail(row)
                         && self.is_rigid_row(tail)
                     {
                         push_unique(&mut mult, self.row_multiplicity_var(tail));
@@ -313,7 +312,7 @@ impl Table<'_> {
                 // `Shape`の番号と同じ順にするため、rowの型引数の`σ`は型の型引数より前に並べる(`Closer::close`)
                 TyShape::Con(_, _, rows) => {
                     for row in rows {
-                        if let Tail::Var(tail) = self.resolve_row(row).tail
+                        if let Tail::Var(tail) = self.resolved_tail(row)
                             && self.is_rigid_row(tail)
                         {
                             push_unique(&mut mult, self.row_multiplicity_var(tail));
@@ -327,9 +326,7 @@ impl Table<'_> {
             shape.for_each_child(|child| match child {
                 Child::Ty(child) => work.push(child),
                 Child::Row(row) => {
-                    for label in self.resolve_row(row).labels {
-                        work.extend(label.args);
-                    }
+                    work.extend(self.resolve_row(row).args());
                 }
             });
             work[first_child..].reverse();

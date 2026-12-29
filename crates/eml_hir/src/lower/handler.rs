@@ -396,17 +396,17 @@ impl BodyLowering<'_> {
             id = *ret;
         }
         let effects = match row? {
-            RowRef::Closed { effects, range: _ }
+            RowRef::Closed { labels, range: _ }
             | RowRef::Open {
-                effects,
+                labels,
                 tail: _,
                 range: _,
-            } => effects,
+            } => &labels.effects,
             RowRef::Omitted | RowRef::Error => return None,
         };
         effects
             .iter()
-            .map(|effect| effect.effect)
+            .copied()
             .find(|&effect| matches!(self.effect(effect).kind, EffectKind::Extern(_)))
     }
 

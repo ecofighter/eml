@@ -415,6 +415,20 @@ fn g() -> int {{
     }
 }
 
+#[test]
+fn a_long_string_does_not_lengthen_the_text_of_its_function() {
+    let clif_of = |n: usize| {
+        let text = format!(
+            "entry entry$main\n{MAIN}fn f() -> unit {{\n  let s.0: obj = const \"{}\"\n  let u.1: unit = extern std.Prelude.println(s.0)\n  return u.1\n}}\n",
+            "a".repeat(n)
+        );
+        clif(&text, "f")
+    };
+    let [short, long] = [1_000, 10_000].map(clif_of);
+    assert_eq!(short.len(), long.len());
+    assert_ne!(short, long);
+}
+
 const SAME: &str = "\
 fn f() -> unit {
   let s.0: obj = const \"same\"

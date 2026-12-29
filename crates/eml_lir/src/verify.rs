@@ -129,6 +129,7 @@ fn verify_at(
     record: bool,
 ) -> Result<Vec<Option<Unwinds>>, VerifyError> {
     distinct_effects(program)?;
+    check::masks(&program.effects, &program.masks)?;
     // 上限は、並びの要素を1つずつ見るほかの検査と、分解の道をさかのぼる所有の検査より前に確かめる
     within_limits(program)?;
     root_abi(program)?;
@@ -1451,7 +1452,12 @@ impl<'a> Checker<'a> {
                             == constructor.fields[index].is_rc()
                         && from_shape.positions[origin.slot] == shape.positions[index]
                 }),
-                Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) | Atom::Fn(_) => false,
+                Atom::Int(_)
+                | Atom::Float(_)
+                | Atom::Unit
+                | Atom::Tag(_)
+                | Atom::Fn(_)
+                | Atom::Mask(_) => false,
             };
             if !kept {
                 return Err(format!(
@@ -1958,7 +1964,6 @@ impl<'a> Checker<'a> {
                 ));
             }
             self.cx.visible(var)?;
-            // 句は`evv_mask`の項目をすべて書くので、誤りのときだけ作る
             if !self.valid(owned, var) {
                 return self.read(owned, var, &lent_text());
             }
@@ -1971,6 +1976,7 @@ impl<'a> Checker<'a> {
         let var = match atom {
             Atom::Var(var) => var,
             Atom::Fn(target) => return self.cx.function_value(target),
+            Atom::Mask(mask) => return self.cx.known_mask(mask),
             Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) => {
                 return Ok(());
             }
@@ -2136,7 +2142,7 @@ impl<'a> Checker<'a> {
                 let boxable = match *atom {
                     Atom::Var(operand) => self.function.repr(operand).needs_box(),
                     Atom::Int(_) | Atom::Float(_) => true,
-                    Atom::Unit | Atom::Tag(_) | Atom::Fn(_) => false,
+                    Atom::Unit | Atom::Tag(_) | Atom::Fn(_) | Atom::Mask(_) => false,
                 };
                 if !boxable {
                     return Err(format!(
@@ -2209,10 +2215,7 @@ impl<'a> Checker<'a> {
         );
         self.consume_and_lend(owned, &consumed, &lent, || match rhs {
             Rhs::Extern { ext, .. } => format!("lent to `{}`", self.program.row(*ext).name),
-            Rhs::Prim(prim, _) => {
-                let Program { effects, masks, .. } = self.program;
-                format!("lent to `prim {}`", prim_text(effects, masks, prim))
-            }
+            Rhs::Prim(prim, _) => format!("lent to `prim {}`", prim_text(prim)),
             // 呼び出しは`check_rhs`の頭で`check_call`へ分かれ、ほかの右辺の`for_each_lent`は何も貸さないので、
             // 文を作るのは貸す引数のあるexternとprimだけである
             _ => unreachable!("outside calls only externs and prims lend"),

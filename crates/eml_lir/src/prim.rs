@@ -1,17 +1,16 @@
 //! evidence passingの基本操作と、REPLのセッションの根を読み書きする基本操作 (docs/spec/lir.mdの「基本操作」)。
 //! 表は`eml_extern`に置かない。`eml_extern`の表は標準ライブラリの宣言と1対1に結び付くが、基本操作はソースに現れないためである。
 
-use crate::{Mark, MaskRef, Repr};
+use crate::{Mark, Repr};
 
-/// 基本操作の種類と即値。エフェクトは`Program.effects`の番号である。`RootGet`と`RootSet`の即値は根の番号である。
+/// 基本操作の種類と即値。`RootGet`と`RootSet`の即値は根の番号である。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Prim {
     EvvGet,
     EvvSet,
     /// 借りたevidenceの節点をリストの先頭に足す。節点の参照はランタイムが自分で取る (docs/spec/lir.mdの「基本操作」)。
     EvvEnter,
-    /// `Program.masks`の番号。項目は空でなく、エフェクトの番号の真に昇順に並ぶ。
-    EvvMask(MaskRef),
+    EvvMask,
     EvRenew,
     /// 状態と外側のリストを取り出し終えた持ち主のevidenceを退かせる (docs/spec/lir.mdの「基本操作」)。
     EvRetire,
@@ -100,14 +99,6 @@ pub struct PrimRow {
     pub ret_mark: Mark,
 }
 
-/// 基本操作の即値。テキストの形は `[…]` に書き、verifier は番号が表にあるかを確かめる。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Immediates {
-    None,
-    Mask(MaskRef),
-    Root(u32),
-}
-
 /// 種類ごとの型、名前、見本(即値を0にしたもの)の並びから、`Prim::KINDS`と`Prim::name`の網羅的な`match`を
 /// 作る。並びから漏れた種類は`match`が網羅的でなくなるので、`Prim::KINDS`に入れ忘れることがない。
 macro_rules! kinds {
@@ -130,7 +121,7 @@ kinds! {
     Prim::EvvGet => "evv_get", Prim::EvvGet;
     Prim::EvvSet => "evv_set", Prim::EvvSet;
     Prim::EvvEnter => "evv_enter", Prim::EvvEnter;
-    Prim::EvvMask(_) => "evv_mask", Prim::EvvMask(MaskRef(0));
+    Prim::EvvMask => "evv_mask", Prim::EvvMask;
     Prim::EvRenew => "ev_renew", Prim::EvRenew;
     Prim::EvRetire => "ev_retire", Prim::EvRetire;
     Prim::EvEvv => "ev_evv", Prim::EvEvv;
@@ -157,35 +148,17 @@ impl Prim {
         Self::KINDS.into_iter().find(|kind| kind.name() == name)
     }
 
-    pub fn immediates(&self) -> Immediates {
+    /// 即値の根の番号。テキストの形は`[…]`に書く。
+    pub fn root(&self) -> Option<u32> {
         match self {
-            Prim::EvvMask(mask) => Immediates::Mask(*mask),
-            Prim::RootGet(root) | Prim::RootSet(root) => Immediates::Root(*root),
-            Prim::EvvGet
-            | Prim::EvvSet
-            | Prim::EvvEnter
-            | Prim::EvRenew
-            | Prim::EvRetire
-            | Prim::EvEvv
-            | Prim::EvTakeEvv
-            | Prim::EvTakeState
-            | Prim::EvLastState
-            | Prim::EvSetState
-            | Prim::Yielding
-            | Prim::YieldStatus
-            | Prim::YieldTo
-            | Prim::YieldAbort
-            | Prim::YieldContTake
-            | Prim::YieldContSet
-            | Prim::YieldFinish
-            | Prim::Dummy
-            | Prim::EmptyMutArray => Immediates::None,
+            Prim::RootGet(root) | Prim::RootSet(root) => Some(*root),
+            _ => None,
         }
     }
 
     pub fn row(&self) -> PrimRow {
         use Mark::{Lin, Poly, Unr};
-        use Repr::{Cev, Ev, Evv, Int, Obj, Rev, TObj, Unit};
+        use Repr::{Cev, Ev, Evv, Int, Mask, Obj, Rev, TObj, Unit};
         const NONE: &[bool] = &[];
         const NO_MARKS: &[Mark] = &[];
         let (params, borrowed, ret, param_marks, ret_mark): (
@@ -198,7 +171,7 @@ impl Prim {
             Prim::EvvGet => (&[], NONE, Evv, NO_MARKS, Unr),
             Prim::EvvSet => (&[Evv], &[false], Unit, &[Unr], Unr),
             Prim::EvvEnter => (&[Evv, Ev], &[false, true], Evv, &[Unr, Lin], Unr),
-            Prim::EvvMask(_) => (&[Evv], &[true], Evv, &[Unr], Unr),
+            Prim::EvvMask => (&[Mask, Evv], &[false, true], Evv, &[Unr, Unr], Unr),
             Prim::EvRenew => (&[Rev, TObj], &[true, false], Ev, &[Unr, Poly], Lin),
             Prim::EvRetire => (&[Ev], &[false], Rev, &[Lin], Unr),
             Prim::EvEvv => (&[Cev], &[true], Evv, &[Unr], Unr),
@@ -284,7 +257,7 @@ mod tests {
             ("evv_get", &[], Unr),
             ("evv_set", &[Unr], Unr),
             ("evv_enter", &[Unr, Lin], Unr),
-            ("evv_mask", &[Unr], Unr),
+            ("evv_mask", &[Unr, Unr], Unr),
             ("ev_renew", &[Unr, Poly], Lin),
             ("ev_retire", &[Lin], Unr),
             ("ev_evv", &[Unr], Unr),

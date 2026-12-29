@@ -30,6 +30,7 @@ use crate::scc::components;
 use super::Environment;
 use super::display::BUDGET;
 use super::expr::ExternTarget;
+use super::instances::WrapperKey;
 use super::types::{Composite, StructTypes, boxed_repr, split_arrows};
 
 /// 文字列リテラルと表示用のパスの表。同じ文字列には同じ番号を返す。
@@ -102,9 +103,8 @@ pub(super) struct ProgramBuilder {
     layout_ids: FxHashMap<LayoutKey, LayoutId>,
     /// コンストラクタのスキームの型。data の型の配置のフィールドの Repr を決める。
     constructor_types: FxHashMap<ConstructorId, TypeId>,
-    /// 型ごとの包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`、`$list$reverse`) を名前で引く表。名前は型引数を含むので、同じ名前なら
-    /// 同じコードである。
-    wrappers: FxHashMap<String, FnIdx>,
+    /// 型ごとの包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`、`$list$reverse`) を鍵で引く表。
+    wrappers: FxHashMap<WrapperKey, FnIdx>,
     pub(super) struct_types: StructTypes,
     /// IR が名指す構造体の形 (`Program.structs`)。
     pub(super) structs: Structs,
@@ -549,16 +549,16 @@ impl ProgramBuilder {
     /// 節の `k` を関数の値として使うときに、生の継続を捕まえて包む関数を作る。状態のない handler 用の `$cont$` は
     /// `(k, v)` を、状態のある handler 用の `$cont$state` は `(k, v, s)` を受け、`resume` を末尾呼び出しする
     /// (docs/spec/core-ir.md)。`k` の型ごとに1つ作る。`params` は `k` の型の、再開の値と状態の型で、`result` は結果の
-    /// 型である。`name` はそれらの型を型引数に書いた名前である。
+    /// 型である。`key`はそれらの型を型引数に持つ。
     pub(super) fn continuation_wrapper(
         &mut self,
         hir: &HirProgram,
         types: &TypeStore,
-        name: String,
+        key: WrapperKey,
         params: &[TypeId],
         result: TypeId,
     ) -> FnIdx {
-        if let Some(&function) = self.wrappers.get(&name) {
+        if let Some(&function) = self.wrappers.get(&key) {
             return function;
         }
         // 生の継続は `once` の操作なら `Lin`、`multi` なら `Unr` で、`k` の値の型からは決まらないので `poly` にする
@@ -572,7 +572,7 @@ impl ProgramBuilder {
         let result = self.var_info("t", hir, types, result);
         // どの文脈からも呼ばれるので、yield しうるとみなす
         let function = self.simple(
-            name.clone(),
+            key.name.clone(),
             true,
             false,
             infos,
@@ -586,21 +586,21 @@ impl ProgramBuilder {
             },
             result,
         );
-        self.wrappers.insert(name, function);
+        self.wrappers.insert(key, function);
         function
     }
 
     /// 操作を値や部分適用で使うときの関数を作る。本体は `perform` の末尾呼び出しである。具体化した操作の型 `ty`
-    /// ごとに1つ作り、`name` はその型引数を書いた名前である。
+    /// ごとに1つ作り、`key`はその型引数を持つ。
     pub(super) fn operation_wrapper(
         &mut self,
         hir: &HirProgram,
         types: &TypeStore,
         op: OperationId,
-        name: String,
+        key: WrapperKey,
         ty: TypeId,
     ) -> FnIdx {
-        if let Some(&function) = self.wrappers.get(&name) {
+        if let Some(&function) = self.wrappers.get(&key) {
             return function;
         }
         let (param_types, result_type) = split_arrows(types, ty, hir[op].arity);
@@ -612,28 +612,28 @@ impl ProgramBuilder {
         let std = hir.modules[op.module].origin.is_builtin();
         let effects = self.effects.clone();
         let function = self.simple(
-            name.clone(),
+            key.name.clone(),
             true,
             std,
             params,
             |args| Rhs::call(perform_call(hir, &effects, op, args)),
             result,
         );
-        self.wrappers.insert(name, function);
+        self.wrappers.insert(key, function);
         function
     }
 
     /// コンストラクタを値や部分適用で使うときに、値を作って返すだけの関数を作る。具体化したコンストラクタの型 `ty`
-    /// ごとに1つ作り、`name` はその型引数を書いた名前である。
+    /// ごとに1つ作り、`key`はその型引数を持つ。
     pub(super) fn constructor_wrapper(
         &mut self,
         hir: &HirProgram,
         types: &TypeStore,
         ctor: ConstructorId,
-        name: String,
+        key: WrapperKey,
         ty: TypeId,
     ) -> FnIdx {
-        if let Some(&function) = self.wrappers.get(&name) {
+        if let Some(&function) = self.wrappers.get(&key) {
             return function;
         }
         let (param_types, result_type) = split_arrows(types, ty, hir[ctor].fields.len());
@@ -645,7 +645,7 @@ impl ProgramBuilder {
         let result = self.var_info("d", hir, types, result_type);
         let std = hir.modules[ctor.module].origin.is_builtin();
         let function = self.simple(
-            name.clone(),
+            key.name.clone(),
             false,
             std,
             params,
@@ -655,23 +655,23 @@ impl ProgramBuilder {
             },
             result,
         );
-        self.wrappers.insert(name, function);
+        self.wrappers.insert(key, function);
         function
     }
 
     /// リストのリテラルが逆の順に蓄えたセルを裏返す関数`$list$reverse@[T]`を作る。`list`はリテラルの型`List T`、
-    /// `elem`はその引数`T`で、`name`は`T`を型引数に書いた名前である。`(acc, xs)`を受け、`xs`のセルを1つずつ`acc`の
+    /// `elem`はその引数`T`で、`key`は`T`を型引数に持つ。`(acc, xs)`を受け、`xs`のセルを1つずつ`acc`の
     /// 前に移す。自分への呼び出しは縮約が末尾呼び出しにし、`xs`が一意ならPerceusのreuseがセルをその場でつなぎ直す
     /// (docs/spec/core-ir.mdの「変換の規則」)。
     pub(super) fn list_reverse(
         &mut self,
         hir: &HirProgram,
         types: &TypeStore,
-        name: String,
+        key: WrapperKey,
         list: TypeId,
         elem: TypeId,
     ) -> FnIdx {
-        if let Some(&function) = self.wrappers.get(&name) {
+        if let Some(&function) = self.wrappers.get(&key) {
             return function;
         }
         let function = self.reserve(2);
@@ -732,10 +732,10 @@ impl ProgramBuilder {
         );
         builder.terminate(TermKind::Return(Atom::Var(reversed)));
         // `List`はPreludeの型なので、ソースは標準ライブラリのものである
-        let root = self.generated(&name, true);
-        let core = builder.finish(name.clone(), false, false, ret, ret_mark, root);
+        let root = self.generated(&key.name, true);
+        let core = builder.finish(key.name.clone(), false, false, ret, ret_mark, root);
         self.finish(function, core);
-        self.wrappers.insert(name, function);
+        self.wrappers.insert(key, function);
         function
     }
 

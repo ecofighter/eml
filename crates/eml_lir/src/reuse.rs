@@ -552,7 +552,12 @@ impl<'a> Planner<'a> {
                     && scanned(from, origin.slot) == scanned(shape, index)
                     && from.positions[origin.slot] == shape.positions[index]
             }),
-            Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) | Atom::Fn(_) => false,
+            Atom::Int(_)
+            | Atom::Float(_)
+            | Atom::Unit
+            | Atom::Tag(_)
+            | Atom::Fn(_)
+            | Atom::Mask(_) => false,
         }
     }
 

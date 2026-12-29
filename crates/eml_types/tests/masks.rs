@@ -204,7 +204,7 @@ fn two_effects_are_masked_with_their_own_counts() {
     let text = format!(
         "{STATE}effect Log where\n  log : String -> Unit\n\nrun : (Unit -> <Log | e> a) -> <Log, State Int, Log | e> a\nrun cb = cb ()\n"
     );
-    insta::assert_snapshot!(masks(&text, "run"), @"9:10#0 [State, Log@1]");
+    insta::assert_snapshot!(masks(&text, "run"), @"9:10#0 [Log@1, State]");
 }
 
 #[test]

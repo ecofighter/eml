@@ -120,9 +120,9 @@ fn evv_mask_skips_the_innermost_evidence_of_an_effect() {
     let text = format!(
         "{COUNTER}\
 effect Other {{ ask(unit) -> tobj }}
+mask #0 = [Counter]
 entry main
 fn main() -> unit {{
-  mask #0 = [Counter]
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
@@ -139,7 +139,7 @@ fn main() -> unit {{
   dup w.8
   let u.9: unit = prim evv_set(w.8)
   let s.11: tobj = clause Counter.get(())
-  let m.12: evv = prim evv_mask[#0](w.8)
+  let m.12: evv = prim evv_mask(mask #0, w.8)
   decref w.8
   let u.13: unit = prim evv_set(m.12)
   let s.15: tobj = clause Counter.get(())
@@ -169,15 +169,15 @@ fn main() -> unit {{
 }
 
 /// `Counter` を3つ積み、`Counter@1` で一番内側を残して次の1つを飛ばす。残った先頭は一番内側 (3)、そのリストの2つ目は
-/// 飛ばした2ではなく一番外側 (1) である。2つ目は、先頭を飛ばす `evv_mask[Counter]` をもう一度かけて確かめる。
+/// 飛ばした2ではなく一番外側 (1) である。2つ目は、先頭を飛ばす`[Counter]`の`evv_mask`をもう一度かけて確かめる。
 #[test]
 fn evv_mask_keeps_the_innermost_evidence_and_skips_the_next() {
     let text = format!(
         "{COUNTER}\
+mask #0 = [Counter@1]
+mask #1 = [Counter]
 entry main
 fn main() -> unit {{
-  mask #0 = [Counter@1]
-  mask #1 = [Counter]
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
@@ -192,12 +192,12 @@ fn main() -> unit {{
   let s.7: tobj = box 3
   let o.8: ev lin = evidence Counter(s.7, w.0) [&get$entry, &put$entry]
   let w.9: evv = prim evv_enter(w.6, o.8)
-  let m.10: evv = prim evv_mask[#0](w.9)
+  let m.10: evv = prim evv_mask(mask #0, w.9)
   decref w.9
   dup m.10
   let u.11: unit = prim evv_set(m.10)
   let s.13: tobj = clause Counter.get(())
-  let m.14: evv = prim evv_mask[#1](m.10)
+  let m.14: evv = prim evv_mask(mask #1, m.10)
   decref m.10
   let u.15: unit = prim evv_set(m.14)
   let s.17: tobj = clause Counter.get(())

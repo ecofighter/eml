@@ -24,10 +24,10 @@ use crate::tail::tail_position_call;
 use crate::{Block, Call, CoreFn, Program, Rhs, StmtKind, TermKind};
 use eml_extern::RuntimeEntry;
 use eml_lir::check::{
-    BlockShape, Cases, Context, Dominators, FnSummary, Gives, MaskFault, Site, Tables, TermShape,
-    shape, with_tables,
+    BlockShape, Cases, Context, Dominators, FnSummary, Gives, Site, Tables, TermShape, shape,
+    with_tables,
 };
-use eml_lir::syntax::{effect_text, operation_text, prim_text};
+use eml_lir::syntax::{operation_text, prim_text};
 use eml_lir::{
     Atom, CasePattern, EffectInfo, MaskRef, OpRet, Prim, Repr, VarId, VerifyError, operation,
 };
@@ -74,6 +74,7 @@ enum Level {
 }
 
 fn verify_at(program: &Program, level: Level) -> Result<(), VerifyError> {
+    eml_lir::check::masks(&program.effects, &program.masks)?;
     eml_lir::check::no_context_reprs(
         &program.layouts,
         &program.structs,
@@ -338,6 +339,7 @@ impl<'a> Checker<'a> {
         match atom {
             Atom::Var(var) => self.cx.visible(var),
             Atom::Fn(target) => self.cx.function_value(target),
+            Atom::Mask(mask) => self.cx.known_mask(mask),
             Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) => Ok(()),
         }
     }
@@ -392,7 +394,7 @@ impl<'a> Checker<'a> {
                 {
                     return Err(format!(
                         "`prim {}` is used before the evidence pass",
-                        prim_text(&self.program.effects, &self.program.masks, prim)
+                        prim_text(prim)
                     ));
                 }
                 self.cx.check_prim(var, prim, args)?
@@ -583,8 +585,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `mask` はエフェクトの表にある番号を真に昇順に並べた項目で、どの項目も 1 つ以上の handler を飛ばす。extern のエフェクトは表にないので、`mask` にも
-    /// 現れない。`handle`、`perform`、`clause` は `mask` を持たない (docs/spec/core-ir.md)。
+    /// 呼び出しの`mask`は`mask`の表にある番号で、項目は`eml_lir::check::masks`が確かめる。`handle`、`perform`、`clause`は
+    /// `mask`を持たない(docs/spec/core-ir.md)。
     fn check_mask(&self, call: &Call, mask: Option<MaskRef>) -> Result<(), String> {
         let Some(mask) = mask else {
             return Ok(());
@@ -618,19 +620,7 @@ impl<'a> Checker<'a> {
                 state: _,
             } => {}
         }
-        match self.cx.tables.mask_faults.get(mask.0 as usize) {
-            Some(None) => Ok(()),
-            None => Err(format!("unknown mask #{}", mask.0)),
-            Some(Some(MaskFault::UnknownEffect(effect))) => {
-                Err(format!("a mask names an unknown effect #{effect}"))
-            }
-            Some(Some(MaskFault::Empty)) => Err("an empty mask".to_string()),
-            Some(Some(MaskFault::Unordered)) => Err("a mask is not in ascending order".to_string()),
-            Some(Some(MaskFault::SkipsNone(effect))) => Err(format!(
-                "a mask item of `{}` skips no handler",
-                effect_text(&self.program.effects, *effect)
-            )),
-        }
+        self.cx.known_mask(mask)
     }
 
     /// 節は捕獲の後に「操作の引数 + `k` (再開する操作) + 状態」を、`return` の節は値と状態を受ける
@@ -673,7 +663,9 @@ impl<'a> Checker<'a> {
         let (function, passed) = match atom {
             Atom::Fn(function) => (function, 0),
             Atom::Var(var) => self.cx.closure(var)?,
-            Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) => return None,
+            Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) | Atom::Mask(_) => {
+                return None;
+            }
         };
         let params = self.cx.function(function).ok()?.params;
         Some(params.saturating_sub(passed))

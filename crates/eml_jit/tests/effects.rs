@@ -1,4 +1,6 @@
 //! エフェクトの基本操作のテスト (docs/spec/native.mdの「エフェクト」)。
+use std::collections::BTreeSet;
+
 use eml_heap::{Ctx, Fast, Fault, HeapError, Word};
 use eml_jit::Arg;
 use eml_lir::{Prim, Repr, Step, Trusted};
@@ -7,13 +9,12 @@ use eml_runtime::{RunFault, RuntimeError};
 
 use crate::common::native::{
     Visit, Visits, agree, agree_source, call_visited, call_visited_at, clif, machine, native,
-    native_source, program, unverified, visit, visit_each,
+    native_source, parsed, program, trust, unverified, visit, visit_each,
 };
 
-/// 即値の数。`evv_mask`は項目の列とその長さ、`root_get`と`root_set`は番号である。
+/// 即値の数。即値を持つのは`root_get`と`root_set`の番号だけである。
 fn immediates(prim: &Prim) -> usize {
     match prim.name() {
-        "evv_mask" => 2,
         "root_get" | "root_set" => 1,
         _ => 0,
     }
@@ -298,15 +299,15 @@ internal clause Counter.put fn put(e.0: cev, v.1: tobj) -> unit {{
     ");
 }
 
-/// `Counter`を2つと`Other`を1つ積み、`evv_mask[Counter]`が内側の`Counter`を飛ばす。項目が2つのマスクも同じに流す。
+/// `Counter`を2つと`Other`を1つ積み、`[Counter]`の`evv_mask`が内側の`Counter`を飛ばす。項目が2つのマスクも同じに流す。
 #[test]
 fn a_mask_skips_the_named_evidence() {
     let text = format!(
         "{COUNTER}\
 effect Other {{ ask(unit) -> tobj }}
+mask #0 = [Counter]
 entry main
 fn main() -> unit {{
-  mask #0 = [Counter]
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
@@ -323,7 +324,7 @@ fn main() -> unit {{
   dup w.8
   let u.9: unit = prim evv_set(w.8)
   let s.11: tobj = clause Counter.get(())
-  let m.12: evv = prim evv_mask[#0](w.8)
+  let m.12: evv = prim evv_mask(mask #0, w.8)
   decref w.8
   let u.13: unit = prim evv_set(m.12)
   let s.15: tobj = clause Counter.get(())
@@ -352,9 +353,9 @@ fn main() -> unit {{
     let text = format!(
         "{COUNTER}\
 effect Other {{ ask(unit) -> tobj }}
+mask #0 = [Counter, Other]
 entry main
 fn main() -> unit {{
-  mask #0 = [Counter, Other]
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
@@ -373,7 +374,7 @@ fn main() -> unit {{
   let s.10: tobj = box 4
   let q.11: ev lin = evidence Other(s.10, w.0) [&ask$entry]
   let w.12: evv = prim evv_enter(w.9, q.11)
-  let m.13: evv = prim evv_mask[#0](w.12)
+  let m.13: evv = prim evv_mask(mask #0, w.12)
   decref w.12
   let u.14: unit = prim evv_set(m.13)
   let s.16: tobj = clause Counter.get(())
@@ -425,13 +426,13 @@ fn a_mask_datum_holds_its_items_in_effect_order() {
     let text = "\
 effect A { a(unit) -> tobj }
 effect B { b(unit) -> tobj }
+mask #0 = [A, B@1*2]
 entry main
 fn main() -> unit {
   return ()
 }
 fn f(w.0: evv) -> unit {
-  mask #0 = [A, B@1*2]
-  let m.1: evv = prim evv_mask[#0](w.0)
+  let m.1: evv = prim evv_mask(mask #0, w.0)
   decref w.0
   let u.2: unit = prim evv_set(m.1)
   return u.2
@@ -482,13 +483,13 @@ fn a_mask_datum_does_not_depend_on_the_item_order() {
             "\
 effect B {{ b(unit) -> tobj }}
 effect A {{ a(unit) -> tobj }}
+mask #0 = [{items}]
 entry main
 fn main() -> unit {{
   return ()
 }}
 fn f(w.0: evv) -> unit {{
-  mask #0 = [{items}]
-  let m.1: evv = prim evv_mask[#0](w.0)
+  let m.1: evv = prim evv_mask(mask #0, w.0)
   decref w.0
   let u.2: unit = prim evv_set(m.1)
   return u.2
@@ -538,6 +539,128 @@ fn f(w.0: evv) -> unit {{
         ]]
     );
     assert_eq!(datum("A, B@1*2", unverified), (names, rows));
+}
+
+/// エフェクトの名前がどの字を含んでも、違うマスクは違うデータの物になる。メモリの中で作ったプログラムのエフェクトの名前は、
+/// テキストの字句に縛られない。名前が重なると、1つのプログラムの読み込みは断られ、後の追記は前の読み込みのslotを黙って
+/// 使い、違うマスクで動く。
+#[test]
+fn masks_under_awkward_effect_names_have_their_own_data() {
+    for (awkward, items) in [
+        ("A, B", "A, B"),
+        ("A@1", "A@1"),
+        ("A*2", "A*2"),
+        ("1:A", "A"),
+    ] {
+        let mut program = parsed(&format!(
+            "\
+effect A {{ a(unit) -> tobj }}
+effect B {{ b(unit) -> tobj }}
+effect C {{ c(unit) -> tobj }}
+mask #0 = [{items}]
+mask #1 = [C]
+entry main
+fn main() -> unit {{
+  return ()
+}}
+fn f(w.0: evv) -> unit {{
+  let m.1: evv = prim evv_mask(mask #0, w.0)
+  decref w.0
+  let n.2: evv = prim evv_mask(mask #1, m.1)
+  decref m.1
+  let u.3: unit = prim evv_set(n.2)
+  return u.3
+}}
+"
+        ));
+        program.effects[2].name = awkward.to_string();
+        let program = trust(program);
+        let mut machine = machine();
+        machine
+            .load(&program, &eml_test_support::link(&program))
+            .unwrap_or_else(|error| panic!("{awkward}: {error:?}"));
+        let names: BTreeSet<String> = machine
+            .data_symbols()
+            .into_iter()
+            .map(|(name, ..)| name)
+            .filter(|name| name.starts_with("m:"))
+            .collect();
+        machine.close();
+        assert_eq!(names.len(), 2, "{names:?}");
+    }
+}
+
+/// マスクは、部分適用のcaptureに生の語として残る。共有して2回適用しても、引数を分けても、適用せずに捨てても、同じ行を指す。
+/// 外側の`A`は1、内側の`A`は2を持ち、`mask`は内側を飛ばす。
+#[test]
+fn a_captured_mask_survives_partial_application() {
+    let text = "\
+effect std.Prelude.IO { never io_failed(enum, obj) -> never }
+effect A { a(unit) -> tobj }
+mask #0 = [A]
+entry main
+fn main() -> unit {
+  let w.0: evv = prim evv_get()
+  dup w.0
+  dup w.0
+  let s.1: tobj = box 1
+  let a.2: ev lin = evidence A(s.1, w.0) [&a$entry]
+  let w.3: evv = prim evv_enter(w.0, a.2)
+  dup w.3
+  let s.4: tobj = box 2
+  let b.5: ev lin = evidence A(s.4, w.3) [&a$entry]
+  let w.6: evv = prim evv_enter(w.3, b.5)
+  let u.7: unit = prim evv_set(w.6)
+  let unused.8: tobj = closure masked(mask #0)
+  decref unused.8
+  let p.9: tobj = closure masked(mask #0)
+  dup p.9
+  dup p.9
+  let q.10: tobj = apply p.9(&show)
+  let u.11: tobj = apply q.10(#0)
+  decref u.11
+  let u.12: tobj = apply p.9(&show, #0)
+  decref u.12
+  let q.13: tobj = apply p.9(&show)
+  dup q.13
+  let u.14: tobj = apply q.13(#0)
+  decref u.14
+  let u.15: tobj = apply q.13(#0)
+  decref u.15
+  let u.16: tobj = call show(#0)
+  decref u.16
+  let u.17: unit = prim evv_set(w.0)
+  let u.18: unit = drop a.2
+  let u.19: unit = drop b.5
+  return ()
+}
+uniform from 1 fn masked(m.0: mask, f.1: tobj, x.2: tobj) -> tobj {
+  let w.3: evv = prim evv_get()
+  let w.4: evv = prim evv_mask(m.0, w.3)
+  let u.5: unit = prim evv_set(w.4)
+  let r.6: tobj = apply f.1(x.2)
+  let u.7: unit = prim evv_set(w.3)
+  return r.6
+}
+fn show(x.0: tobj) -> tobj {
+  decref x.0
+  let t.1: tobj = clause A.a(())
+  let n.2: int = unbox t.1
+  decref t.1
+  let s.3: obj = extern \"core.Prelude.Show Int.show\"(n.2)
+  let u.4: unit = extern std.Prelude.println(s.3)
+  return #0
+}
+internal clause A.a fn a$entry(e.0: cev, u.1: unit) -> tobj {
+  let s.2: tobj = prim ev_take_state(e.0)
+  dup s.2
+  let u.3: unit = prim ev_set_state(e.0, s.2)
+  decref e.0
+  return s.2
+}
+";
+    assert_eq!(native(text), ("1\n1\n1\n1\n2\n".to_string(), Ok(None)));
+    agree(text);
 }
 
 /// 2つのエフェクトを両方の順に宣言したプログラム。`f`は`A`の節の呼び出しで、`A`のevidenceの状態を読む。
@@ -1432,7 +1555,7 @@ fn prompt$(ev.0: ev lin, x.1: tobj) -> tobj {
     finished.unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(record, Some(false), "the state is not live after the abort");
     // 内側のhandlerが同じ`Fail`でも、着地は効果でなくevidenceで比べるので、中断は内側のフレームを外して外側に着地する。
-    // `fail`は`evv_mask[Fail]`で内側のhandlerを飛ばし、外側のevidenceへ中断する
+    // `fail`は`[Fail]`の`evv_mask`で内側のhandlerを飛ばし、外側のevidenceへ中断する
     let same = text
         .replace(
             "evidence Inner(s.0, w.1) [&op$entry]",
@@ -1440,8 +1563,9 @@ fn prompt$(ev.0: ev lin, x.1: tobj) -> tobj {
         )
         .replace(
             "  decref u.0\n  tail clause Fail.fail(())",
-            "  mask #0 = [Fail]\n  decref u.0\n  let w.3: evv = prim evv_get()\n  let m.4: evv = prim evv_mask[#0](w.3)\n  decref w.3\n  let u.5: unit = prim evv_set(m.4)\n  tail clause Fail.fail(())",
+            "  decref u.0\n  let w.3: evv = prim evv_get()\n  let m.4: evv = prim evv_mask(mask #0, w.3)\n  decref w.3\n  let u.5: unit = prim evv_set(m.4)\n  tail clause Fail.fail(())",
         );
+    let same = same.replace("entry make", "mask #0 = [Fail]\nentry make");
     assert!(same.contains("evidence Fail(s.0") && same.contains("mask #0 = [Fail]"));
     let (finished, record) = visit_each(&same, &["make", "probe"], state_released, None);
     finished.unwrap_or_else(|error| panic!("{error}"));

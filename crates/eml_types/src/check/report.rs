@@ -6,9 +6,9 @@ use eml_hir::{
     Body, ConstructorId, EffectId, ExprId, ExprKind, FunctionKind, NamesView, OperationId, PatId,
     Program, Res, RowRef, Signature, TypeRefKind,
 };
-use rustc_hash::FxHashSet;
 
 use crate::codes;
+use crate::context::Context;
 use crate::kind::{
     CallKind, CarriedInner, CarriedValue, DiscardSite, InnerLabel, KindOrigin, KindReason,
     OperationSide, Span, UntakenPath, UnusedPath, VarMisuse,
@@ -18,6 +18,7 @@ use crate::table::{Exporter, Label as RowLabel, Row, Ty, UnifyError};
 use eml_extern::ExternType;
 
 use super::body::{AmbientId, BodyCheck};
+use crate::effects::EffectSet;
 
 /// 型の不一致の由来。診断のラベルと note を決める (docs/implementation/diagnostics.md の「型エラー」)。
 #[derive(Debug, Clone)]
@@ -109,7 +110,7 @@ pub(super) enum AmbientSource {
 
 /// 報告を待つ、今のrowに足りないエフェクト。
 pub(super) struct MissingEffects {
-    effects: Vec<EffectId>,
+    effects: EffectSet,
     ambient: AmbientId,
     source: AmbientSource,
     range: TextRange,
@@ -118,15 +119,15 @@ pub(super) struct MissingEffects {
 
 /// 今のrowに足りないもの。診断は並べる分の名前だけを綴るので、エフェクトはIDで持つ。
 enum Missing {
-    Effects(Vec<EffectId>),
+    Effects(EffectSet),
     RowVar(String),
 }
 
 impl Missing {
-    fn effects(&self) -> &[EffectId] {
+    fn effects(&self) -> EffectSet {
         match self {
-            Missing::Effects(effects) => effects,
-            Missing::RowVar(_) => &[],
+            Missing::Effects(effects) => effects.clone(),
+            Missing::RowVar(_) => EffectSet::default(),
         }
     }
 
@@ -134,11 +135,11 @@ impl Missing {
         matches!(self, Missing::Effects(effects) if effects.is_empty())
     }
 
-    fn without(self, effect: EffectId) -> Missing {
+    fn without(self, table: &crate::table::Table<'_>, effect: EffectId) -> Missing {
         match self {
-            Missing::Effects(mut effects) => {
-                effects.retain(|&e| e != effect);
-                Missing::Effects(effects)
+            Missing::Effects(effects) => {
+                let removed = table.context.collect([effect]);
+                Missing::Effects(table.context.without(&effects, &removed))
             }
             Missing::RowVar(_) => self,
         }
@@ -149,7 +150,7 @@ impl Missing {
             Missing::Effects(effects) => list_names(
                 effects
                     .iter()
-                    .map(|&effect| format!("`{}`", names.effect(effect))),
+                    .map(|effect| format!("`{}`", names.effect(effect))),
                 ", ",
             ),
             Missing::RowVar(var) => format!("`{var}`"),
@@ -160,7 +161,7 @@ impl Missing {
     fn labels(&self, names: NamesView<'_>) -> String {
         match self {
             Missing::Effects(effects) => {
-                let labels: Vec<_> = effects.iter().map(|&effect| names.effect(effect)).collect();
+                let labels: Vec<_> = effects.iter().map(|effect| names.effect(effect)).collect();
                 labels.join(", ")
             }
             Missing::RowVar(var) => var.clone(),
@@ -296,7 +297,7 @@ impl BodyCheck<'_, '_> {
             Err(UnifyError::EffectArgs { left, right }) => {
                 // 呼び出し先のrowが左辺である(`Table::include_callee`)
                 if report {
-                    self.mismatched_effects.insert(left.effect);
+                    self.mismatched_effects.push(left.effect);
                     let found = self.show_label(&left);
                     let allowed = self.show_label(&right);
                     let diagnostic = Diagnostic::error(
@@ -340,11 +341,12 @@ impl BodyCheck<'_, '_> {
     /// 伝わる。有限の解のない呼び出しの輪では、固定点が上限まで足したラベルが並ぶので、名前を重ねると読みにくい
     /// (docs/spec/types.mdの「呼び出しの包含を解く」)。
     pub(super) fn report_missing_effects(&mut self) {
+        let mismatched = self
+            .table
+            .context
+            .collect(self.mismatched_effects.iter().copied());
         for mut missing in std::mem::take(&mut self.missing_effects) {
-            let mut seen = FxHashSet::default();
-            missing.effects.retain(|&effect| {
-                !self.mismatched_effects.contains(&effect) && seen.insert(effect)
-            });
+            missing.effects = self.table.context.without(&missing.effects, &mismatched);
             if missing.effects.is_empty() {
                 continue;
             }
@@ -363,7 +365,8 @@ impl BodyCheck<'_, '_> {
         let added_quoted = added.quoted(self.names());
         // 書ける綴りでない表示名と、文に書ききれない並びは、helpの例にもfixにも挿さない
         // (docs/implementation/diagnostics.mdのE2002)
-        let insertable = added.effects().len() <= LISTED_NAMES && self.writable(added.effects());
+        let insertable =
+            added.effects().distinct() <= LISTED_NAMES && self.writable(&added.effects());
         let example = |text: &dyn Fn(String) -> String| {
             if insertable {
                 format!(", as in {}", text(added.labels(self.names())))
@@ -390,7 +393,13 @@ impl BodyCheck<'_, '_> {
                     // 直す先はクラスのシグネチャである。標準ライブラリのクラスは書き換えられず、矢印のないメソッドには
                     // row がないので、help を出さない
                     Some(method) => {
-                        match allowing_arrow(&method.signature, self.body.params.len(), &added) {
+                        let arrow = allowing_arrow(
+                            self.table.context,
+                            &method.signature,
+                            self.body.params.len(),
+                            &added,
+                        );
+                        match arrow {
                             Some(arrow) => {
                                 let count = arrow + 1;
                                 let noun = if count == 1 { "parameter" } else { "parameters" };
@@ -401,7 +410,7 @@ impl BodyCheck<'_, '_> {
                             }
                             None if self.program.origin(method.class.module).is_builtin() => {
                                 let class = self.names().class(method.class);
-                                Some(if added.effects() == [self.program.panic()] {
+                                Some(if added.effects().iter().eq([self.program.panic()]) {
                                     format!("methods of `{class}` cannot perform {added_quoted}; catch it inside the body with `try_panic`")
                                 } else {
                                     format!("methods of `{class}` cannot perform {added_quoted}")
@@ -457,7 +466,7 @@ impl BodyCheck<'_, '_> {
                 // メソッドのシグネチャはクラスのものなので、本体の側では直せない。row変数は書く場所が違うので、
                 // エフェクトにだけfixを付ける
                 let edit = (method.is_none() && insertable)
-                    .then(|| self.row_edit(added.effects()))
+                    .then(|| self.row_edit(&added.effects()))
                     .flatten();
                 match edit {
                     Some(edit) => diagnostic.with_fix(
@@ -483,9 +492,9 @@ impl BodyCheck<'_, '_> {
                 let heap = self
                     .program
                     .heap_effect()
-                    .filter(|heap| added.effects().contains(heap));
+                    .filter(|&heap| self.table.context.contains(&added.effects(), heap));
                 let handled = match heap {
-                    Some(heap) => added.without(heap),
+                    Some(heap) => added.without(self.table, heap),
                     None => added,
                 };
                 let mut diagnostic = diagnostic;
@@ -556,16 +565,13 @@ impl BodyCheck<'_, '_> {
             AmbientSource::Lambda(_) => false,
         };
         let repeated = self.program.async_effect().filter(|&effect| {
-            once && missing.effects().contains(&effect)
-                && self
-                    .table
-                    .resolve_row(self.ambient_row())
-                    .labels
-                    .iter()
-                    .any(|label| label.effect == effect)
+            let ambient = self.table.resolve_row(self.ambient_row());
+            let context = self.table.context;
+            once && context.contains(&missing.effects(), effect)
+                && context.contains(ambient.effects(), effect)
         });
         match repeated {
-            Some(effect) => missing.without(effect),
+            Some(effect) => missing.without(self.table, effect),
             None => missing,
         }
     }
@@ -573,18 +579,18 @@ impl BodyCheck<'_, '_> {
     /// どのエフェクトも、表示名が宣言の名前と同じか。修飾した表示名と`E#1`はソースに書ける綴りでないので、helpの例と
     /// fixに挿さない。型検査の段は名前の表を持たないので、宣言の名前が場所で引けるかは確かめない
     /// (docs/implementation/diagnostics.mdのE2002)。
-    fn writable(&self, effects: &[EffectId]) -> bool {
+    fn writable(&self, effects: &EffectSet) -> bool {
         let names = self.names();
         effects
             .iter()
-            .all(|&effect| names.effect(effect) == self.program[effect].name.as_str())
+            .all(|effect| names.effect(effect) == self.program[effect].name.as_str())
     }
 
     /// 本体のrowを持つ矢印のrowに`effects`のラベルを足す編集 (docs/implementation/diagnostics.mdのE2002)。書いた
     /// rowがあれば`>`か`|`の前に、なければ`->`の後ろに`<…> `を入れる。矢印のない本体と、型引数かrowの引数を
     /// 持つエフェクトと、表示名が宣言の名前と違うエフェクトには作らない。
-    fn row_edit(&self, effects: &[EffectId]) -> Option<TextEdit> {
-        let parameterized = |&effect: &EffectId| {
+    fn row_edit(&self, effects: &EffectSet) -> Option<TextEdit> {
+        let parameterized = |effect: EffectId| {
             let generics = &self.program[effect].generics;
             !generics.type_vars().is_empty() || !generics.row_vars().is_empty()
         };
@@ -594,7 +600,7 @@ impl BodyCheck<'_, '_> {
         let names = self.names();
         let labels: Vec<String> = effects
             .iter()
-            .map(|&effect| names.effect(effect).into_owned())
+            .map(|effect| names.effect(effect).into_owned())
             .collect();
         let labels = labels.join(", ");
         let signature = self.function.signature.as_ref()?;
@@ -604,12 +610,15 @@ impl BodyCheck<'_, '_> {
         };
         let text = self.files.text(self.file);
         let (at, replacement) = match row {
-            RowRef::Closed { effects, range } => {
+            RowRef::Closed {
+                labels: listed,
+                range,
+            } => {
                 let written = text.get(std::ops::Range::<usize>::from(*range))?;
                 if !written.ends_with('>') {
                     return None;
                 }
-                let separator = if effects.is_empty() { "" } else { ", " };
+                let separator = if listed.effects.is_empty() { "" } else { ", " };
                 (usize::from(range.end()) - 1, format!("{separator}{labels}"))
             }
             // 末尾の row 変数の前に置く。`<e>` には `|` がないので、`<` の直後に `Panic | ` と書く
@@ -1383,16 +1392,22 @@ fn carried_through(span: Span, name: &str, inner: Option<&CarriedInner>) -> Diag
 
 /// 本体の引数の数 `params` より後ろの矢印のうち、row が `missing` をすべて許す最初の矢印の番号 (0 から数える)。
 /// 開いた row は、row 変数を通してどのエフェクトも許すとみなす。
-fn allowing_arrow(signature: &Signature, params: usize, missing: &Missing) -> Option<usize> {
+fn allowing_arrow(
+    context: &Context,
+    signature: &Signature,
+    params: usize,
+    missing: &Missing,
+) -> Option<usize> {
     let mut id = signature.ty;
     let mut arrow = 0;
     while let TypeRefKind::Fn { row, ret, .. } = &signature.types[id].kind {
         let allows = match row {
             RowRef::Open { .. } => true,
-            RowRef::Closed { effects, .. } => match missing {
-                Missing::Effects(missing) => missing
-                    .iter()
-                    .all(|&effect| effects.iter().any(|listed| listed.effect == effect)),
+            // 書いた並びを走査しない。診断はラベルごとに出るので、並びの長さに比例する仕事を繰り返すことになる
+            RowRef::Closed { labels, .. } => match missing {
+                Missing::Effects(missing) => context
+                    .without(missing, &context.written(&labels.effects).effects)
+                    .is_empty(),
                 Missing::RowVar(_) => false,
             },
             RowRef::Omitted | RowRef::Error => false,

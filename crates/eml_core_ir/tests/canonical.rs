@@ -4,9 +4,9 @@
 use eml_extern::{CFnId, CFunction, CHandleId, CHandleType, CParam, CRet, ExternRef};
 use eml_lir::text::{read, write};
 use eml_lir::{
-    At, Atom, Block, Call, Case, CasePattern, Ctor, FnIdx, LayoutId, Loc, MaskRef, Masks, Prim,
-    Program, Repr, Rhs, Scope, ScopeId, SourceId, Stmt, StmtKind, StructId, StructShape, Structs,
-    Term, TermKind, VarId,
+    At, Atom, Block, Call, Case, CasePattern, Ctor, FnIdx, LayoutId, Loc, MaskRef, Masks, Program,
+    Repr, Rhs, Scope, ScopeId, SourceId, Stmt, StmtKind, StructId, StructShape, Structs, Term,
+    TermKind, VarId,
 };
 
 use crate::common::programs::ui_programs;
@@ -276,6 +276,7 @@ impl Maps {
         match atom {
             Atom::Var(v) => Atom::Var(var(v)),
             Atom::Fn(target) => Atom::Fn(self.function(target)),
+            Atom::Mask(mask) => Atom::Mask(MaskRef(flip(self.masks.iter().count(), mask.0))),
             atom => atom,
         }
     }
@@ -345,10 +346,6 @@ impl Maps {
             Rhs::Drop(atom) => Rhs::Drop(self.atom(*atom, var)),
             Rhs::Box(atom) => Rhs::Box(self.atom(*atom, var)),
             Rhs::Unbox(atom) => Rhs::Unbox(self.atom(*atom, var)),
-            Rhs::Prim(Prim::EvvMask(mask), args) => {
-                let mask = flip(self.masks.iter().count(), mask.0);
-                Rhs::Prim(Prim::EvvMask(MaskRef(mask)), self.atoms(args, var))
-            }
             Rhs::Prim(prim, args) => Rhs::Prim(prim.clone(), self.atoms(args, var)),
             Rhs::Evidence {
                 effect,
@@ -468,6 +465,8 @@ layout (,) { (,)(tobj, tobj) }
 layout M.Pair { Pair(tobj, int) }
 layout M.Vec { Vec(float, float) }
 effect E {}
+mask #0 = [E*2]
+mask #1 = [E]
 chandle \"M.Handle\" link []
 cfn \"M.close\" symbol \"close\" link [] (handle \"M.Handle\") -> void
 cfn \"M.open\" symbol \"open\" link [] (text) -> handle \"M.Handle\"
@@ -493,11 +492,9 @@ fn main() -> unit {
   return ()
 }
 fn masked(w.0: evv) -> evv {
-  mask #0 = [E*2]
-  mask #1 = [E]
-  let m.1: evv = prim evv_mask[#0](w.0)
-  let n.2: evv = prim evv_mask[#1](m.1)
-  let o.3: evv = prim evv_mask[#0](n.2)
+  let m.1: evv = prim evv_mask(mask #0, w.0)
+  let n.2: evv = prim evv_mask(mask #1, m.1)
+  let o.3: evv = prim evv_mask(mask #0, n.2)
   return o.3
 }
 ";

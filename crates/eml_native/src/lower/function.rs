@@ -298,6 +298,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
                 _ => unreachable!("a tag sits in an `enum` or a `tobj` position"),
             },
             Atom::Fn(function) => self.fn_value(function),
+            Atom::Mask(mask) => self.datum_word(Datum::Mask(mask), types::I64),
         }
     }
 

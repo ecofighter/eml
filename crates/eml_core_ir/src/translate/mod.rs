@@ -15,6 +15,7 @@ mod types;
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
+use std::rc::Rc;
 
 use eml_diagnostics::{FileId, SourceFiles, TextRange, TextSize};
 use eml_extern::Extern;
@@ -37,7 +38,7 @@ use eml_lir::{
 use crate::bound::listable;
 use crate::builder::{FnBuilder, Label};
 use expr::{ExternTarget, SplitPath, extern_target};
-use instances::{InstanceKind, Part, Target, function_base, wrapper_name};
+use instances::{InstanceKind, Part, Target, WrapperKey, function_base};
 use names::NameTable;
 use pattern::{Known, MatchCtx, OccId, Occs, Path, Scrutinee, destructures};
 use program::{
@@ -425,6 +426,8 @@ pub(crate) fn translate(
         .map(|(&entry, instance)| (entry, indices[instance.0]))
         .collect();
     builder.runtime = runtime;
+    // 同じ本体のinstanceは、同じ`mask`を使う
+    let mut body_masks: FxHashMap<FunctionId, Rc<[MaskRef]>> = FxHashMap::default();
     for (instance, &index) in instances.list.iter().zip(&indices) {
         let function = match &instance.kind {
             InstanceKind::Function(function) => function,
@@ -468,7 +471,10 @@ pub(crate) fn translate(
             .types
             .as_deref()
             .unwrap_or_else(|| typed.bodies.get(id).expect("every body is type-checked"));
-        let masks = masks(&mut builder, types);
+        let masks = body_masks
+            .entry(id)
+            .or_insert_with(|| masks(&mut builder, types))
+            .clone();
         let lifted = lifted_functions(hir, store, types, body, &mut builder);
         let references = references(body, &types.implicit_drops);
         let ret = (builder.repr(hir, store, ret), builder.mark(hir, store, ret));
@@ -579,9 +585,9 @@ pub(crate) fn translate(
     }
 }
 
-/// 本体の`mask`をプログラムの表に入れ、`BodyTypes::mask_table`の順の番号を返す。型検査は項目をrestに現れた順に
+/// 本体の`mask`をプログラムの表に入れ、`BodyTypes::mask_table`の順の番号を返す。型検査は項目をラベルの正規順に
 /// 記録するので、ここでエフェクトの番号の順に並べる(docs/spec/core-ir.mdの「変換の規則」)。
-fn masks(builder: &mut ProgramBuilder, types: &BodyTypes) -> Vec<MaskRef> {
+fn masks(builder: &mut ProgramBuilder, types: &BodyTypes) -> Rc<[MaskRef]> {
     let ProgramBuilder { effects, masks, .. } = builder;
     let table = types.mask_table.iter();
     table
@@ -713,7 +719,7 @@ struct BodyCtx<'a> {
     indices: &'a [FnIdx],
     /// ラムダ、handle、extern を包む関数の名前に使う、トップレベルの関数の instance の名前。
     root_name: &'a str,
-    /// 型ごとの包む関数の名前に使う表 (`instances::wrapper_name`)。
+    /// 型ごとの包む関数の名前に使う表 (`instances::WrapperKey`)。
     names: &'a NameTable,
     numbering: &'a Numbering,
     /// 本体の中の節の `k` の変換の形。持ち上げた入れ子の関数も同じ表を見て、捕まえた `k` を同じ形で扱う。
@@ -1046,9 +1052,9 @@ impl<'a> FnLowering<'a> {
         let base = if arity == 2 { "$cont$state" } else { "$cont$" };
         let mut args = params.clone();
         args.push(result);
-        let name = wrapper_name(store, self.ctx.names, base, &args);
+        let key = WrapperKey::new(store, self.ctx.names, base, args);
         self.program
-            .continuation_wrapper(hir, store, name, &params, result)
+            .continuation_wrapper(hir, store, key, &params, result)
     }
 
     /// `root` を、捕まえた変数を先頭の引数に持つ関数に持ち上げ、そのクロージャを作る (docs/spec/core-ir.md)。ラムダと、

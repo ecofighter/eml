@@ -337,11 +337,15 @@ impl Render<'_, '_> {
             Binding::Row(_, row) => {
                 let token = self.escape.token;
                 let row = self.table.resolve_row(row);
-                match row
-                    .labels
-                    .iter()
-                    .find(|label| self.table.label_carries(token, label))
-                {
+                // ここに来る定数は型かrowの変数なので、ラベルでは型引数だけが持つ
+                let found = row
+                    .parametric()
+                    .map(|(effect, args)| Label {
+                        effect,
+                        args: args.to_vec(),
+                    })
+                    .find(|label| self.table.label_carries(token, label));
+                match &found {
                     Some(label) => {
                         let shown = self.show_label(types, label);
                         format!("here {subject} gets the effect `{shown}`, which {mentions}")
@@ -600,9 +604,8 @@ impl<'a, 't> Below<'a, 't> {
                     table.shape(ty).for_each_child(|child| match child {
                         Child::Ty(child) => children.push(table.resolve(child)),
                         Child::Row(row) => {
-                            for label in table.resolved_labels(row) {
-                                children.extend(label.args.iter().map(|&arg| table.resolve(arg)));
-                            }
+                            let row = table.resolve_row(row);
+                            children.extend(row.args().iter().map(|&arg| table.resolve(arg)));
                         }
                     });
                     walk.expand(ty, children.drain(..));
@@ -626,10 +629,8 @@ impl<'a, 't> Below<'a, 't> {
 
     fn row(&mut self, row: &Row) -> Held {
         let table = self.table;
-        for label in table.resolved_labels(row) {
-            for &arg in &label.args {
-                self.ty(arg);
-            }
+        for &arg in table.resolve_row(row).args() {
+            self.ty(arg);
         }
         let mut parts = Vec::new();
         self.row_parts(row, &mut parts);
@@ -638,14 +639,15 @@ impl<'a, 't> Below<'a, 't> {
 
     /// ラベルの型引数は、覚え書きに入った後に呼ぶ。
     fn row_parts(&self, row: &Row, parts: &mut Vec<Rc<[u32]>>) {
-        if let Tail::Var(tail) = self.table.resolved_tail(row) {
+        let row = self.table.resolve_row(row);
+        if let Tail::Var(tail) = row.tail {
             self.own(Token::Row(tail), parts);
         }
-        for label in self.table.resolved_labels(row) {
-            self.own(Token::Effect(label.effect), parts);
-            for &arg in &label.args {
-                self.memo(arg, parts);
-            }
+        for leaf in row.effects().scoped() {
+            self.own(Token::Effect(leaf.effect), parts);
+        }
+        for &arg in row.args() {
+            self.memo(arg, parts);
         }
     }
 
@@ -823,10 +825,7 @@ mod tests {
             None
         );
         let e = table.fresh_rigid_row("e");
-        let open = Row {
-            labels: Vec::<Label>::new(),
-            tail: Tail::Var(e),
-        };
+        let open = table.row(Vec::<Label>::new(), Tail::Var(e));
         let lin = table.fresh_arrow_lin();
         let (unit, int) = (table.unit, table.int);
         let function = table.function_with(unit, lin, open.clone(), int);
@@ -1099,13 +1098,9 @@ mod tests {
         let body = program.body(function).expect("f has a body");
         let context = test_context();
         let mut table = Table::new(&context);
-        let effect = program
-            .effects()
-            .find(|(_, effect)| effect.name == "IO")
-            .map(|(id, _)| id)
-            .expect("Prelude declares IO");
+        let effect = context.var();
         let node = exprs[0];
-        let row = Row::closed(vec![Label::plain(effect)]);
+        let row = table.row(vec![Label::plain(effect)], Tail::Closed);
         let lin = table.fresh_arrow_lin();
         let (unit, int) = (table.unit, table.int);
         let holding = table.function_with(unit, lin, row.clone(), int);

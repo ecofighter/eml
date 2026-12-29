@@ -150,7 +150,6 @@ main () =
 ";
     insta::assert_snapshot!(function(&core_text(text, Pass::Optimize), "render$handle0"), @r#"
     internal yields uniform from 0 fn render$handle0(p.0: unit) -> unit {
-      mask #0 = [Yield@1]
       let t.1: unit = mask #0 yields apply &"$op$yield@[Int]"(1)
       return t.1
     }
@@ -836,18 +835,18 @@ fn for_each_is_specialized() {
     assert!(!shown.contains("handle "), "{shown}");
     insta::assert_snapshot!(format!("{}\n{}", function(&shown, "entry$main"), handler_copies(&shown)), @r#"
     fn entry$main() -> unit {
-      let t.0: unit = call "nums$let$go{H=std.Yield.for_each@#3a6bdd5fd8d2906c}"(3, 1)
+      let t.0: unit = call "nums$let$go{H=std.Yield.for_each@#2b022a6a6d7f7bd54f6f70efaadb297b}"(3, 1)
       return ()
     }
 
-    fn "nums$let$go{H=std.Yield.for_each@#3a6bdd5fd8d2906c}"(n.0: int, i.1: int) -> unit {
+    fn "nums$let$go{H=std.Yield.for_each@#2b022a6a6d7f7bd54f6f70efaadb297b}"(n.0: int, i.1: int) -> unit {
       let t.2: enum = extern "core.Prelude.Ord Int.>"(i.1, n.0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let t.3: obj = extern "core.Prelude.Show Int.show"(i.1)
       let t.4: unit = extern std.Prelude.println(t.3)
       let t.5: int = extern "core.Prelude.Num Int.+"(i.1, 1)
-      let t.6: unit = call "nums$let$go{H=std.Yield.for_each@#3a6bdd5fd8d2906c}"(n.0, t.5)
+      let t.6: unit = call "nums$let$go{H=std.Yield.for_each@#2b022a6a6d7f7bd54f6f70efaadb297b}"(n.0, t.5)
       return t.6
     b2:
       return ()
@@ -879,13 +878,13 @@ main () =
     let shown = core_text(text, Pass::Optimize);
     assert!(!shown.contains("handle "), "{shown}");
     insta::assert_snapshot!(handler_copies(&shown), @r#"
-    fn "count{H=std.State.run@#dc17d0c0c9922fa6}"(n.0: int, st.1: int) -> int {
+    fn "count{H=std.State.run@#3b62bedcbddf9c40675f4d50c67d6ad5}"(n.0: int, st.1: int) -> int {
       let t.2: enum = extern "core.Prelude.Eq Int.=="(n.0, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let t.3: int = extern "core.Prelude.Num Int.+"(st.1, 1)
       let t.4: int = extern "core.Prelude.Num Int.-"(n.0, 1)
-      let t.5: int = call "count{H=std.State.run@#dc17d0c0c9922fa6}"(t.4, t.3)
+      let t.5: int = call "count{H=std.State.run@#3b62bedcbddf9c40675f4d50c67d6ad5}"(t.4, t.3)
       return t.5
     b2:
       return st.1
@@ -908,13 +907,13 @@ fn a_non_tail_put_is_specialized() {
     // `bump` の複製は小さいので、融合が `loop` の複製に展開し、`bump` の `get` と `put` は状態の足し算に
     // なる
     insta::assert_snapshot!(handler_copies(&shown), @r#"
-    fn "loop{H=std.State.run@#dc17d0c0c9922fa6}"(i.0: int, n.1: int, st.2: int) -> int {
+    fn "loop{H=std.State.run@#3b62bedcbddf9c40675f4d50c67d6ad5}"(i.0: int, n.1: int, st.2: int) -> int {
       let t.3: enum = extern "core.Prelude.Ord Int.>"(i.0, n.1)
       switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let t.4: int = extern "core.Prelude.Num Int.+"(st.2, i.0)
       let t.5: int = extern "core.Prelude.Num Int.+"(i.0, 1)
-      let t.6: int = call "loop{H=std.State.run@#dc17d0c0c9922fa6}"(t.5, n.1, t.4)
+      let t.6: int = call "loop{H=std.State.run@#3b62bedcbddf9c40675f4d50c67d6ad5}"(t.5, n.1, t.4)
       return t.6
     b2:
       return st.2
@@ -941,7 +940,7 @@ main () = println (show (State.exec 0 (fn () -> tally [1, 2, 3, 4, 5, 6])))
     let shown = core_text(text, Pass::Optimize);
     assert!(!shown.contains("handle "), "{shown}");
     insta::assert_snapshot!(handler_copies(&shown), @r#"
-    fn "tally{H=std.State.run@#dc17d0c0c9922fa6}"(xs.0: tobj, st.1: int) -> int {
+    fn "tally{H=std.State.run@#3b62bedcbddf9c40675f4d50c67d6ad5}"(xs.0: tobj, st.1: int) -> int {
       switch xs.0 core.Prelude.List { #0 -> b1, #1(x.2: int, rest.3: tobj) -> b2 }
     b1:
       return st.1
@@ -955,7 +954,7 @@ main () = println (show (State.exec 0 (fn () -> tally [1, 2, 3, 4, 5, 6])))
       let t.6: int = extern "core.Prelude.Num Int.+"(st.1, x.2)
       jump b5((), t.6)
     b5(t.7: unit, st.8: int):
-      let t.9: int = call "tally{H=std.State.run@#dc17d0c0c9922fa6}"(rest.3, st.8)
+      let t.9: int = call "tally{H=std.State.run@#3b62bedcbddf9c40675f4d50c67d6ad5}"(rest.3, st.8)
       return t.9
     }
     "#);
@@ -978,13 +977,13 @@ main () = println (show (State.exec 0 (fn () -> count 5)))
     let shown = core_text(text, Pass::Optimize);
     assert!(!shown.contains("handle "), "{shown}");
     insta::assert_snapshot!(handler_copies(&shown), @r#"
-    fn "count{H=std.State.run@#402012a32e1e61ae}"(n.0: int, st.1: int) -> (,){int, int} {
+    fn "count{H=std.State.run@#3c0b49c35b39ccfa7bfe6c184d678788}"(n.0: int, st.1: int) -> (,){int, int} {
       let t.2: enum = extern "core.Prelude.Eq Int.=="(n.0, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let t.3: int = extern "core.Prelude.Num Int.+"(st.1, 1)
       let t.4: int = extern "core.Prelude.Num Int.-"(n.0, 1)
-      let t.5: (,){int, int} = call "count{H=std.State.run@#402012a32e1e61ae}"(t.4, t.3)
+      let t.5: (,){int, int} = call "count{H=std.State.run@#3c0b49c35b39ccfa7bfe6c184d678788}"(t.4, t.3)
       return t.5
     b2:
       let d.6: (,){int, int} = con (,) #0(0, st.1)
@@ -1105,11 +1104,11 @@ fn only_the_calls_that_do_not_yield_lose_mask_items() {
 effect E { never stop(tobj) -> never }
 effect F { never quit(tobj) -> never }
 effect S { put(tobj) -> unit }
+mask #0 = [E, S]
+mask #1 = [F]
+mask #2 = [S]
 entry f
 fn f(c.0: tobj) -> int {
-  mask #0 = [E, S]
-  mask #1 = [F]
-  mask #2 = [S]
   let t.1: int = mask #0 yields apply c.0(1)
   let u.2: int = mask #0 apply c.0(2)
   let v.3: int = mask #0 yields apply c.0(3)
@@ -1120,7 +1119,7 @@ fn f(c.0: tobj) -> int {
 ",
     );
     assert!(
-        text.contains("  mask #0 = [E, S]\n  mask #1 = [E]\n  mask #2 = [F]\n"),
+        text.contains("mask #0 = [E, S]\nmask #1 = [E]\nmask #2 = [F]\n"),
         "{text}"
     );
     assert!(text.contains("mask #2 apply c.0(4)"), "{text}");
@@ -1136,26 +1135,23 @@ fn an_inlined_masked_call_keeps_its_mask() {
         "\
 effect E { never stop(tobj) -> never }
 effect S { put(tobj) -> unit }
+mask #0 = [S]
+mask #1 = [E]
 entry f
 yields fn f(c.0: tobj) -> int {
-  mask #0 = [S]
   let t.1: int = mask #0 yields apply c.0(1)
   let u.2: int = call g(c.0)
   let v.3: int = extern \"core.Prelude.Num Int.+\"(t.1, u.2)
   return v.3
 }
 yields fn g(c.0: tobj) -> int {
-  mask #0 = [E]
-  let t.1: int = mask #0 yields apply c.0(2)
+  let t.1: int = mask #1 yields apply c.0(2)
   return t.1
 }
 ",
     );
     assert!(!text.contains("call g("), "{text}");
-    assert!(
-        text.contains("  mask #0 = [S]\n  mask #1 = [E]\n"),
-        "{text}"
-    );
+    assert!(text.contains("mask #0 = [S]\nmask #1 = [E]\n"), "{text}");
     assert!(text.contains("mask #1 yields apply c.0(2)"), "{text}");
 }
 
@@ -1270,17 +1266,17 @@ main () =
 /// `bench/state_nested.em` のプログラム。状態つきの2つの handler (`std.State` と `Tick`) が重なる。
 const STATE_NESTED: &str = include_str!("../../../bench/state_nested.em");
 
-/// 後の回の handler の複製の名前か。内側の複製 `f{H=…}` の複製の名前は `f{H=…}{H=…}` で、64字を超えると内側の
-/// 複製の名前にハッシュを付けた `f{H=…}@#<16 hex>` になる (docs/spec/core-ir.md の「handler の複製」)。ハッシュのない
+/// 後の回の handler の複製の名前か。内側の複製 `f{H=…}` の複製の名前は `f{H=…}{H=…}` で、80字を超えると内側の
+/// 複製の名前にハッシュを付けた `f{H=…}@#<32 hex>` になる (docs/spec/core-ir.md の「handler の複製」)。ハッシュのない
 /// 名前は `{H=` を2つ以上持つものを取り、既知の閉包の複製の最初の回の複製 `f{0=…}{H=…}` は取らない。ハッシュの名前は、
-/// ハッシュの前の部分に `{H=` を持つものを取る。ただし、名前の長い、既知の閉包の複製の最初の回の複製 `f{0=…}{H=…}@#<16 hex>`
+/// ハッシュの前の部分に `{H=` を持つものを取る。ただし、名前の長い、既知の閉包の複製の最初の回の複製 `f{0=…}{H=…}@#<32 hex>`
 /// も同じ形なので、これだけは見分けられない。
 fn nested_copy(line: &str) -> bool {
     let Some(name) = line.split('"').nth(1).filter(|_| line.contains("fn \"")) else {
         return false;
     };
     let (base, hashed) = match name.rsplit_once("@#") {
-        Some((base, hash)) if hash.len() == 16 => (base, true),
+        Some((base, hash)) if hash.len() == 32 => (base, true),
         _ => (name, false),
     };
     base.matches("{H=").count() >= if hashed { 1 } else { 2 }
@@ -1301,14 +1297,14 @@ fn nested_handlers_are_specialized_inside_out() {
         .map(str::trim)
         .collect();
     insta::assert_snapshot!(nested.join("\n\n"), @r#"
-    fn "loop{H=count@#3090723f4081c669}@#18197b0f31362729"(i.0: int, n.1: int, c.2: int, st.3: int) -> (,){int, int} {
+    fn "loop{H=count@[Unit]<e>$handle0$return@{} via count@[Unit]<e>{0=counted$lambda0}}@#611ccc096ccf200073ed7c0048dd9760"(i.0: int, n.1: int, c.2: int, st.3: int) -> (,){int, int} {
       let t.4: enum = extern "core.Prelude.Ord Int.>"(i.0, n.1)
       switch t.4 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let t.5: int = extern "core.Prelude.Num Int.+"(c.2, 1)
       let t.6: int = extern "core.Prelude.Num Int.+"(st.3, i.0)
       let t.7: int = extern "core.Prelude.Num Int.+"(i.0, 1)
-      let t.8: (,){int, int} = call "loop{H=count@#3090723f4081c669}@#18197b0f31362729"(t.7, n.1, t.5, t.6)
+      let t.8: (,){int, int} = call "loop{H=count@[Unit]<e>$handle0$return@{} via count@[Unit]<e>{0=counted$lambda0}}@#611ccc096ccf200073ed7c0048dd9760"(t.7, n.1, t.5, t.6)
       return t.8
     b2:
       let d.9: (,){int, int} = con (,) #0(c.2, st.3)
@@ -1506,12 +1502,12 @@ fn a_continuation_captures_its_live_variables() {
         .unwrap_or_else(|| panic!("{shown}"));
     let name = name.split('"').nth(1).unwrap().to_string();
     insta::assert_snapshot!(function(&shown, &name), @r#"
-    internal uniform from 2 fn "nums$let$go{H=std.Iter.generate@#0f9a36f870aa7af1}$h0"(n.0: int, i.1: int, t.2: unit) -> tobj lin {
+    internal uniform from 2 fn "nums$let$go{H=std.Iter.generate@#e83eb4eef5cff31ddf33bf0eed8eaa28}$h0"(n.0: int, i.1: int, t.2: unit) -> tobj lin {
       let t.3: int = extern "core.Prelude.Num Int.+"(i.1, 1)
       let t.4: enum = extern "core.Prelude.Ord Int.>"(t.3, n.0)
       switch t.4 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let k.5: tobj lin = closure "nums$let$go{H=std.Iter.generate@#0f9a36f870aa7af1}$h0"(n.0, t.3)
+      let k.5: tobj lin = closure "nums$let$go{H=std.Iter.generate@#e83eb4eef5cff31ddf33bf0eed8eaa28}$h0"(n.0, t.3)
       let d.6: obj lin = con std.Iter.Iter #0(k.5)
       let d.7: (,){int, obj lin} lin = con (,) #0(t.3, d.6)
       let d.8: tobj lin = con core.Prelude.Option #1(d.7)
@@ -2259,7 +2255,8 @@ fn a_function_with_a_wide_call_is_not_inlined() {
 fn a_function_with_a_wide_mask_is_inlined() {
     let n = 1_000;
     let text = optimized(&format!(
-        "{}entry entry$main
+        "{}mask #0 = [{}]
+entry entry$main
 fn entry$main() -> int {{
   let r.0: int = call w(1)
   return r.0
@@ -2269,7 +2266,6 @@ fn f(a.0: int) -> int {{
   return t.1
 }}
 fn w(a.0: int) -> int {{
-  mask #0 = [{}]
   let t.1: int = mask #0 call f(a.0)
   return t.1
 }}
@@ -3130,7 +3126,7 @@ fn nested_handlers_return_one_tuple() {
         assert!(!code.contains("con (,) "), "{shown}");
     }
     insta::assert_snapshot!(format!("{step}\n{looped}"), @r#"
-    fn "step{H=run_c@#16721f776dc3b3e5}{H=run_b@#f19715733acc9a50}@#d06ed3ed0f858a82"(k.0: int, s.1: int, s.2: int, s.3: int) -> (,,){int, int, int} {
+    fn "step{H=run_c@[Unit]<e>$handle0$return@{} via run_c@[Unit]<e>{0=main$lambda0}}@#8d0ca833d68f9870cda6a74f63dee3b9"(k.0: int, s.1: int, s.2: int, s.3: int) -> (,,){int, int, int} {
       let t.4: enum = extern "core.Prelude.Eq Int.=="(k.0, 0)
       switch t.4 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
@@ -3138,21 +3134,21 @@ fn nested_handlers_return_one_tuple() {
       let t.6: int = extern "core.Prelude.Num Int.+"(s.2, 1)
       let t.7: int = extern "core.Prelude.Num Int.+"(s.1, 1)
       let t.8: int = extern "core.Prelude.Num Int.-"(k.0, 1)
-      let t.9: (,,){int, int, int} = call "step{H=run_c@#16721f776dc3b3e5}{H=run_b@#f19715733acc9a50}@#d06ed3ed0f858a82"(t.8, t.7, t.6, t.5)
+      let t.9: (,,){int, int, int} = call "step{H=run_c@[Unit]<e>$handle0$return@{} via run_c@[Unit]<e>{0=main$lambda0}}@#8d0ca833d68f9870cda6a74f63dee3b9"(t.8, t.7, t.6, t.5)
       return t.9
     b2:
       let d.10: (,,){int, int, int} = con (,,) #0(s.1, s.2, s.3)
       return d.10
     }
 
-    fn "loop{H=run_c@#16721f776dc3b3e5}{H=run_b@#f19715733acc9a50}@#e9f1b383dd022326"(i.0: int, s.1: int, s.2: int, s.3: int) -> (,,){int, int, int} {
+    fn "loop{H=run_c@[Unit]<e>$handle0$return@{} via run_c@[Unit]<e>{0=main$lambda0}}@#56f65af486b73d7df1192fcd02667e2a"(i.0: int, s.1: int, s.2: int, s.3: int) -> (,,){int, int, int} {
       let t.4: enum = extern "core.Prelude.Eq Int.=="(i.0, 0)
       switch t.4 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      let t.5: (,,){int, int, int} = call "step{H=run_c@#16721f776dc3b3e5}{H=run_b@#f19715733acc9a50}@#d06ed3ed0f858a82"(1, s.1, s.2, s.3)
+      let t.5: (,,){int, int, int} = call "step{H=run_c@[Unit]<e>$handle0$return@{} via run_c@[Unit]<e>{0=main$lambda0}}@#8d0ca833d68f9870cda6a74f63dee3b9"(1, s.1, s.2, s.3)
       unpack t.5 (,,) #0(t.6: int, t.7: int, s.8: int)
       let t.9: int = extern "core.Prelude.Num Int.-"(i.0, 1)
-      let t.10: (,,){int, int, int} = call "loop{H=run_c@#16721f776dc3b3e5}{H=run_b@#f19715733acc9a50}@#e9f1b383dd022326"(t.9, t.6, t.7, s.8)
+      let t.10: (,,){int, int, int} = call "loop{H=run_c@[Unit]<e>$handle0$return@{} via run_c@[Unit]<e>{0=main$lambda0}}@#56f65af486b73d7df1192fcd02667e2a"(t.9, t.6, t.7, s.8)
       return t.10
     b2:
       let d.11: (,,){int, int, int} = con (,,) #0(s.1, s.2, s.3)
@@ -3294,7 +3290,7 @@ fn nested_vars_are_specialized_inside_out() {
     insta::assert_snapshot!(copies.join("\n"), @r#"
     fn "core.Prelude.for<e>{2=count$lambda0/1}{H=count$var0$return}"(lo.0: int, hi.1: int, marks.2: obj, st.3: int) -> int {
     fn "core.Prelude.for<e>{2=sieve$lambda2/1}{H=sieve$var0$return}"(lo.0: int, hi.1: int, n.2: int, st.3: obj lin) -> obj lin {
-    fn "core.Prelude.while<e>{0=sieve$lambda0/1, 1=sieve$lambda1/1}@#c364a01317999def"(n.0: int, i.1: int, st.2: int, st.3: obj lin) -> (,){int, obj lin} lin {
+    fn "core.Prelude.while<e>{0=sieve$lambda0/1, 1=sieve$lambda1/1}{H=sieve$var1$return}@#1ed35fd6e49d9f39df879d874cf6cf59"(n.0: int, i.1: int, st.2: int, st.3: obj lin) -> (,){int, obj lin} lin {
     "#);
 }
 
@@ -3691,13 +3687,13 @@ main () = println (show (State.exec 0 (fn () -> count 5)))
     let shown = core_text(text, Pass::Optimize);
     assert!(!shown.contains("handle "), "{shown}");
     insta::assert_snapshot!(handler_copies(&shown), @r#"
-    fn "count{H=std.State.run@#402012a32e1e61ae}"(n.0: int, st.1: int) -> (,){int, int} {
+    fn "count{H=std.State.run@#3c0b49c35b39ccfa7bfe6c184d678788}"(n.0: int, st.1: int) -> (,){int, int} {
       let t.2: enum = extern "core.Prelude.Eq Int.=="(n.0, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       let t.3: int = extern "core.Prelude.Num Int.+"(st.1, 1)
       let t.4: int = extern "core.Prelude.Num Int.-"(n.0, 1)
-      let t.5: (,){int, int} = call "count{H=std.State.run@#402012a32e1e61ae}"(t.4, t.3)
+      let t.5: (,){int, int} = call "count{H=std.State.run@#3c0b49c35b39ccfa7bfe6c184d678788}"(t.4, t.3)
       unpack t.5 (,) #0(t.6: int, st.7: int)
       let t.8: int = extern "core.Prelude.Num Int.+"(t.6, 2)
       let d.9: (,){int, int} = con (,) #0(t.8, st.7)
@@ -3739,7 +3735,7 @@ main () = println (show (State.exec 0 (fn () -> work 5)))
     insta::assert_snapshot!(function(&shown, "entry$main"), @r#"
     fn entry$main() -> unit {
       let t.0: int = extern "core.Prelude.Num Int.+"(5, 1)
-      let t.1: (,){int, int} = call "nest@[_:poly]{H=std.State.run@#402012a32e1e61ae}"(5, t.0, 0)
+      let t.1: (,){int, int} = call "nest@[_:poly]{H=std.State.run@#3c0b49c35b39ccfa7bfe6c184d678788}"(5, t.0, 0)
       unpack t.1 (,) #0(t.2: int, st.3: int)
       let t.4: int = extern "core.Prelude.Num Int.+"(st.3, t.2)
       let t.5: int = extern "core.Prelude.Num Int.+"(t.2, 2)
@@ -3811,7 +3807,7 @@ main () = println (show (walk 4))
         .lines()
         .filter(|line| line.starts_with("fn \"") && line.contains("{H="))
         .collect();
-    insta::assert_snapshot!(headers.join("\n"), @r#"fn "core.Prelude.for<e>{2=walk$lambda0}{H=walk$var1$return}@#1773aa64c1e3fbbe"(lo.0: int, hi.1: int, st.2: int, st.3: Vec3{float, float, float}) -> (,){int, Vec3{float, float, float}} {"#);
+    insta::assert_snapshot!(headers.join("\n"), @r#"fn "core.Prelude.for<e>{2=walk$lambda0}{H=walk$var1$return}{H=walk$var0$return}"(lo.0: int, hi.1: int, st.2: int, st.3: Vec3{float, float, float}) -> (,){int, Vec3{float, float, float}} {"#);
 }
 
 /// 組を構造体で返す複製で、`return` の値が並びの Repr と互換なだけ (`tobj` の結果の `()`) のときは、値と状態を並びの
@@ -4371,7 +4367,7 @@ main () = println (show (nested 3))
     nested
     entry$main
     nested$handle1{H=nested$handle1$return}
-    nested$handle1$ask{k}@#8b4ff0bdbf716caa
+    nested$handle1$ask{k}{2=nested$handle1{H=nested$handle1$return}$h0}
     ");
 }
 

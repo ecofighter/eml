@@ -1054,14 +1054,20 @@ main () = println (show (count_down {n} (fn m -> m)))
             &text,
             "count_down{1=count_down$lambda0{0=count_down$lambda0/1}/1}"
         ),
+        ["count_down@#…"]
+    );
+    assert_eq!(
+        tail_edges(&text, "count_down@#…"),
         ["count_down{1=count_down$lambda0@#…/1}"]
     );
     assert_eq!(
         tail_edges(&text, "count_down{1=count_down$lambda0@#…/1}"),
-        ["count_down@#…"]
+        ["count_down"]
     );
-    assert_eq!(tail_edges(&text, "count_down@#…"), ["count_down"]);
-    assert_eq!(tail_edges(&text, "count_down$lambda0@#…"), ["apply"]);
+    assert_eq!(
+        tail_edges(&text, "count_down$lambda0{0=count_down$lambda0@#…/1}"),
+        ["apply"]
+    );
 }
 
 /// 非末尾の再帰の各段で、データ `P` を分解してフィールド `s` だけを呼び出しの後に使う。持ち主の `P` は呼び出しで
@@ -1768,13 +1774,10 @@ main () = println (show (count {n} (fn r -> r)))
             &text,
             "count{1=count$lambda0{0=count$lambda0{0=count$lambda0/1}/1}/1}"
         ),
-        ["count{1=count$lambda0@#…/1}"]
+        ["count@#…"]
     );
-    assert_eq!(tail_edges(&text, "count{1=count$lambda0@#…/1}"), ["count"]);
-    assert_eq!(
-        tail_edges(&text, "count$lambda0{0=count$lambda0@#…/1}"),
-        ["apply"]
-    );
+    assert_eq!(tail_edges(&text, "count@#…"), ["count"]);
+    assert_eq!(tail_edges(&text, "count$lambda0@#…"), ["apply"]);
 }
 
 /// `k` を値として使う節 (`Iter.generate` の `yield` の節) は節の写し `<g>{k}` になり、handler の複製 (`{H=…}`) に

@@ -178,7 +178,7 @@ pub(super) struct Instances {
     pub(super) bottom: Option<InstanceId>,
     /// 型検査の型の表に、代入の結果を足した表。
     pub(super) store: TypeStore,
-    /// instance の名前と、変換が作る型ごとの包む関数の名前 (`wrapper_name`) に使う表。
+    /// instance の名前と、変換が作る型ごとの包む関数の名前 (`WrapperKey`) に使う表。
     pub(super) names: NameTable,
 }
 
@@ -835,13 +835,13 @@ pub(super) fn collect(hir: &HirProgram, typed: &TypedProgram, entry: FunctionId)
     // 始めの関数がエントリの結果の型の`std.Async.bottom`のinstanceで包む。emlのコードからは呼ばれないので、エントリと
     // 同じく根にする (docs/spec/core-ir.mdの「変換の規則」)
     let bottom_index = hir.async_effect().and_then(|effect| {
-        let TypeKind::Fn { effects, ret, .. } = collector
+        let TypeKind::Fn { row, ret, .. } = collector
             .store
             .kind(typed.decls[&ValueItem::Function(entry)].ty)
         else {
             return None;
         };
-        if !effects.iter().any(|label| label.id == effect) {
+        if !row.effects().iter().any(|own| own == effect) {
             return None;
         }
         let ret = *ret;
@@ -990,7 +990,7 @@ fn instance_name(
         .filter(|inner| inner.chars().count() <= NAME_LIMIT);
     match inner {
         Some(inner) => format!("{base}@[{inner}]{suffix}"),
-        None => format!("{base}@#{:016x}{suffix}", args_hash(store, names, args)),
+        None => format!("{base}@#{:032x}{suffix}", args_hash(store, names, args)),
     }
 }
 
@@ -998,16 +998,34 @@ fn instance_name(
 /// ないスキームでは `base` のままにする。包む関数は引数と結果の Repr を具体化した型から決めるので、名前が型引数を
 /// 持たないと、同じ名前の関数が違うコードになるためである
 /// (docs/spec/lir.md の「関数の ABI」)。
-pub(super) fn wrapper_name(
-    store: &TypeStore,
-    names: &NameTable,
-    base: &str,
-    args: &[TypeId],
-) -> String {
+fn wrapper_name(store: &TypeStore, names: &NameTable, base: &str, args: &[TypeId]) -> String {
     if args.is_empty() {
         base.to_string()
     } else {
         instance_name(store, names, base, args, "")
+    }
+}
+
+/// 包む関数の鍵。名前だけで引くと、名前のハッシュが衝突したときに、Reprの違う関数を黙って使ってしまう。型引数も鍵に
+/// 入れるので、衝突は同じ名前の2つの関数になり、ほかのinstanceと同じく読み込みが断る(docs/spec/core-ir.mdの
+/// 「変換の規則」)。
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct WrapperKey {
+    pub(super) name: String,
+    pub(super) args: Vec<TypeId>,
+}
+
+impl WrapperKey {
+    pub(super) fn new(
+        store: &TypeStore,
+        names: &NameTable,
+        base: &str,
+        args: Vec<TypeId>,
+    ) -> WrapperKey {
+        WrapperKey {
+            name: wrapper_name(store, names, base, &args),
+            args,
+        }
     }
 }
 

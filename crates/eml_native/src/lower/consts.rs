@@ -1,15 +1,14 @@
 //! 読み込み時の値と`release`の`keep`のバイトのデータの物。値ごとに、中身だけで名前の決まる書けるデータの物を1つ持ち、
-//! 生成したコードはそこから語を1回のロードで読むか、マスクならそのアドレスを取る。`keep`のバイトは、コンパイルの時点で
-//! 中身を決めた読み取り専用の物で、生成したコードはそのアドレスだけを取る。だからコードは、プログラムのほかの部分で変わる
-//! 番号を持たない (docs/spec/native.mdの「値と定数」)。
+//! 生成したコードはそこから語を1回のロードで読む。マスクの語は、`Image`の中の項目の行の番地である。`keep`のバイトは、
+//! コンパイルの時点で中身を決めた読み取り専用の物で、生成したコードはそのアドレスだけを取る。だからコードは、プログラムの
+//! ほかの部分で変わる番号を持たない (docs/spec/native.mdの「値と定数」)。
 use std::collections::HashMap;
 
 use cranelift_codegen::ir::{GlobalValue, Type, Value, types};
 use cranelift_module::{DataDescription, DataId, FuncOrDataId, Module};
 use eml_extern::CFnId;
-use eml_lir::syntax::{effect_text, mask_text};
+use eml_lir::syntax::effect_text;
 use eml_lir::{FnIdx, MaskRef, Program};
-use eml_runtime::image::mask_bytes;
 
 use super::apply::{ClosureEntries, ClosureEntry};
 use super::function::FnLower;
@@ -31,7 +30,8 @@ pub enum Datum {
     /// エフェクトのマシンの番号。値は`Program.effects`でのエフェクトの添字を持ち、slotはそのマシンの番号を持つ
     /// (docs/spec/native.mdの「エフェクト」)。
     Effect(u32),
-    /// `evv_mask`の項目。値は`Program.masks`の番号を持つ。
+    /// `mask`の項目の行の番地。値は`Program.masks`の番号を持ち、slotは`Image`の行の`items`の番地を持つ
+    /// (docs/spec/native.mdの「エフェクト」)。
     Mask(MaskRef),
     /// `sig_word`が書けないエントリの署名に、ホストが与える語 (docs/spec/native.mdの「`Image`」)。
     Sig(EntrySig),
@@ -58,9 +58,15 @@ impl Datum {
             // 項目をエフェクトの名前の順に並べるので、名前はプログラムのエフェクトの添字によらない
             // (docs/spec/native.mdの「エフェクト」)
             Datum::Mask(mask) => {
-                let mut items = program.masks[*mask].to_vec();
-                items.sort_by_key(|item| &program.effects[item.effect as usize].name);
-                names::mask(&mask_text(&program.effects, &items))
+                let mut items: Vec<(&str, u32, u32)> = program.masks[*mask]
+                    .iter()
+                    .map(|item| {
+                        let effect = &program.effects[item.effect as usize];
+                        (effect.name.as_str(), item.keep, item.skip)
+                    })
+                    .collect();
+                items.sort_unstable();
+                names::mask(&items)
             }
             Datum::Sig(sig) => names::sig(sig),
             Datum::C(id) => names::c_row(&program.c_functions[id.0 as usize].name),
@@ -69,11 +75,10 @@ impl Datum {
         }
     }
 
-    /// データの物のバイト数。1語か、マスクの項目か、`keep`のバイトを8バイトの倍数に切り上げた数である。`keep`は1語以上
+    /// データの物のバイト数。1語か、`keep`のバイトを8バイトの倍数に切り上げた数である。`keep`は1語以上
     /// なので、走査する語のない`release`にもnullでないアドレスを渡せる。
-    pub fn bytes(&self, program: &Program) -> usize {
+    pub fn bytes(&self) -> usize {
         match self {
-            Datum::Mask(mask) => mask_bytes(program.masks[*mask].len()),
             Datum::Keep(keep) => keep.len().div_ceil(8).max(1) * 8,
             _ => 8,
         }
@@ -150,7 +155,7 @@ impl Data {
             let mut description = DataDescription::new();
             match datum {
                 Datum::Keep(keep) => {
-                    let mut bytes = vec![0u8; datum.bytes(program)];
+                    let mut bytes = vec![0u8; datum.bytes()];
                     for (byte, &kept) in bytes.iter_mut().zip(keep) {
                         *byte = u8::from(kept);
                     }
@@ -161,11 +166,11 @@ impl Data {
                     let Some(FuncOrDataId::Func(dtor)) = module.get_name(symbol) else {
                         unreachable!("the dtor `{symbol}` is declared before the data")
                     };
-                    description.define_zeroinit(datum.bytes(program));
+                    description.define_zeroinit(datum.bytes());
                     let dtor = module.declare_func_in_data(dtor, &mut description);
                     description.write_function_addr(0, dtor);
                 }
-                _ => description.define_zeroinit(datum.bytes(program)),
+                _ => description.define_zeroinit(datum.bytes()),
             }
             description.set_align(8);
             module.define_data(*id, &description)?;

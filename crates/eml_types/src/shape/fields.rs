@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use super::{Shape, ShapeId, ShapeLin, ShapeNode};
 use crate::data::DataKind;
 use crate::kind::Bound;
-use crate::table::{Row, Table, Tail, Ty, TyShape};
+use crate::table::{Row, Table, Ty, TyShape};
 use crate::ty::Linearity;
 use crate::walk::{PostOrder, Step, any_preorder};
 
@@ -31,9 +31,6 @@ pub(crate) struct FieldNodes {
     /// フィールドの型の節点。値の型の節点と、宣言の型の節点の組ごとに1つである。同じ値の型の同じフィールドを読むたびに
     /// 型を作り直すと、大きさnの型のフィールドのn個の射影が、nの2乗の大きさの型を作るからである。
     types: FxHashMap<(Ty, ShapeId), Ty>,
-    /// 値の型の節点のrowの引数。ラベルを持つ引数は、それに束縛した1つのrow変数(`Table::row_alias`)に替えてある。
-    /// ラベルをフィールドごとに写すと、m個のラベルを持つ値のn個のフィールドの型が、m×n個のラベルを持つからである。
-    rows: FxHashMap<Ty, Box<[Row]>>,
     /// 更新した値の型の節点の、すべてのフィールドの型。更新はどれもすべてのフィールドの型を持つので、同じ節点の
     /// 2度目からの更新は、フィールドごとに表を引かずにこの並びを写す。
     all: FxHashMap<Ty, Box<[Ty]>>,
@@ -140,11 +137,10 @@ impl Fields<'_> {
     /// 変数も制約も作らず、`node`から届く未束縛の変数と定数だけを持つ。
     pub fn ty(self, table: &mut Table<'_>, node: Ty, field: u32, nodes: &mut FieldNodes) -> Ty {
         let root = self.table.roots[field as usize];
-        let FieldNodes { types, rows, .. } = nodes;
+        let FieldNodes { types, .. } = nodes;
         if let Some(&ty) = types.get(&(node, root)) {
             return ty;
         }
-        let rows = rows.entry(node).or_insert_with(|| shared_rows(table, node));
         let mut walk = PostOrder::new(root);
         let mut children = Vec::new();
         while let Some(step) = walk.next() {
@@ -163,7 +159,7 @@ impl Fields<'_> {
                         self.shape.node(id),
                         |child| types[&(node, child)],
                         |table, param| arguments(table, node).0[param],
-                        |_, param| rows[param].clone(),
+                        |table, param| arguments(table, node).1[param].clone(),
                         |_| unreachable!("a field's arrows are constants"),
                     );
                     types.insert((node, id), ty);
@@ -230,22 +226,6 @@ impl Fields<'_> {
     }
 }
 
-/// 値の型の節点`node`のrowの引数。ラベルを持つ引数は、それに束縛したrow変数だけのrowに替える。
-fn shared_rows(table: &mut Table<'_>, node: Ty) -> Box<[Row]> {
-    let rows = arguments(table, node).1.to_vec();
-    rows.into_iter()
-        .map(|row| {
-            if row.labels.is_empty() {
-                return row;
-            }
-            Row {
-                labels: Vec::new(),
-                tail: Tail::Var(table.row_alias(row)),
-            }
-        })
-        .collect()
-}
-
 /// 値の型の節点の型引数とrowの引数。
 fn arguments<'t>(table: &'t Table<'_>, node: Ty) -> (&'t [Ty], &'t [Row]) {
     match table.shape(node) {
@@ -268,7 +248,7 @@ mod tests {
     use crate::kind::Provenance;
     use crate::kind::problem::{Bounds, OwnVars};
     use crate::store::TypeStore;
-    use crate::table::{ArrowLin, Exporter, Label, VarNames};
+    use crate::table::{ArrowLin, Exporter, Label, Tail, VarNames};
 
     const TOTAL: usize = 4_000;
     const PREFIX: usize = 200;
@@ -368,72 +348,7 @@ data H a <e> = | H (Unit -> <e> a)
             1 => Tail::Var(table.fresh_row_var()),
             _ => Tail::Var(table.fresh_rigid_row("r")),
         };
-        Row { labels, tail }
-    }
-
-    /// n個のフィールドの型がm個のラベルのrowの引数を写すと、m×n個のラベルを持つ。読む型は同じなので、書き出した型の
-    /// 比べでは分からない。
-    #[test]
-    fn the_fields_of_a_value_share_the_labels_of_a_row_argument() {
-        let (program, _) = crate::test_program_with_files(
-            "\
-effect Tick where
-  tick : Unit -> Int
-
-data F <e> = | F { run : Unit -> <e> Int }
-data R <e> <f> = | R { a : Unit -> <e> Int, b : Unit -> <Tick | e> Int, c : F <e>, d : Unit -> <f> Int }
-",
-        );
-        let context = Context::new(&program);
-        let signatures: Signatures = crate::check::signatures(&program, &context);
-        let (tick, _) = program
-            .effects()
-            .find(|(_, effect)| effect.name == "Tick")
-            .unwrap();
-        let find = |name: &str| {
-            let mut constructors = program.constructors();
-            let (id, constructor) = constructors.find(|(_, c)| c.name == name).unwrap();
-            (id, constructor.ty)
-        };
-        let ((id, def), (inner, _)) = (find("R"), find("F"));
-        let mut table = Table::new(&context);
-        let label = Label {
-            effect: tick,
-            args: Vec::new(),
-        };
-        let open = Tail::Var(table.fresh_row_var());
-        let labelled = Row {
-            labels: vec![label.clone(), label],
-            tail: open,
-        };
-        let bare = Row {
-            labels: Vec::new(),
-            tail: open,
-        };
-        let node = table.alloc(TyShape::Con(def, Vec::new(), vec![labelled, bare.clone()]));
-        let mut nodes = FieldNodes::default();
-        let types = signatures
-            .fields(id)
-            .all(&mut table, node, &mut nodes)
-            .to_vec();
-        let run = signatures
-            .fields(inner)
-            .ty(&mut table, types[2], 0, &mut nodes);
-        let row = |ty: Ty| match table.shape(ty) {
-            TyShape::Fn { row, .. } => row.clone(),
-            TyShape::Con(_, _, rows) => rows[0].clone(),
-            _ => unreachable!("the fields are arrows and data types"),
-        };
-        let shared = row(types[0]);
-        assert!(shared.labels.is_empty());
-        assert_ne!(shared.tail, open);
-        assert_eq!(table.resolve_row(&shared).labels.len(), 2);
-        assert_eq!(row(types[1]).labels.len(), 1);
-        assert_eq!(row(types[1]).tail, shared.tail);
-        assert_eq!(row(types[2]), shared);
-        assert_eq!(row(run), shared);
-        // ラベルのない引数は、変数を挟まずに末尾を渡す
-        assert_eq!(row(types[3]), bare);
+        table.row(labels, tail)
     }
 
     /// 同じフィールドを読むたびに型を作り直すと、大きさnの型のフィールドのn個の射影がnの2乗の大きさの型を作る。読む型は
@@ -452,6 +367,71 @@ data R <e> <f> = | R { a : Unit -> <e> Int, b : Unit -> <Tick | e> Int, c : F <e
         let (fields, mut nodes) = (signatures.fields(id), FieldNodes::default());
         let first = fields.ty(&mut table, node, 0, &mut nodes);
         assert_eq!(fields.ty(&mut table, node, 0, &mut nodes), first);
+    }
+
+    /// フィールドの型がrowの引数の型引数を写すと、n個のフィールドとm個のラベルでm×n個の型引数になる。読む型は同じなので、
+    /// 並びが同じ場所にあることを確かめる。
+    #[test]
+    fn the_field_types_of_a_value_share_the_arguments_of_its_row_argument() {
+        let (program, _) = crate::test_program_with_files(
+            "\
+effect Tick where
+  tick : Unit -> Int
+
+effect Put a where
+  put : a -> Unit
+
+data F <e> = | F { run : Unit -> <e> Int }
+data R <e> = | R { a : Unit -> <e> Int, b : Unit -> <Tick | e> Int, c : F <e> }
+",
+        );
+        let context = Context::new(&program);
+        let signatures: Signatures = crate::check::signatures(&program, &context);
+        let effect = |name: &str| {
+            let mut effects = program.effects();
+            effects.find(|(_, effect)| effect.name == name).unwrap().0
+        };
+        let (id, constructor) = (program.constructors())
+            .find(|(_, c)| c.name == "R")
+            .unwrap();
+        let mut table = Table::new(&context);
+        let label = Label {
+            effect: effect("Put"),
+            args: vec![table.int],
+        };
+        let tail = table.fresh_row_var();
+        let argument = table.row(vec![label], Tail::Var(tail));
+        assert_eq!(argument.args().len(), 1);
+        let node = table.alloc(TyShape::Con(
+            constructor.ty,
+            Vec::new(),
+            vec![argument.clone()],
+        ));
+        let mut nodes = FieldNodes::default();
+        let types = signatures
+            .fields(id)
+            .all(&mut table, node, &mut nodes)
+            .to_vec();
+        for ty in types {
+            let row = match table.shape(ty) {
+                TyShape::Fn { row, .. } => row,
+                TyShape::Con(_, _, rows) => &rows[0],
+                _ => unreachable!("the fields are arrows and data types"),
+            };
+            assert!(std::ptr::eq(row.args(), argument.args()));
+        }
+
+        // 束縛した末尾を通して読むときも、型引数は束縛の並びを指す
+        let put = Label {
+            effect: effect("Put"),
+            args: vec![table.unit],
+        };
+        let open = Row::end(Tail::Var(tail));
+        let bound = table.row(vec![put], Tail::Closed);
+        assert_eq!(table.unify_row(&open, &bound), Ok(()));
+        let first = table.resolve_row(&open);
+        assert_eq!(first.args().len(), 1);
+        assert!(std::ptr::eq(table.resolve_row(&open).args(), first.args()));
     }
 
     /// 上限`bound`の下の、joinでない上限の集まり。

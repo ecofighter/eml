@@ -612,10 +612,7 @@ fn the_samples_cover_every_primitive_and_extern_form() {
     let mut words: Vec<String> = eml_lir::Prim::KINDS
         .iter()
         .map(|kind| {
-            let immediate = match kind.immediates() {
-                eml_lir::Immediates::None => "(",
-                _ => "[",
-            };
+            let immediate = if kind.root().is_none() { "(" } else { "[" };
             format!("prim {}{immediate}", kind.name())
         })
         .collect();

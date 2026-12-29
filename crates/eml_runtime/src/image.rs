@@ -3,7 +3,6 @@
 
 use eml_cabi::{CCall, Dtor};
 use eml_extern::{CParam, CRet};
-use eml_heap::MaskItem;
 
 use crate::Thunk;
 use crate::run::WORKER_STACK;
@@ -116,7 +115,7 @@ pub const DATUM_C: u32 = 8;
 /// 読み込み時の値1つ。種類、中身 (大きい`int`と`float`とエフェクトの番号と署名の語は`bits`、文字列は`text`、静的な
 /// クロージャは`bits`の引数の数と`code`のエントリのコード、マスクは`items`) と、runが埋めるデータのslotである。runは、
 /// ヒープの種類のslotには物体の語を、エフェクトのslotには番号そのものを、署名の語のslotには語そのものを、マスクの
-/// slotには項目を`MaskItem`として書く。マスクのslotは`mask_bytes(items.len)`バイトで、ほかのslotは1語である。
+/// slotにはその行の`items`の番地を書く。どのslotも1語である。
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct DatumRow {
@@ -128,22 +127,9 @@ pub struct DatumRow {
     pub items: Slice<MaskRow>,
 }
 
-/// マスクの項目1つ。`eml_heap::MaskItem`の欄で、エフェクトはマシンの番号である。
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MaskRow {
-    pub effect: u16,
-    pub keep: u32,
-    pub skip: u32,
-}
-
-// マスクのデータの物は8にそろうので、runはそこへ`MaskItem`を書ける
-const _: () = assert!(align_of::<MaskItem>() <= 8);
-
-/// 項目を`n`個持つマスクのデータの物のバイト数。
-pub fn mask_bytes(n: usize) -> usize {
-    n * size_of::<MaskItem>()
-}
+/// マスクの項目1つ。エフェクトはマシンの番号である。`Ctx::evv_mask`は表の行をその場で読むので、行の型は
+/// `eml_heap::MaskItem`そのものである。
+pub use eml_heap::MaskItem as MaskRow;
 
 /// `CRow.params`の、引数1つの類の番号。`eml_extern::CParam`の変種の順である。`Int`はCの幅を持たない。`blocking`の
 /// 呼び出しは、`Int`の引数を生の語のまま渡すためである。
@@ -268,9 +254,9 @@ pub const NO_EFFECT: u32 = u32::MAX;
 // slotに`DatumRow.slot`を通して書くのは呼ぶスレッドで、runごとに1回、そのrunのどのworkerのスレッドも始まる前に書く。
 // その後、呼ぶ側が待っている間に、workerのスレッドが表とslotを読む。1つの`Image`のrunは重ならない (`run`の約束で、JITの
 // ホストの`run`と`call`は`&mut self`を取る) ので、書く間にslotを読むコードはなく、workerのスレッドを始めることが、書いた
-// slotをそのスレッドに見せる。書く大きさは、ヒープの種類とエフェクトと署名の語では1語、マスクでは`mask_bytes(items.len)`
-// バイトである。ほかはどれも読むだけである。コードはslotとその指す定数を同期なしに読むので、runのコードを動かすどの
-// workerのヒープも、コードを動かす前にそのrunの塊を付ける
+// slotをそのスレッドに見せる。書く大きさはどの種類でも1語である。ほかはどれも読むだけで、マスクのslotの指す行も、
+// コードは読むだけである。コードはslotとその指す定数を同期なしに読むので、runのコードを動かすどのworkerのヒープも、
+// コードを動かす前にそのrunの塊を付ける
 unsafe impl Sync for Image {}
 
 /// `eml_enter`が呼ぶ関数1つ。`thunk`を`code`と項ごとの`argv`で呼ぶ。`params`は`thunk`が`argv`から読んで渡す語の数で、

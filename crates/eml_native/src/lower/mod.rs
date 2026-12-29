@@ -151,6 +151,7 @@ pub fn kind(repr: Repr) -> Kind {
         | Repr::Cev
         | Repr::Rev
         | Repr::Evv
+        | Repr::Mask
         | Repr::Int
         | Repr::Enum
         | Repr::Unit
@@ -345,7 +346,8 @@ pub enum Failure {
     CMismatch(String),
     /// `State`は、前の呼び出しかホストが使えなくしたもので、もう使えない。
     Poisoned,
-    /// プログラムが同じ名前の関数を2つ持つ。テキストのLIRは断るが、lib APIで作った`Trusted`は通りうる。
+    /// プログラムが同じ名前の関数を2つ持つ。テキストのLIRは断るが、lib APIで作った`Trusted`と、名前の
+    /// ハッシュが衝突したプログラムは通りうる。
     Duplicate(String),
     /// プログラムのエフェクトを足すと、セッションのエフェクトが65535個を超える。`total`は足した後の数である
     /// (docs/spec/object-model.mdの「evidenceの3つの物体」)。
@@ -1124,8 +1126,8 @@ fn clif<M: Module>(module: &M, symbols: &Symbols, func: &Function) -> String {
     shown.display().to_string()
 }
 
-/// `func`が名指すmoduleの関数かデータの物`name`の、名前で書いた形。`cranelift_module`は関数を名前空間0に、データを1に
-/// 置く。
+/// `func`が名指すmoduleの関数かデータの物`name`の、名前で書いた形。長いデータの物の名前は短い形で書く。
+/// `cranelift_module`は関数を名前空間0に、データを1に置く。
 fn symbol_name<M: Module>(
     module: &M,
     symbols: &Symbols,
@@ -1142,7 +1144,9 @@ fn symbol_name<M: Module>(
                 .function_name(&symbol)
                 .map_or_else(|| symbol.to_string(), str::to_string)
         }
-        1 => symbols.data_name(DataId::from_u32(user.index)).to_string(),
+        1 => symbols
+            .shown_data_name(DataId::from_u32(user.index))
+            .to_string(),
         namespace => unreachable!("cranelift_module has no namespace {namespace}"),
     };
     ExternalName::testcase(shown.as_bytes())

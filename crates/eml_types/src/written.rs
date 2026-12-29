@@ -4,7 +4,7 @@
 
 use eml_extern::ExternType;
 use eml_hir::{
-    Constructor, EffectRef, Operation, RowRef, TypeDef, TypeRef, TypeRefId, TypeRefKind,
+    Constructor, Operation, RowRef, TypeDef, TypeRef, TypeRefId, TypeRefKind, WrittenLabels,
 };
 use la_arena::Arena;
 
@@ -187,37 +187,40 @@ fn lower_row(
     match row {
         // 省略したrowは空のrowである(docs/spec/types.mdの「関数型」)
         RowRef::Omitted => Row::pure(),
-        RowRef::Closed { effects, .. } => {
-            Row::closed(lower_labels(table, types, rigids, effects, arrows))
+        RowRef::Closed { labels, .. } => {
+            lower_labels(table, types, rigids, labels, arrows, Tail::Closed)
         }
-        RowRef::Open { effects, tail, .. } => Row {
-            labels: lower_labels(table, types, rigids, effects, arrows),
-            tail: Tail::Var(rigids.row(*tail)),
-        },
+        RowRef::Open { labels, tail, .. } => {
+            let tail = Tail::Var(rigids.row(*tail));
+            lower_labels(table, types, rigids, labels, arrows, tail)
+        }
         // 未定義のエフェクトか、解決できないrow変数の跡。どのエフェクトも受け入れて、診断を連鎖させない
         RowRef::Error => Row::error(),
     }
 }
 
+/// 書いたラベルを正規順のrowにする。型引数は書いた順に下ろしてから並べ替える。下ろす順が変数の番号を決めるためで
+/// ある。
 fn lower_labels(
     table: &mut Table,
     types: &Arena<TypeRef>,
     rigids: &Rigids,
-    effects: &[EffectRef],
+    labels: &WrittenLabels,
     arrows: Arrows,
-) -> Vec<Label> {
-    let mut labels = Vec::new();
-    for effect in effects {
-        let mut args = Vec::new();
-        for &arg in &effect.args {
-            args.push(lower(table, types, rigids, arg, arrows));
-        }
-        labels.push(Label {
-            effect: effect.effect,
-            args,
-        });
-    }
-    labels
+    tail: Tail,
+) -> Row {
+    let lowered: Vec<Ty> = labels
+        .args
+        .iter()
+        .map(|&arg| lower(table, types, rigids, arg, arrows))
+        .collect();
+    let written = table.context.written(&labels.effects);
+    let args = written
+        .places
+        .iter()
+        .map(|&place| lowered[place as usize])
+        .collect();
+    Row::new(written.effects.clone(), args, tail)
 }
 
 /// コンストラクタのスキームの型。`Some : a -> Option a`の形で、宣言の型引数で量化する。rowの型引数も宣言のrow変数で
@@ -241,10 +244,7 @@ pub(crate) fn lower_constructor(
         .generics
         .row_vars()
         .iter()
-        .map(|(var, _)| Row {
-            labels: Vec::new(),
-            tail: Tail::Var(rigids.row(var)),
-        })
+        .map(|(var, _)| Row::end(Tail::Var(rigids.row(var))))
         .collect();
     let mut ty = table.alloc(TyShape::Con(constructor.ty, args, rows));
     for (index, &field) in constructor.fields.iter().enumerate().rev() {
@@ -297,7 +297,7 @@ fn with_effect(table: &mut Table, ty: Ty, arity: usize, label: Label) -> Ty {
     if arrows.len() == arity
         && let Some((_, _, row)) = arrows.last_mut()
     {
-        row.labels = vec![label];
+        *row = table.row(vec![label], row.tail);
     }
     for (param, lin, row) in arrows.into_iter().rev() {
         ret = table.function_with(param, lin, row, ret);

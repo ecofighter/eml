@@ -3,6 +3,8 @@
 //! シグネチャなしで、局所の`let`と同じく単相に推論する。入力の関数はほかの関数から参照されないので、1つだけのSCCとして、
 //! ほかの関数と同じ道でKindを解いて書き出す。
 
+use std::sync::Arc;
+
 use eml_diagnostics::{Diagnostic, Label, SourceFiles};
 use eml_hir::{EffectId, FunctionId, Generics, InputKind, Program, ValueItem};
 use rustc_hash::FxHashMap;
@@ -10,7 +12,7 @@ use rustc_hash::FxHashMap;
 use crate::context::Context;
 use crate::kind::problem::{KindScheme, OwnVars};
 use crate::shape::{Own, Rigids, closed_shape};
-use crate::store::{EffectLabel, Lin, TypeId, TypeKind, TypeStore};
+use crate::store::{Lin, RowType, TypeId, TypeKind, TypeStore};
 use crate::table::{ArrowLin, Label as RowLabel, Row, Table, Tail, Ty};
 use crate::ty::Linearity;
 use crate::{BodyTypes, InputDisplay, InputType, codes, satisfies};
@@ -68,11 +70,8 @@ fn check_input_under<'c>(
     let result = table.fresh_var();
     let ambient = match kind {
         // 問い合わせは `<IO, Panic>` に閉じない。E2015 は起きない
-        InputKind::Query => Row {
-            labels: Vec::new(),
-            tail: Tail::Var(table.fresh_row_var()),
-        },
-        InputKind::Expr | InputKind::Let(_) => Row::closed(
+        InputKind::Query => Row::end(Tail::Var(table.fresh_row_var())),
+        InputKind::Expr | InputKind::Let(_) => table.row(
             labels
                 .iter()
                 .map(|&effect| RowLabel {
@@ -80,6 +79,7 @@ fn check_input_under<'c>(
                     args: Vec::new(),
                 })
                 .collect(),
+            Tail::Closed,
         ),
     };
     let unit = table.unit;
@@ -192,6 +192,7 @@ fn default_unsolved(table: &mut Table<'_>, typing: &BodyTyping, result: Ty, type
 #[expect(clippy::too_many_arguments, reason = "the tables an input adds to")]
 pub(super) fn finish_input(
     program: &Program,
+    context: &Context,
     id: FunctionId,
     kind: InputKind,
     labels: &[EffectId],
@@ -210,14 +211,11 @@ pub(super) fn finish_input(
     let function_ty = types.intern(TypeKind::Fn {
         param: types.unit(),
         lin: Lin::Unr,
-        effects: labels
-            .iter()
-            .map(|&id| EffectLabel {
-                id,
-                args: Vec::new(),
-            })
-            .collect(),
-        tail: None,
+        row: RowType::new(
+            context.collect(labels.iter().copied()),
+            Arc::default(),
+            None,
+        ),
         ret: ty,
     });
     signatures
@@ -341,8 +339,7 @@ mod tests {
         let function = types.intern(TypeKind::Fn {
             param: int,
             lin: Lin::Unr,
-            effects: Vec::new(),
-            tail: None,
+            row: crate::effects::test_row(Vec::new(), None),
             ret: int,
         });
         let plain = program
@@ -378,11 +375,13 @@ mod tests {
         let function = types.intern(TypeKind::Fn {
             param: types.unit(),
             lin: Lin::Lin,
-            effects: vec![EffectLabel {
-                id: program.io(),
-                args: Vec::new(),
-            }],
-            tail: None,
+            row: crate::effects::test_row(
+                vec![EffectLabel {
+                    id: program.io(),
+                    args: Vec::new(),
+                }],
+                None,
+            ),
             ret: string,
         });
         let pair = types.intern(TypeKind::Tuple(vec![function, string]));
@@ -536,7 +535,7 @@ mod tests {
         assert_eq!(diagnostics, Vec::<String>::new());
         assert_eq!(
             input_function_type(&program, &typed),
-            "Unit -> <IO, Panic, Async> (Int, String)"
+            "Unit -> <Async, IO, Panic> (Int, String)"
         );
         let (program, typed, diagnostics) = session(&[
             "import std.Async",
@@ -546,7 +545,7 @@ mod tests {
         assert_eq!(binding_type(&program, &typed, "x"), "Int");
         assert_eq!(
             input_function_type(&program, &typed),
-            "Unit -> <IO, Panic, Async> Int"
+            "Unit -> <Async, IO, Panic> Int"
         );
         let (_, _, diagnostics) = session(&[
             "import std.Async",
@@ -592,7 +591,7 @@ mod tests {
                 "twice ()"
             ]),
             [(
-                "`twice` performs `Async`, `Ask`, but an input may perform only `IO`, `Panic` and `Async`"
+                "`twice` performs `Ask`, `Async`, but an input may perform only `IO`, `Panic` and `Async`"
                     .to_string(),
                 vec!["handle `Ask` inside the input, as in `handle … with …`".to_string()]
             )]

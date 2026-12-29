@@ -1,0 +1,62 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/generics/a_continuation_keeps_its_mask.repl
+---
+> effect Ask where
+.   multi ask : Unit -> Int
+.
+> effect S where
+.   put : Int -> Unit
+.
+> effect T where
+.   tell : Int -> Unit
+.
+> leaf : (Unit -> <e> Unit) -> <e> Unit
+. leaf p = p ()
+.
+> f : (Unit -> <e> Unit) -> <S | e> Unit
+. f p = leaf p
+.
+> body : Unit -> <Ask, IO> Unit
+. body u =
+.   handle (handle f (fn () -> put (ask ())) with
+.     | fn put x -> println ("in " ++ show x)) with
+.     | fn put x -> println ("out " ++ show x)
+.
+> data Kept =
+.   | Done
+.   | Kept (Int -> <IO> Kept)
+.
+> start : Unit -> <IO> Kept
+. start u =
+.   handle body () with
+.     | return x -> Done
+.     | ctl ask v k -> Kept k
+.
+> resume : Kept -> Int -> <IO> Unit
+. resume kept n =
+.   match kept with
+.     | Done -> println "done"
+.     | Kept k ->
+.       let r = k n
+.       println "resumed"
+.
+> let kept = start ()
+> g : (Unit -> <e> Unit) -> <T, S | e> Unit
+. g p = leaf p
+.
+> handle (handle (handle g (fn () -> put 1) with
+.   | fn tell x -> println "tell") with
+.   | fn put x -> println "in") with
+.   | fn put x -> println "out"
+.
+out
+> resume kept 2
+out 2
+resumed
+> resume kept 3
+out 3
+resumed
+--- close ---
+no leaks

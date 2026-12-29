@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use eml_diagnostics::{TextRange, TextSize};
 use eml_extern::{CInt, Extern, ExternEffect, ExternType, FloatBits};
@@ -6,6 +7,7 @@ use la_arena::{Arena, ArenaMap, Idx};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::item_tree::Fixity;
+use crate::program::Program;
 
 pub use crate::program::{
     BindingId, CDeclId, ClassId, ConstructorId, EffectId, FunctionId, InstanceId, ItemId, MethodId,
@@ -1151,11 +1153,30 @@ pub enum TypeRefKind {
     Tuple(Vec<TypeRefId>),
 }
 
-/// row に書いたエフェクト。型引数の個数は宣言と一致する。違えば E1015 を報告して、row を `RowRef::Error` にする。
+/// rowに書いたラベル。型引数の個数は宣言と一致する。違えばE1015を報告して、rowを`RowRef::Error`にする。
+/// 型検査は書いた並びごとに集合を1回だけ作るので、並びは`Arc`で持ち、写したrowも同じ並びを指す
+/// (docs/implementation/architecture.mdの「`eml_hir` の内部」)。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EffectRef {
-    pub effect: EffectId,
+pub struct WrittenLabels {
+    pub effects: Arc<[EffectId]>,
+    /// 全ラベルの型引数を、書いた順に1列に並べる。
     pub args: Vec<TypeRefId>,
+}
+
+impl WrittenLabels {
+    /// 書いた順のラベルと、その型引数。
+    pub fn iter<'a>(
+        &'a self,
+        program: &'a Program,
+    ) -> impl Iterator<Item = (EffectId, &'a [TypeRefId])> {
+        let mut args = &self.args[..];
+        self.effects.iter().map(move |&effect| {
+            let arity = program[effect].generics.type_vars().len();
+            let (own, rest) = args.split_at(arity);
+            args = rest;
+            (effect, own)
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1163,12 +1184,12 @@ pub enum RowRef {
     /// 省略した row。空の row `<>` である (docs/spec/types.md の「関数型」)。
     Omitted,
     Closed {
-        effects: Vec<EffectRef>,
+        labels: WrittenLabels,
         range: TextRange,
     },
     /// `<e>` と `<IO | e>`。
     Open {
-        effects: Vec<EffectRef>,
+        labels: WrittenLabels,
         tail: RowVarId,
         range: TextRange,
     },

@@ -139,7 +139,7 @@ fn main_with_async_and_another_effect_is_rejected() {
     assert_eq!(
         check_short(text),
         [
-            "E2004 6:8 `main` must have type `Unit -> <IO, Panic, Async> Unit`, with each label optional"
+            "E2004 6:8 `main` must have type `Unit -> <Async, IO, Panic> Unit`, with each label optional"
         ]
     );
 }
@@ -152,7 +152,7 @@ fn main_with_a_repeated_async_is_rejected() {
     assert_eq!(
         check_short(text),
         [
-            "E2004 3:8 `main` must have type `Unit -> <IO, Panic, Async> Unit`, with each label optional"
+            "E2004 3:8 `main` must have type `Unit -> <Async, IO, Panic> Unit`, with each label optional"
         ]
     );
     let merged =
@@ -175,8 +175,8 @@ fn a_second_async_in_main_is_not_suggested() {
 fn only_the_labels_other_than_a_second_async_are_suggested_for_main() {
     let text = "import std.Async (Async)\n\neffect Ask where\n  ask : Unit -> Int\n\ntwice : Unit -> <Async, Async, Ask> Unit\ntwice () = ()\n\nmain : Unit -> <IO, Async> Unit\nmain () = twice ()";
     insta::assert_snapshot!(check_full(text), @"
-    E2002 10:11 `twice` performs `Async`, `Ask`, which the signature of `main` does not allow
-      10:11 this call performs `Async`, `Ask`
+    E2002 10:11 `twice` performs `Ask`, `Async`, which the signature of `main` does not allow
+      10:11 this call performs `Ask`, `Async`
       9:8 the row of this signature does not include it
       help: add `Ask` to the row of the signature of `main`, as in `-> <Ask> ...`
     ");
@@ -726,6 +726,17 @@ fn a_user_extern_adds_no_type_error() {
     assert_eq!(codes, ["E1033", "E1033", "E1033"]);
 }
 
+#[test]
+fn an_extern_effect_with_a_parameter_is_only_reported() {
+    // externのラベルは型引数を持たないものとして1つにまとめる。型引数を書いた宣言があっても、検査は止まらない
+    let text = "extern effect Foo a where\n  foo : a -> Unit\n\nf : Unit -> <Foo Int, Foo Bool> Unit\nf () = ()\n\ng : Unit -> <Foo Int, Foo Bool> Unit\ng () = f ()";
+    let codes: Vec<String> = check_short(text)
+        .iter()
+        .map(|line| line.split(' ').next().unwrap().to_string())
+        .collect();
+    assert_eq!(codes, ["E1033", "E0011"]);
+}
+
 fn codes(text: &str) -> Vec<String> {
     let checked = eml_test_support::check(text);
     checked
@@ -928,9 +939,9 @@ fn a_group_through_a_higher_order_function_types_like_sequential_lets() {
       m@8:5 : Int
       f@9:7 : Int -> <Ask, Panic> Int
       n@9:9 : Int
-      g@10:7 : Int -> <Ask, Panic, Ask> Int
+      g@10:7 : Int -> <Ask, Ask, Panic> Int
       n@10:9 : Int
-      h@11:7 : Int -> <Ask, Panic, Ask> Int
+      h@11:7 : Int -> <Ask, Ask, Panic> Int
       n@11:9 : Int
       $r@12:3 : Int
       $k@13:5 : once Int -> <Ask, Panic> Int
@@ -1046,10 +1057,10 @@ fn many_missing_effects_are_listed_without_an_example_or_a_fix() {
         )
     };
     insta::assert_snapshot!(check_full(&source(11)), @"
-    E2002 38:8 `g` performs `E0`, `E1`, `E2`, `E3`, `E4`, `E5`, `E6`, `E7`, `E8`, `E9`, and 1 more, which the signature of `f` does not allow
-      38:8 this call performs `E0`, `E1`, `E2`, `E3`, `E4`, `E5`, `E6`, `E7`, `E8`, `E9`, and 1 more
+    E2002 38:8 `g` performs `E0`, `E1`, `E10`, `E2`, `E3`, `E4`, `E5`, `E6`, `E7`, `E8`, and 1 more, which the signature of `f` does not allow
+      38:8 this call performs `E0`, `E1`, `E10`, `E2`, `E3`, `E4`, `E5`, `E6`, `E7`, `E8`, and 1 more
       37:5 the row of this signature does not include it
-      help: add `E0`, `E1`, `E2`, `E3`, `E4`, `E5`, `E6`, `E7`, `E8`, `E9`, and 1 more to the row of the signature of `f`
+      help: add `E0`, `E1`, `E10`, `E2`, `E3`, `E4`, `E5`, `E6`, `E7`, `E8`, and 1 more to the row of the signature of `f`
     ");
     let fixed = |n: usize| {
         let checked = eml_test_support::check(&source(n));

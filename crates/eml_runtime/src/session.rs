@@ -98,8 +98,10 @@ impl<M: Engine> Session<M> {
     ///
     /// # Safety
     /// `image`の表は、それを持つ`Loads`を渡すどのrunの間も生きていて変わらず、どの`Str`もUTF-8を持つ。どの
-    /// `DatumRow.slot`も、ほかの誰も使わない書ける領域で、8にそろい、`DATUM_MASK`の行では`mask_bytes(items.len)`バイト、
-    /// ほかの行では1語である。`DATUM_MASK`の行の`items`は、生きている行を指す。slotはこの呼び出しだけが書き、その後は
+    /// `DatumRow.slot`も、ほかの誰も使わない書ける1語で、8にそろう。`DATUM_MASK`の行は、行そのものもその`items`の指す
+    /// 項目も、そのslotを読むコードか、読んだ語を使うコードが動きうる間、動かず変わらない (docs/spec/native.mdの
+    /// 「データ」)。セッションの値は読んだ語を後の読み込みのrunまで持つので、行はセッションが終わるまで生きる。表は
+    /// マシンと同じだけ生き、セッションのヒープはマシンより先に落ちる。slotはこの呼び出しだけが書き、その後は
     /// このセッションのrunのコードだけが読む。呼び出しはこのセッションのrunと重ならない (`&mut self`)。
     pub unsafe fn attach(&mut self, image: &Image) -> Result<(), RuntimeError> {
         let Some(ctx) = self.ctx.as_mut() else {

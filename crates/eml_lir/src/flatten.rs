@@ -484,7 +484,13 @@ impl<'a> Flattener<'a> {
                     ));
                     Atom::Var(dummy)
                 }
-                Repr::Token | Repr::Struct(_) | Repr::Ev | Repr::Cev | Repr::Rev | Repr::Evv => {
+                Repr::Token
+                | Repr::Struct(_)
+                | Repr::Ev
+                | Repr::Cev
+                | Repr::Rev
+                | Repr::Evv
+                | Repr::Mask => {
                     unreachable!("a leaf is a value word")
                 }
             })
@@ -781,7 +787,7 @@ fn constant_target(value: Atom, cases: &[Case], default: Option<BlockId>) -> Opt
     let pattern = match value {
         Atom::Tag(tag) => CasePattern::Tag(tag),
         Atom::Int(value) => CasePattern::Int(value),
-        Atom::Var(_) | Atom::Float(_) | Atom::Unit | Atom::Fn(_) => return None,
+        Atom::Var(_) | Atom::Float(_) | Atom::Unit | Atom::Fn(_) | Atom::Mask(_) => return None,
     };
     let matched = cases.iter().find(|case| case.patterns.contains(&pattern));
     debug_assert!(

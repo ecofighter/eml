@@ -490,6 +490,7 @@ pub(super) fn placeholder(b: &mut FunctionBuilder, repr: Repr) -> Value {
             b.ins().iconst(types::I64, mem::UNIT)
         }
         Repr::Int | Repr::Enum => b.ins().iconst(types::I64, 0),
+        Repr::Mask => unreachable!("only a constant or a parameter is a mask"),
         Repr::Token => b.ins().iconst(types::I64, mem::EMPTY_TOKEN),
         Repr::Struct(_) => unreachable!("flattening leaves no struct value"),
     }

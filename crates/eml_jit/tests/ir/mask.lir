@@ -1,6 +1,7 @@
 effect std.Prelude.IO { never io_failed(enum, obj) -> never }
 effect Ask { ask(unit) -> obj }
 effect Yield { yield(unit) -> unit }
+mask #0 = [Ask]
 entry entry$main
 yields fn asker(p.0: unit) -> unit {
   let t.1: obj = clause Ask.ask(())
@@ -17,9 +18,8 @@ b2:
   return t.2
 }
 yields fn "masked@[Unit]<e>"(f.0: tobj poly) -> unit {
-  mask #0 = [Ask]
   let w.2: evv = prim evv_get()
-  let w.3: evv = prim evv_mask[#0](w.2)
+  let w.3: evv = prim evv_mask(mask #0, w.2)
   let u.4: unit = prim evv_set(w.3)
   let t.1: unit = yields apply f.0(())
   let y.6: int = prim yielding()
@@ -27,7 +27,7 @@ yields fn "masked@[Unit]<e>"(f.0: tobj poly) -> unit {
 b1:
   decref w.2
   let k.7: tobj poly = prim yield_cont_take()
-  let k.8: tobj poly = closure "mask$[Ask]"(k.7)
+  let k.8: tobj poly = closure mask$(mask #0, k.7)
   let k.9: tobj poly = closure compose$(k.8, &"masked@[Unit]<e>$k0")
   let u.10: unit = prim yield_cont_set(k.9)
   return ()
@@ -142,9 +142,8 @@ b2:
   tail yields apply after.0(())
 }
 internal yields fn "resumer<e>$handle0"(k.0: tobj lin, p.1: unit) -> unit {
-  mask #0 = [Ask]
   let w.3: evv = prim evv_get()
-  let w.4: evv = prim evv_mask[#0](w.3)
+  let w.4: evv = prim evv_mask(mask #0, w.3)
   let u.5: unit = prim evv_set(w.4)
   let t.2: unit = yields apply k.0((), ())
   let y.7: int = prim yielding()
@@ -152,7 +151,7 @@ internal yields fn "resumer<e>$handle0"(k.0: tobj lin, p.1: unit) -> unit {
 b1:
   decref w.3
   let k.8: tobj poly = prim yield_cont_take()
-  let k.9: tobj poly = closure "mask$[Ask]"(k.8)
+  let k.9: tobj poly = closure mask$(mask #0, k.8)
   let k.10: tobj poly = closure compose$(k.9, &"resumer<e>$handle0$k0")
   let u.11: unit = prim yield_cont_set(k.10)
   return ()
@@ -240,25 +239,24 @@ b2:
 internal yields fn "masked@[Unit]<e>$k0"(t.0: unit) -> unit {
   return t.0
 }
-yields fn "mask$[Ask]"(k.0: tobj poly, v.1: tobj poly) -> tobj poly {
-  mask #0 = [Ask]
-  let w.2: evv = prim evv_get()
-  let m.3: evv = prim evv_mask[#0](w.2)
-  let u.4: unit = prim evv_set(m.3)
-  let r.5: tobj poly = yields apply k.0(v.1)
-  let y.6: int = prim yielding()
-  switch y.6 { 0 -> b2, _ -> b1 }
+yields fn mask$(m.0: mask, k.1: tobj poly, v.2: tobj poly) -> tobj poly {
+  let w.3: evv = prim evv_get()
+  let w.4: evv = prim evv_mask(m.0, w.3)
+  let u.5: unit = prim evv_set(w.4)
+  let r.6: tobj poly = yields apply k.1(v.2)
+  let y.7: int = prim yielding()
+  switch y.7 { 0 -> b2, _ -> b1 }
 b1:
-  decref w.2
-  let u.7: unit = drop r.5
-  let k.8: tobj poly = prim yield_cont_take()
-  let k.9: tobj poly = closure "mask$[Ask]"(k.8)
-  let u.10: unit = prim yield_cont_set(k.9)
-  let d.11: obj poly = prim dummy()
-  return d.11
+  decref w.3
+  let u.8: unit = drop r.6
+  let k.9: tobj poly = prim yield_cont_take()
+  let k.10: tobj poly = closure mask$(m.0, k.9)
+  let u.11: unit = prim yield_cont_set(k.10)
+  let d.12: obj poly = prim dummy()
+  return d.12
 b2:
-  let u.12: unit = prim evv_set(w.2)
-  return r.5
+  let u.13: unit = prim evv_set(w.3)
+  return r.6
 }
 yields fn prompt$(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
   let w.3: evv = prim ev_take_evv(ev.0)

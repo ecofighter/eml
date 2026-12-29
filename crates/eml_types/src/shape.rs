@@ -3,17 +3,18 @@
 //! 見ればよい。書いた型を表に下ろす処理は`written`にある。
 
 use eml_hir::{
-    Constructor, EffectId, Generics, Operation, RowVarId, Signature, TypeDef, TypeDefId, TypeVarId,
+    Constructor, Generics, Operation, RowVarId, Signature, TypeDef, TypeDefId, TypeVarId,
 };
 use la_arena::ArenaMap;
 use rustc_hash::FxHashMap;
 
 use crate::context::Context;
+use crate::effects::EffectRow;
 use crate::kind::KindVar;
 use crate::kind::eval::SchemeFacts;
 use crate::kind::problem::OwnVars;
-use crate::store::{EffectLabel, Lin, RowTail, RowType, TypeId, TypeKind, TypeStore};
-use crate::table::{ArrowLin, Label, RigidVar, Row, RowVar, Table, Tail, Token, Ty, TyShape};
+use crate::store::{Lin, RowTail, RowType, TypeId, TypeKind, TypeStore};
+use crate::table::{ArrowLin, RigidVar, Row, RowVar, Table, Tail, Token, Ty, TyShape};
 use crate::ty::Linearity;
 use crate::walk::{PostOrder, Step, any_preorder};
 use crate::written::{self, Arrows};
@@ -132,7 +133,8 @@ impl ShapeNode {
         match self {
             ShapeNode::Con(_, args, rows) => {
                 args.iter().copied().for_each(&mut f);
-                rows.iter().for_each(|row| row.for_each_arg(&mut f));
+                rows.iter()
+                    .for_each(|row| row.args().iter().copied().for_each(&mut f));
             }
             ShapeNode::Tuple(elements) => elements.iter().copied().for_each(f),
             ShapeNode::Fn {
@@ -142,7 +144,7 @@ impl ShapeNode {
                 ret,
             } => {
                 f(*param);
-                row.for_each_arg(&mut f);
+                row.args().iter().copied().for_each(&mut f);
                 f(*ret);
             }
             ShapeNode::Rigid(_) | ShapeNode::Error => {}
@@ -156,19 +158,7 @@ pub(crate) enum ShapeLin {
     Var(KindVar),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ShapeRow {
-    pub labels: Vec<(EffectId, Vec<ShapeId>)>,
-    pub tail: ShapeTail,
-}
-
-impl ShapeRow {
-    fn for_each_arg(&self, f: &mut impl FnMut(ShapeId)) {
-        for (_, args) in &self.labels {
-            args.iter().copied().for_each(&mut *f);
-        }
-    }
-}
+pub(crate) type ShapeRow = EffectRow<ShapeId, ShapeTail>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShapeTail {
@@ -241,11 +231,7 @@ pub(crate) fn closed_shape(types: &TypeStore, root: TypeId) -> Shape {
                 let leaf = match types.kind(ty) {
                     TypeKind::Con { args, rows, .. } => {
                         children.extend(args.iter().copied());
-                        children.extend(
-                            rows.iter()
-                                .flat_map(|row| &row.effects)
-                                .flat_map(|label| label.args.iter().copied()),
-                        );
+                        children.extend(rows.iter().flat_map(|row| row.args().iter().copied()));
                         None
                     }
                     TypeKind::Tuple(elements) => {
@@ -253,14 +239,10 @@ pub(crate) fn closed_shape(types: &TypeStore, root: TypeId) -> Shape {
                         None
                     }
                     TypeKind::Fn {
-                        param,
-                        effects,
-                        ret,
-                        ..
+                        param, row, ret, ..
                     } => {
                         children.push(*param);
-                        children
-                            .extend(effects.iter().flat_map(|label| label.args.iter().copied()));
+                        children.extend(row.args().iter().copied());
                         children.push(*ret);
                         None
                     }
@@ -285,9 +267,7 @@ pub(crate) fn closed_shape(types: &TypeStore, root: TypeId) -> Shape {
                     TypeKind::Con { id, args, rows } => ShapeNode::Con(
                         *id,
                         args.iter().map(closed).collect(),
-                        rows.iter()
-                            .map(|row| closed_row(&row.effects, &row.tail, closed))
-                            .collect(),
+                        rows.iter().map(|row| closed_row(row, closed)).collect(),
                     ),
                     TypeKind::Tuple(elements) => {
                         ShapeNode::Tuple(elements.iter().map(closed).collect())
@@ -295,8 +275,7 @@ pub(crate) fn closed_shape(types: &TypeStore, root: TypeId) -> Shape {
                     TypeKind::Fn {
                         param,
                         lin,
-                        effects,
-                        tail,
+                        row,
                         ret,
                     } => ShapeNode::Fn {
                         param: closed(param),
@@ -307,7 +286,7 @@ pub(crate) fn closed_shape(types: &TypeStore, root: TypeId) -> Shape {
                                 unreachable!("an input's type has no Kind variables after solving")
                             }
                         }),
-                        row: closed_row(effects, tail, closed),
+                        row: closed_row(row, closed),
                         ret: closed(ret),
                     },
                     TypeKind::Flexible(_)
@@ -331,24 +310,15 @@ pub(crate) fn closed_shape(types: &TypeStore, root: TypeId) -> Shape {
     }
 }
 
-fn closed_row(
-    effects: &[EffectLabel],
-    tail: &Option<RowTail>,
-    closed: impl Fn(&TypeId) -> ShapeId,
-) -> ShapeRow {
-    ShapeRow {
-        labels: effects
-            .iter()
-            .map(|label| (label.id, label.args.iter().map(&closed).collect()))
-            .collect(),
-        tail: match tail {
-            None => ShapeTail::Closed,
-            Some(RowTail::Error) => ShapeTail::Error,
-            Some(RowTail::Flexible | RowTail::Rigid(_)) => {
-                unreachable!("an input closes its unsolved rows and has no row variables")
-            }
-        },
-    }
+fn closed_row(row: &RowType, closed: impl Fn(&TypeId) -> ShapeId) -> ShapeRow {
+    let tail = match row.tail {
+        None => ShapeTail::Closed,
+        Some(RowTail::Error) => ShapeTail::Error,
+        Some(RowTail::Flexible | RowTail::Rigid(_)) => {
+            unreachable!("an input closes its unsolved rows and has no row variables")
+        }
+    };
+    row.map(closed, tail)
 }
 
 /// 節点を足し、その番号を返す。子を先に足すので、子の番号はいつも親より小さい。
@@ -462,7 +432,7 @@ impl Closer<'_, '_> {
                                 rows.iter().map(|row| table.resolve_row(row)).collect();
                             let tails = rows.iter().map(|row| self.tail(row.tail)).collect();
                             children.extend(args.iter().copied());
-                            children.extend(rows.iter().flat_map(label_args));
+                            children.extend(rows.iter().flat_map(|row| row.args().iter().copied()));
                             Pending {
                                 lin: None,
                                 rows,
@@ -490,7 +460,7 @@ impl Closer<'_, '_> {
                             let row = table.resolve_row(row);
                             let tail = self.tail(row.tail);
                             children.push(param);
-                            children.extend(label_args(&row));
+                            children.extend(row.args().iter().copied());
                             children.push(ret);
                             Pending {
                                 lin: Some(lin),
@@ -519,14 +489,7 @@ impl Closer<'_, '_> {
                     let Pending { lin, rows, tails } =
                         pending.pop().expect("an entered node is pending");
                     let closed = |child: &Ty| self.done[&table.resolve(*child)];
-                    let row = |row: &Row, tail: ShapeTail| ShapeRow {
-                        labels: row
-                            .labels
-                            .iter()
-                            .map(|label| (label.effect, label.args.iter().map(closed).collect()))
-                            .collect(),
-                        tail,
-                    };
+                    let row = |row: &Row, tail: ShapeTail| row.map(closed, tail);
                     let node = match table.shape(ty) {
                         TyShape::Con(id, args, _) => ShapeNode::Con(
                             *id,
@@ -568,13 +531,6 @@ impl Closer<'_, '_> {
             }
         }
     }
-}
-
-/// rowのラベルの型引数を、ラベルの順に並べる。
-fn label_args(row: &Row) -> impl Iterator<Item = Ty> + '_ {
-    row.labels
-        .iter()
-        .flat_map(|label| label.args.iter().copied())
 }
 
 impl Shape {
@@ -780,20 +736,13 @@ impl Shape {
         types: &mut TypeStore,
         arrows: &ArrowKinds<'_>,
     ) -> TypeId {
-        let row = |row: &ShapeRow| RowType {
-            effects: row
-                .labels
-                .iter()
-                .map(|(effect, args)| EffectLabel {
-                    id: *effect,
-                    args: args.iter().map(|&arg| child(arg)).collect(),
-                })
-                .collect(),
-            tail: match row.tail {
+        let row = |row: &ShapeRow| {
+            let tail = match row.tail {
                 ShapeTail::Closed => None,
                 ShapeTail::Rigid(index) => Some(RowTail::Rigid(self.rows[index].0.clone())),
                 ShapeTail::Error => Some(RowTail::Error),
-            },
+            };
+            row.map(|&arg| child(arg), tail)
         };
         let kind = match node {
             ShapeNode::Con(id, args, rows) => TypeKind::Con {
@@ -809,16 +758,12 @@ impl Shape {
                 lin,
                 row: arrow_row,
                 ret,
-            } => {
-                let RowType { effects, tail } = row(arrow_row);
-                TypeKind::Fn {
-                    param: child(*param),
-                    lin: arrows.lin(*lin),
-                    effects,
-                    tail,
-                    ret: child(*ret),
-                }
-            }
+            } => TypeKind::Fn {
+                param: child(*param),
+                lin: arrows.lin(*lin),
+                row: row(arrow_row),
+                ret: child(*ret),
+            },
             ShapeNode::Rigid(index) => TypeKind::Rigid(self.rigids[*index].0.clone()),
             ShapeNode::Error => TypeKind::Error,
         };
@@ -909,10 +854,7 @@ impl Shape {
                 node,
                 |child| built[child.index()],
                 |_, index| tys[index],
-                |_, index| Row {
-                    labels: Vec::new(),
-                    tail: rows[index],
-                },
+                |_, index| Row::end(rows[index]),
                 |var| lin[var.index()],
             );
             built.push(ty);
@@ -940,24 +882,12 @@ fn build_node(
     lin: impl Fn(KindVar) -> KindVar,
 ) -> Ty {
     let build_row = |table: &Table<'_>, arrow: &ShapeRow| {
-        let mut labels: Vec<Label> = arrow
-            .labels
-            .iter()
-            .map(|(effect, args)| Label {
-                effect: *effect,
-                args: args.iter().map(|&arg| child(arg)).collect(),
-            })
-            .collect();
-        let tail = match arrow.tail {
-            ShapeTail::Closed => Tail::Closed,
-            ShapeTail::Rigid(index) => {
-                let rest = row(table, index);
-                labels.extend(rest.labels);
-                rest.tail
-            }
-            ShapeTail::Error => Tail::Error,
-        };
-        Row { labels, tail }
+        let labels = |tail| arrow.map(|&arg| child(arg), tail);
+        match arrow.tail {
+            ShapeTail::Closed => labels(Tail::Closed),
+            ShapeTail::Rigid(index) => table.concat(&labels(Tail::Closed), &row(table, index)),
+            ShapeTail::Error => labels(Tail::Error),
+        }
     };
     match node {
         ShapeNode::Con(id, args, rows) => {

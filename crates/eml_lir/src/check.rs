@@ -8,10 +8,10 @@ use std::mem::discriminant;
 use eml_extern::{CFunction, Extern, ExternRef, FunctionRow};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::syntax::{REPRS, layout_text, operation_text, prim_text, repr_text};
+use crate::syntax::{REPRS, layout_text, mask_text, operation_text, prim_text, repr_text};
 use crate::{
-    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, Fields, FnIdx, Immediates, Layout,
-    LayoutCtor, LayoutId, Mark, MaskItem, Masks, OpRet, Prim, Repr, StructId, StructShape, Structs,
+    Atom, BlockId, Case, CasePattern, Ctor, EffectInfo, Fields, FnIdx, Layout, LayoutCtor,
+    LayoutId, Mark, MaskItem, MaskRef, Masks, OpRet, Prim, Repr, StructId, StructShape, Structs,
     VarId, VarInfo, VerifyError,
 };
 
@@ -136,7 +136,7 @@ pub fn clause_function<'v>(
 }
 
 /// 配置のフィールド、構造体の葉、操作の引数と結果、Cの関数の行、関数の結果はどれも文脈のReprを持たず、ランタイムが入る
-/// 関数は文脈のReprを受けない。文脈のReprはランタイムが持つ物体の役を名指し、それは値の中に置かれず、操作やexternのABI
+/// 関数は文脈のReprを受けない。文脈のReprの値は基本操作だけが作って使い、値の中に置かれず、操作やexternのABI
 /// を越えないためである (docs/spec/lir.mdの「verifier」)。`functions`は、関数ごとの名前、引数のRepr、結果のRepr、ランタ
 /// イムがその関数に入るか (プログラムのエントリと`RuntimeEntry::ALL`の関数) を与える。静的なexternの行は、`eml_extern`
 /// のテストがこの規則に結び付ける。
@@ -508,43 +508,42 @@ pub struct Tables<'a> {
     pub structs: &'a Structs,
     pub effects: &'a [EffectInfo],
     pub masks: &'a Masks,
-    /// `masks`と同じ順の、項目の誤り。
-    pub mask_faults: &'a [Option<MaskFault>],
     pub strings: &'a [String],
     pub c_functions: &'a [CFunction],
     /// プログラムの関数と同じ順の、関数の要約。
     pub functions: &'a [FnSummary<'a>],
 }
 
-/// `mask`の項目の誤り。2つのIRのverifierが自分の文にする。
-#[derive(Clone, Copy)]
-pub enum MaskFault {
-    /// エフェクトの表にない番号。
-    UnknownEffect(u32),
-    Empty,
-    /// エフェクトの番号の真に昇順でない。
-    Unordered,
-    /// 何も飛ばさない項目のエフェクト。
-    SkipsNone(u32),
-}
-
-/// `mask`の項目は、空でなく、エフェクトの表の番号の真に昇順に並び、どれも1つ以上のhandlerを飛ばす。
-fn mask_fault(effects: &[EffectInfo], items: &[MaskItem]) -> Option<MaskFault> {
-    let unknown = |item: &&MaskItem| item.effect as usize >= effects.len();
-    if let Some(item) = items.iter().find(unknown) {
-        Some(MaskFault::UnknownEffect(item.effect))
-    } else if items.is_empty() {
-        Some(MaskFault::Empty)
-    } else if !items.is_sorted_by(|a, b| a.effect < b.effect) {
-        Some(MaskFault::Unordered)
-    } else {
-        let idle = items.iter().find(|item| item.skip == 0)?;
-        Some(MaskFault::SkipsNone(idle.effect))
+/// `mask`の項目は、空でなく、エフェクトの表の番号の真に昇順に並び、どれも1つ以上のhandlerを飛ばす。表は、使いの数に
+/// よらず、使われない項目も含めて1回だけ確かめる(docs/spec/lir.mdの「verifier」)。
+pub fn masks(effects: &[EffectInfo], masks: &Masks) -> Result<(), VerifyError> {
+    for (index, items) in masks.iter().enumerate() {
+        let unknown = |item: &&MaskItem| item.effect as usize >= effects.len();
+        let message = if let Some(item) = items.iter().find(unknown) {
+            format!(
+                "names effect {}, which is not in the effect table",
+                item.effect
+            )
+        } else if items.is_empty() {
+            "masks no effect".to_string()
+        } else if !items.is_sorted_by(|a, b| a.effect < b.effect) {
+            "is not in ascending effect order".to_string()
+        } else if items.iter().any(|item| item.skip == 0) {
+            "has an item that skips no handler".to_string()
+        } else {
+            continue;
+        };
+        let text = mask_text(effects, items);
+        return Err(VerifyError {
+            function: format!("mask #{index}"),
+            message: format!("the mask `[{text}]` {message}"),
+        });
     }
+    Ok(())
 }
 
-/// プログラム全体の表を作り、`f`に渡す。配置のReprはコンストラクタをすべてたどって決まり、`mask`の誤りは項目を
-/// すべてたどって決まるので、命令ごとでなく表ごとに1回だけ求める。
+/// プログラム全体の表を作り、`f`に渡す。配置のReprはコンストラクタをすべてたどって決まるので、
+/// 命令ごとでなく表ごとに1回だけ求める。
 #[expect(clippy::too_many_arguments, reason = "the tables of one program")]
 pub fn with_tables<'p, R>(
     layouts: &'p [Layout],
@@ -557,10 +556,6 @@ pub fn with_tables<'p, R>(
     f: impl FnOnce(Tables<'_>) -> R,
 ) -> R {
     let layout_reprs: Vec<Repr> = layouts.iter().map(Layout::repr).collect();
-    let mask_faults: Vec<Option<MaskFault>> = masks
-        .iter()
-        .map(|items| mask_fault(effects, items))
-        .collect();
     let functions: Vec<FnSummary> = functions.collect();
     f(Tables {
         layouts,
@@ -568,7 +563,6 @@ pub fn with_tables<'p, R>(
         structs,
         effects,
         masks,
-        mask_faults: &mask_faults,
         strings,
         c_functions,
         functions: &functions,
@@ -696,23 +690,34 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    /// クロージャは実行中のevidence、節、リストを捕獲しない。捕獲できるのは退いたevidenceだけである (
-    /// docs/spec/lir.mdの「verifier」)。
+    /// クロージャは実行中のevidence、節、リストを捕獲しない。文脈のReprで捕獲できるのは、退いたevidenceと
+    /// `mask`だけである (docs/spec/lir.mdの「verifier」)。
     pub fn context_captures(&self, target: FnIdx, args: &[Atom]) -> Result<(), String> {
         let captured = args.iter().find_map(|&arg| match arg {
-            Atom::Var(var) if self.repr(var).is_context() && self.repr(var) != Repr::Rev => {
+            Atom::Var(var)
+                if self.repr(var).is_context()
+                    && !matches!(self.repr(var), Repr::Rev | Repr::Mask) =>
+            {
                 Some(var)
             }
             _ => None,
         });
         match captured {
             Some(var) => Err(format!(
-                "a closure of `{}` captures `{}` ({}), but only a retired evidence can be captured",
+                "a closure of `{}` captures `{}` ({}), but only a retired evidence or a mask can be captured",
                 self.function(target)?.name,
                 self.name(var),
                 self.repr(var).name()
             )),
             None => Ok(()),
+        }
+    }
+
+    /// `mask`の値は表にある`mask`を指す。項目は`masks`が確かめた。
+    pub fn known_mask(&self, mask: MaskRef) -> Result<(), String> {
+        match self.tables.masks.get(mask) {
+            Some(_) => Ok(()),
+            None => Err(format!("unknown mask #{}", mask.0)),
         }
     }
 
@@ -784,8 +789,8 @@ impl<'a> Context<'a> {
     /// `evidence E(state, outer) [entries]`の、境界によらない検査。エントリはエフェクトの操作ごとに1つで、操作の順に
     /// 並ぶ。エントリiは`clause E.i`の印を持つ関数で、「引数の数 - 1 - 操作の引数の数」個を
     /// ちょうど捕まえる。節の呼び出しはエントリを確かめずに読み、操作のシグネチャで呼ぶので、エントリはevidenceを作る所で
-    /// 決める。`rev`のほかの文脈のReprを捕まえるエントリはない。束縛、状態、外側のリスト、捕獲のReprと印は、呼ぶ側が
-    /// 境界の段で比べる (docs/spec/lir.mdの「verifier」)。
+    /// 決める。`rev`と`mask`のほかの文脈のReprを捕まえるエントリはない。束縛、状態、外側のリスト、捕獲のReprと印は、
+    /// 呼ぶ側が境界の段で比べる (docs/spec/lir.mdの「verifier」)。
     pub fn check_evidence(
         &self,
         effect: u32,
@@ -1025,7 +1030,12 @@ impl<'a> Context<'a> {
             Atom::Var(var) => {
                 self.never[var.0 as usize] || Mark::passes_to(self.mark(var), expected)
             }
-            Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) | Atom::Fn(_) => true,
+            Atom::Int(_)
+            | Atom::Float(_)
+            | Atom::Unit
+            | Atom::Tag(_)
+            | Atom::Fn(_)
+            | Atom::Mask(_) => true,
         }
     }
 
@@ -1461,9 +1471,12 @@ impl<'a> Context<'a> {
                 self.repr(var).name()
             )),
             Atom::Var(_) => Ok(()),
-            Atom::Int(_) | Atom::Float(_) | Atom::Unit | Atom::Tag(_) | Atom::Fn(_) => {
-                Err("a switch on a constant binds fields".to_string())
-            }
+            Atom::Int(_)
+            | Atom::Float(_)
+            | Atom::Unit
+            | Atom::Tag(_)
+            | Atom::Fn(_)
+            | Atom::Mask(_) => Err("a switch on a constant binds fields".to_string()),
         }
     }
 
@@ -1585,43 +1598,13 @@ impl<'a> Context<'a> {
         ))
     }
 
-    /// 根の基本操作は translate が、ほかの基本操作は EP が作る。エフェクトの即値は表にあり、`evv_mask` の項目は
-    /// 呼び出しの `mask` と同じく空でなくエフェクトの真に昇順に並び、飛ばす数が 1 以上で、引数の数は表の行と同じである。
-    /// 根の番号は表を持たないので確かめない。
-    /// 範囲の段と所有の段では、引数と結果を直接の呼び出しと同じく互換の位置として比べる (docs/spec/lir.md の「基本操作」)。
+    /// 根の基本操作はtranslateが、ほかの基本操作はEPが作る。引数の数は表の行と同じである。根の番号は表を持たないので
+    /// 確かめない。
+    ///
+    /// 範囲の段と所有の段では、引数と結果を直接の呼び出しと同じく互換の位置として比べる(docs/spec/lir.mdの「基本操作」)。
     pub fn check_prim(&self, var: VarId, prim: &Prim, args: &[Atom]) -> Result<(), String> {
         let row = prim.row();
-        // 項目の列を書くので、誤りの文を作るときにだけ呼ぶ
-        let name = || prim_text(self.tables.effects, self.tables.masks, prim);
-        if let Immediates::Mask(mask) = prim.immediates() {
-            let Some(fault) = self.tables.mask_faults.get(mask.0 as usize) else {
-                return Err(format!(
-                    "`prim {}` names a mask that is not in the mask table",
-                    name()
-                ));
-            };
-            match fault {
-                None => {}
-                Some(MaskFault::UnknownEffect(effect)) => {
-                    return Err(format!(
-                        "`prim {}` names effect {effect}, which is not in the effect table",
-                        name()
-                    ));
-                }
-                Some(MaskFault::Empty) => {
-                    return Err(format!("`prim {}` masks no effect", name()));
-                }
-                Some(MaskFault::Unordered) => {
-                    return Err(format!(
-                        "the effects of `prim {}` are not in ascending order",
-                        name()
-                    ));
-                }
-                Some(MaskFault::SkipsNone(_)) => {
-                    return Err(format!("an item of `prim {}` skips no handler", name()));
-                }
-            }
-        }
+        let name = || prim_text(prim);
         if args.len() != row.params.len() {
             return Err(format!(
                 "`prim {}` takes {} arguments but is given {}",
@@ -1794,6 +1777,10 @@ impl<'a> Context<'a> {
             Atom::Fn(target) => match self.tables.functions.get(target.0 as usize) {
                 Some(function) => format!("&{}", function.name),
                 None => format!("&#{}", target.0),
+            },
+            Atom::Mask(mask) => match self.tables.masks.get(mask) {
+                Some(items) => format!("mask [{}]", mask_text(self.tables.effects, items)),
+                None => format!("mask #{}", mask.0),
             },
         }
     }

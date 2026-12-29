@@ -11,7 +11,7 @@ use eml_extern::{CHandleId, CInt, CParam, CRet};
 use eml_heap::rc::{DECREF_FAST_BIAS, DECREF_FAST_SPAN, DUP_FAST_BIAS, DUP_FAST_SPAN};
 use eml_heap::{
     BEAT, CTX_CLOCK, CTX_FAULT, CTX_JMP, CTX_STACK_LIMIT, CTX_STOP, CTX_YIELD_ABORT,
-    CTX_YIELD_TARGET, Kind, MaskItem, Meta, Word, layout,
+    CTX_YIELD_TARGET, Kind, Meta, Word, layout,
 };
 
 use crate::image::{
@@ -24,7 +24,7 @@ use crate::mode::Fast;
 /// `export_name`はリテラルを求めるので、値はここに書き、テスト`the_id_is_the_hash_of_the_text`が`text()`と比べる。
 macro_rules! abi_id {
     () => {
-        "97306e028f39d590"
+        "c90366536119fd89"
     };
 }
 
@@ -161,7 +161,7 @@ fn layouts(out: &mut String) {
         SiteRow { file, line, column }
         FnRow { name, code, size, sites, value }
         DatumRow { kind, bits, text, code, slot, items }
-        MaskRow { effect, keep, skip }
+        MaskRow { keep, skip, effect }
         CRow { name, params, ret, call, dtor }
         PapRow { rest, code }
         CodeRow { code, sig }
@@ -171,7 +171,6 @@ fn layouts(out: &mut String) {
         App { abi, image, doors }
         CCall { bridge, callee }
     }
-    let _ = writeln!(out, "layout MaskItem={}", size_of::<MaskItem>());
 }
 
 /// `image.rs`の公開の定数すべてと、生成したコードが読むほかの定数。
@@ -215,7 +214,6 @@ fn encoders(out: &mut String) {
     use crate::image::*;
     lines!(out, "encode";
         at_word(0, CAUSE_PURE), at_word(1, CAUSE_PANICS), at_word(u32::MAX, CAUSE_OVERFLOW),
-        mask_bytes(0), mask_bytes(1), mask_bytes(3),
         sig_word(&[], I64), sig_word(&[], F64), sig_word(&[I64, F64, I64], I64),
         sig_word(&[I64; 46], F64),
         sig_word(&[[I64; 46].as_slice(), &[F64]].concat(), I64),

@@ -868,6 +868,7 @@ fn user_effects_are_numbered_after_io() {
     effect std.Prelude.IO { never io_failed(enum, obj) -> never }
     effect A { ask(unit) -> int }
     effect B { tell(int) -> unit }
+    mask #0 = [A]
     entry entry$main
     fn entry$main() -> unit {
       let t.0: unit = call main(())
@@ -902,7 +903,6 @@ fn user_effects_are_numbered_after_io() {
       return t.3
     }
     yields fn "needs_a<e>"(f.0: tobj poly) -> int {
-      mask #0 = [A]
       let t.1: int = perform A.ask(())
       let t.2: int = mask #0 yields apply f.0(())
       let t.3: int = extern "core.Prelude.Num Int.+"(t.1, t.2)
@@ -1825,7 +1825,6 @@ fn a_masked_callback_call() {
     );
     insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "run@[Int]"), @r#"
     yields fn "run@[Int]"(cb.0: tobj poly) -> int {
-      mask #0 = [State]
       let t.1: int = perform State.get(())
       let t.2: int = mask #0 apply cb.0(())
       return t.2
@@ -1883,7 +1882,6 @@ main () =
 ";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "render$handle0"), @"
     internal yields uniform from 1 fn render$handle0(g.0: tobj poly, p.1: unit) -> unit {
-      mask #0 = [Yield@1]
       let t.2: unit = mask #0 yields apply g.0(())
       return t.2
     }
@@ -1899,7 +1897,6 @@ fn a_saturated_known_call_takes_the_mask_of_its_last_arrow() {
     );
     insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "run@[Int]"), @r#"
     yields fn "run@[Int]"(cb.0: tobj) -> int {
-      mask #0 = [State]
       let t.1: int = mask #0 call "twice@[Int]"(1, cb.0)
       return t.1
     }
@@ -1915,7 +1912,6 @@ fn arrows_with_different_masks_are_applied_apart() {
     );
     insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "h"), @"
     yields fn h(f.0: tobj poly) -> int {
-      mask #0 = [State]
       let t.1: tobj poly = mask #0 apply f.0(1)
       let t.2: int = yields apply t.1(2)
       return t.2
@@ -1987,7 +1983,6 @@ main () =
     // handle の番号は HIR の式の ID の順なので、内側の handle が `f<e>$handle0` になる
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f<e>$handle0"), @r#"
     internal yields uniform from 1 fn "f<e>$handle0"(k.0: tobj lin, p.1: unit) -> int {
-      mask #0 = [Log]
       let t.2: int = mask #0 resume k.0(1, ())
       return t.2
     }
@@ -2004,7 +1999,6 @@ fn extra_arguments_of_a_known_call_take_the_mask_of_their_arrow() {
     );
     insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "run@[Int]"), @r#"
     yields fn "run@[Int]"(cb.0: tobj poly) -> int {
-      mask #0 = [State]
       let t.1: tobj = call "pick@[Int]"(1)
       let t.2: int = mask #0 apply t.1(cb.0)
       return t.2

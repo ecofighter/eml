@@ -778,8 +778,7 @@ mod tests {
                 0 => types.intern(TypeKind::Fn {
                     param: int,
                     lin: Lin::Unr,
-                    effects: Vec::new(),
-                    tail: None,
+                    row: crate::effects::test_row(Vec::new(), None),
                     ret: ty,
                 }),
                 _ => types.intern(TypeKind::Tuple(vec![int, ty])),

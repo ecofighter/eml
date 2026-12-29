@@ -40,9 +40,14 @@ impl<M: Module> FnLower<'_, '_, M> {
             }
             Prim::YieldStatus => self.yield_status(args[0]),
             _ => {
-                let (at, immediates) = self.immediates(prim);
-                let mut all = args;
-                all.splice(at..at, immediates);
+                // エントリは即値を引数の前に受ける。即値を持つのは根の番号だけで、エフェクトの番号と`mask`は`e:`と`m:`の
+                // 物からロードする (docs/spec/native.mdの「エフェクト」)
+                let root = prim.root();
+                let mut all: Vec<Value> = root
+                    .map(|root| self.b.ins().iconst(types::I64, i64::from(root)))
+                    .into_iter()
+                    .collect();
+                all.extend(args);
                 let result = self.call_entry(&entry(prim), &all);
                 result.unwrap_or_else(|| self.b.ins().iconst(types::I64, mem::UNIT))
             }
@@ -106,27 +111,5 @@ impl<M: Module> FnLower<'_, '_, M> {
         let yielding = self.b.ins().select(is_ev, at_ev, other);
         let idle = self.b.ins().icmp_imm_u(IntCC::Equal, target, mem::UNIT);
         self.b.ins().select(idle, none, yielding)
-    }
-
-    /// `prim`のエントリが受ける即値と、それを置く基本操作の引数の中の位置。位置は`Ctx`のメソッドの引数の位置で、
-    /// 操作の添字だけがevidenceの後に来る。エフェクトの番号は`e:`の記号から、マスクの項目は`m:`の記号のアドレスとして
-    /// 渡し、コードはエフェクトの番号を即値として持たない (docs/spec/native.mdの「エフェクト」)。
-    fn immediates(&mut self, prim: &Prim) -> (usize, Vec<Value>) {
-        let constant = |fx: &mut Self, n: usize| {
-            let n = i64::try_from(n).expect("an immediate fits in 63 bits");
-            fx.b.ins().iconst(types::I64, n)
-        };
-        match prim {
-            &Prim::EvvMask(mask) => {
-                let items = self.callees.program.masks[mask].len();
-                // 項目のないマスクは0バイトのデータの物になる。`Trusted::new`のverifierはどのビルドでもそれを断り、
-                // この確かめは`Trusted::unverified`のプログラムにも成り立つ
-                assert!(items != 0, "`{}` masks no evidence", self.function.name);
-                let address = self.datum_address(Datum::Mask(mask));
-                (0, vec![address, constant(self, items)])
-            }
-            &Prim::RootGet(root) | &Prim::RootSet(root) => (0, vec![constant(self, root as usize)]),
-            _ => (0, Vec::new()),
-        }
     }
 }

@@ -159,7 +159,7 @@ main () =
   drop (MutArray.freeze fs)
 ";
     insta::assert_snapshot!(vars(text), @"
-    main: var fs : MutArray (Unit -> <var fs, Panic> Int) (Array)
+    main: var fs : MutArray (Unit -> <Panic, var fs> Int) (Array)
     main: index 5:22 Some(ArrayVar)
     ");
 }

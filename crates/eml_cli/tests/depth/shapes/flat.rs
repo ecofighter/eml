@@ -1358,43 +1358,141 @@ pub fn multi_lets(n: usize) -> Source {
     program(text)
 }
 
-/// `n`個のエフェクトを宣言し、`callees`の宣言の後に、`n`個のエフェクトのrowを持つ`f`の本体で`{name}{k} ()`を順に
-/// 呼ぶ。`f`は`main`から呼ばれないので、幅はLIRに届かない。
-fn wide_row(n: usize, name: &str, callees: impl Fn(usize) -> String) -> Source {
-    let mut text = String::new();
-    for k in 0..n {
-        writeln!(text, "effect E{k} where\n  op{k} : Unit -> Unit\n").unwrap();
-    }
-    for k in 0..n {
-        text.push_str(&callees(k));
-    }
+/// `n`個のエフェクトの宣言。
+fn effect_decls(n: usize) -> String {
+    joined(n, "", |k| {
+        format!("effect E{k} where\n  op{k} : Unit -> Unit\n\n")
+    })
+}
+
+/// `n`個のエフェクトを宣言し、`before`の宣言の後に、`n`個のエフェクトのrowを持つ`f`の本体として`uses`の行を順に書く。
+/// `before`の`{row}`は、そのrowのラベルの並びになる。`f`は`main`から呼ばれないので、幅はLIRに届かない。
+fn wide_row(n: usize, before: &str, uses: impl Fn(usize) -> String) -> Source {
     let row = joined(n, ", ", |k| format!("E{k}"));
-    writeln!(text, "f : Unit -> <{row}> Unit\nf () =").unwrap();
-    for k in 0..n {
-        writeln!(text, "  {name}{k} ()").unwrap();
-    }
-    writeln!(text, "  ()\n").unwrap();
-    text.push_str(MAIN_OK);
-    program(text)
+    program(format!(
+        "{}{}f : Unit -> <{row}> Unit\nf () =\n{}  ()\n\n{MAIN_OK}",
+        effect_decls(n),
+        before.replace("{row}", &row),
+        joined(n, "", uses)
+    ))
 }
 
 /// 幅の広いrowの下で、そのエフェクトの操作を1つずつ呼ぶ。
 pub fn wide_row_calls(n: usize) -> Source {
-    wide_row(n, "op", |_| String::new())
+    wide_row(n, "", |k| format!("  op{k} ()\n"))
 }
 
 /// 幅の広いrowの下で、エフェクトを1つ持つ閉じたrowの関数を1つずつ呼ぶ。
 pub fn wide_row_fns(n: usize) -> Source {
-    wide_row(n, "g", |k| {
+    let callees = joined(n, "", |k| {
         format!("g{k} : Unit -> <E{k}> Unit\ng{k} () = op{k} ()\n\n")
-    })
+    });
+    wide_row(n, &callees, |k| format!("  g{k} ()\n"))
 }
 
 /// `wide_row_fns`で、呼ばれる関数のrowが変数で終わる。包含は本体の後で解く。
 pub fn wide_row_poly(n: usize) -> Source {
-    wide_row(n, "g", |k| {
+    let callees = joined(n, "", |k| {
         format!("g{k} : Unit -> <E{k} | e> Unit\ng{k} () = op{k} ()\n\n")
+    });
+    wide_row(n, &callees, |k| format!("  g{k} ()\n"))
+}
+
+/// 幅の広いrowの下に、別のエフェクトの`handle`を`n`個並べる。本体のrowは、どれも外側のrowにラベルを1つ足したものである。
+pub fn wide_row_handles(n: usize) -> Source {
+    wide_row(n, "effect H where\n  h : Unit -> Unit\n\n", |_| {
+        "  let _ = handle h () with\n    | fn h () -> ()\n".to_string()
     })
+}
+
+/// 1つおきのラベルのrowの関数`g`に、残りのラベルのrowの関数`w`を渡す。呼び出しごとに、2つの集合を足したrowが要る。
+pub fn wide_row_join(n: usize) -> Source {
+    let before = format!(
+        "g : (Unit -> <e> Unit) -> <{} | e> Unit\ng h = h ()\n\nw : Unit -> <{}> Unit\nw () = ()\n\n",
+        every_other(n, 0),
+        every_other(n, 1)
+    );
+    wide_row(n, &before, |_| "  g w\n".to_string())
+}
+
+/// 1つおきのラベルと変数のrowを持つ関数の値を`n`回呼ぶ。どの呼び出しも、今のrowとの差を求める。
+pub fn wide_row_half(n: usize) -> Source {
+    let before = format!(
+        "w : Unit -> <{} | e> Unit\nw () = ()\n\n",
+        every_other(n, 0)
+    );
+    wide_row(n, &before, |k| {
+        let bound = if k == 0 { "  let h = w\n" } else { "" };
+        format!("{bound}  h ()\n")
+    })
+}
+
+/// 幅の広いrowの関数`w`を、1つのrow変数を共有する`n`個のフィールドに入れ、1つずつ呼ぶ。同じ変数を`n`回単一化して読む。
+pub fn wide_row_record(n: usize) -> Source {
+    let before = format!(
+        "data H <e> = | H {{ {} }}\n\n{WIDE_CALLEE}",
+        joined(n, ", ", |k| format!("f{k} : Unit -> <e> Unit"))
+    );
+    let values = joined(n, ", ", |k| format!("f{k} = w"));
+    wide_row(n, &before, |k| {
+        let bound = if k == 0 {
+            format!("  let r = H {{ {values} }}\n")
+        } else {
+            String::new()
+        };
+        format!("{bound}  r.f{k} ()\n")
+    })
+}
+
+/// 幅の広いrowをメソッドの型に書いたクラスの、`n`個のinstance。`f`はどれも使わない。
+pub fn wide_row_instances(n: usize) -> Source {
+    let instances = joined(n, "", |k| {
+        format!("data D{k} =\n  | D{k}\n\ninstance C D{k} where\n  m x = ()\n\n")
+    });
+    let before = format!("class C a where\n  m : a -> <{{row}}> Unit\n\n{instances}");
+    wide_row(n, &before, |_| String::new())
+}
+
+/// 幅の広いrowの関数を、純粋な関数から`n`回呼ぶ誤り。どの呼び出しも、足りないエフェクトの名前を書く。
+pub fn wide_row_missing(n: usize) -> Source {
+    let row = joined(n, ", ", |k| format!("E{k}"));
+    program(format!(
+        "{}{}f : Unit -> Unit\nf () =\n{}  ()\n\n{MAIN_OK}",
+        effect_decls(n),
+        WIDE_CALLEE.replace("{row}", &row),
+        "  w ()\n".repeat(n)
+    ))
+}
+
+/// 幅の広いrowをメソッドの型に書いたクラスのinstanceで、メソッドの本体が、rowにないエフェクトの操作を`n`回呼ぶ誤り。
+/// どの呼び出しも、メソッドの型にそのエフェクトを許す矢印があるかを調べる。
+pub fn wide_row_method(n: usize) -> Source {
+    let row = joined(n, ", ", |k| format!("E{k}"));
+    program(format!(
+        "{}effect Z where\n  z : Unit -> Unit\n\nclass C a where\n  m : a -> <{row}> Unit\n\ndata D =\n  | D\n\ninstance C D where\n  m x =\n{}    ()\n\n{MAIN_OK}",
+        effect_decls(n),
+        "    z ()\n".repeat(n)
+    ))
+}
+
+/// 幅の広いrowを型引数に持つ型を`n`段入れ子にした値。型はどの段でも違い、同じrowを持つ。その型で作るinstanceの名前は、
+/// 型をすべてハッシュする。
+pub fn wide_row_nested(n: usize) -> Source {
+    let row = joined(n, ", ", |k| format!("E{k}"));
+    let values = joined(n, "", |k| format!("  let t{} = H w t{k}\n", k + 1));
+    program(format!(
+        "{}data H <e> a = | H (Unit -> <e> Unit) a\n\n{}keep : a -> Unit\nkeep x = ()\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let t0 = ()\n{values}  keep t{n}\n  println \"ok\"\n",
+        effect_decls(n),
+        WIDE_CALLEE.replace("{row}", &row),
+    ))
+}
+
+const WIDE_CALLEE: &str = "w : Unit -> <{row}> Unit\nw () = ()\n\n";
+
+/// `first`番から1つおきの、`n`番までのラベルの並び。
+fn every_other(n: usize, first: usize) -> String {
+    let labels: Vec<String> = (first..n).step_by(2).map(|k| format!("E{k}")).collect();
+    labels.join(", ")
 }
 
 /// `n`個のエフェクトのrowの下で、rowが変数だけの引数の関数を`n`回呼ぶ。どの呼び出しも、`n`個の項目の同じ`mask`を持つ。
@@ -1425,10 +1523,7 @@ pub fn wide_row_live(n: usize) -> Source {
 
 /// `n`個のエフェクトと、そのrowの下で引数の関数を`n`回呼ぶ`f`。
 fn rigid_calls(n: usize) -> String {
-    let mut text = String::new();
-    for k in 0..n {
-        writeln!(text, "effect E{k} where\n  op{k} : Unit -> Unit\n").unwrap();
-    }
+    let mut text = effect_decls(n);
     let row = joined(n, ", ", |k| format!("E{k}"));
     writeln!(
         text,
