@@ -250,7 +250,6 @@ fn fits(
         args,
         (function.repr(result), function.mark(result)),
         structs,
-        c_functions,
     ) || stays_tail(function, at, callee, args, structs, c_functions)
 }
 
@@ -270,29 +269,24 @@ fn stays_tail(
             args,
             (function.ret, function.ret_mark),
             structs,
-            c_functions,
         )
 }
 
-/// 本体のどの `return` の値も、Repr が `repr`、印が `mark` の受け手に渡せるか (R7 と V2)。戻らない呼び出しの束縛は、
-/// verifier と同じくどの受け手にも渡せる (docs/spec/lir.md の「Kind の印の検査」)。構造体は verifier と同じく
-/// `Structs::compatible` で比べる。
+/// 本体のどの`return`の値も、Reprが`repr`、印が`mark`の受け手に渡せるか (R7とV2)。構造体はverifierと同じく
+/// `Structs::compatible`で比べる。
 fn returns_pass(
     function: &CoreFn,
     callee: &CoreFn,
     args: &[Atom],
     (repr, mark): (Repr, Mark),
     structs: &Structs,
-    c_functions: &[CFunction],
 ) -> bool {
     let params = callee.params();
-    let never = never_bound(callee, c_functions);
     callee.blocks.iter().all(|block| {
         let TermKind::Return(returned) = block.term.kind else {
             return true;
         };
         match returned {
-            Atom::Var(var) if never.contains(&var) => true,
             Atom::Var(var) => match params.iter().position(|&param| param == var) {
                 Some(position) => match args[position] {
                     Atom::Var(arg) => {
@@ -309,33 +303,6 @@ fn returns_pass(
             constant => constant.fits_compatible(&callee.vars, structs, repr),
         }
     })
-}
-
-/// 戻らない呼び出し (`never` の操作の `perform` と、戻らない extern) が束縛する変数。
-fn never_bound(function: &CoreFn, c_functions: &[CFunction]) -> Vec<VarId> {
-    function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.stmts)
-        .filter_map(|stmt| match &stmt.kind {
-            StmtKind::Let {
-                var,
-                rhs:
-                    Rhs::Call {
-                        call:
-                            Call::Perform {
-                                resumable: false, ..
-                            },
-                        mask: _,
-                    },
-            } => Some(*var),
-            StmtKind::Let {
-                var,
-                rhs: Rhs::Extern { ext, .. },
-            } if ext.row(c_functions).ret == eml_extern::OpRet::Never => Some(*var),
-            _ => None,
-        })
-        .collect()
 }
 
 /// `callee` の本体を、`vars` に新しい変数を足して写す。写したブロックは `first` から順に番号を振る。エントリのブロックは

@@ -20,9 +20,13 @@ run fs n =
       match f n with
         | Pair s m -> s ++ " " ++ show m ++ " " ++ run rest n
 
+-- 再帰する関数から受けるので、最適化は`pair_of`を呼ぶ側に展開しない。
+makers : Int -> <Panic> List (Int -> <Pick, Panic> Pair)
+makers n = if n <= 0 then [pair_of, twice_of] else makers (n - 1)
+
 picked : Int -> <Panic> String
 picked n =
-  handle run [pair_of, twice_of] n with
+  handle run (makers n) n with
     | ctl pick () k -> "picked " ++ k 10
 
 main : Unit -> <IO, Panic> Unit

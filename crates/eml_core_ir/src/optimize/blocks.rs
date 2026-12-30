@@ -104,16 +104,16 @@ pub(crate) fn fold_constant_switches(function: &mut CoreFn) -> bool {
     folded
 }
 
-/// 入る辺が1本の `jump` だけのブロックを、その `jump` のブロックの後ろにつなげる。1つでもつなげたかを返す。
-/// ブロックの引数は実引数で置き換える。行き先は `jump` のブロックからしか入れないので、引数を使う所はどれも `jump` の
-/// ブロックの終わりに支配され、実引数がそこで見える。置き換えるのは、実引数が引数と同じ Repr と印の変数か、引数の
-/// Repr の値になれる定数のときだけである。使う所の形がそのまま保たれ、Repr と印の検査の答えが変わらないためである
-/// (docs/spec/lir.md の「構造の規則」の R7 と「Kind の印の検査」)。辺は番号の大きいブロックへ向かうので、つなげた後も
-/// 元の順のまま番号を振り直せば R2 を保つ。
+/// 入る辺が1本の`jump`だけのブロックを、その`jump`のブロックの後ろにつなげる。1つでもつなげたかを返す。
+/// ブロックの引数は実引数で置き換える。行き先は`jump`のブロックからしか入れないので、引数を使う所はどれも`jump`の
+/// ブロックの終わりに支配され、実引数がそこで見える。置き換えるのは、実引数が、引数と同じReprで引数の印を超えない印の
+/// 変数か、引数のReprの値になれる定数のときだけである。引数を渡せた使う所には、それより小さい印の変数も渡せるので、
+/// Reprと印の検査に通ったまま変わらない (docs/spec/lir.mdの「構造の規則」のR7と「Kind の印の検査」)。辺は番号の大きいブロックへ向かうので、つなげた後も
+/// 元の順のまま番号を振り直せばR2を保つ。
 ///
-/// 展開した関数の `return` が残りのブロックへの `jump` になる所と、畳んだ `switch` の行き先で、ブロックの境目を消す。
-/// つなげて定数で分けるようになった `switch` も畳むので、片付けは1回で済む。辺の入らなくなったブロックは、呼ぶ側が
-/// `prune` で落とす。
+/// 展開した関数の`return`が残りのブロックへの`jump`になる所と、畳んだ`switch`の行き先で、ブロックの境目を消す。
+/// つなげて定数で分けるようになった`switch`も畳むので、片付けは1回で済む。辺の入らなくなったブロックは、呼ぶ側が
+/// `prune`で落とす。
 pub(crate) fn merge_jumps(function: &mut CoreFn) -> bool {
     let count = function.blocks.len();
     let mut edges = vec![0usize; count];
@@ -212,7 +212,8 @@ fn resolve(substitution: &[Option<Atom>], atom: Atom) -> Atom {
 fn substitutable(function: &CoreFn, arg: Atom, param: VarId) -> bool {
     match arg {
         Atom::Var(var) => {
-            function.repr(var) == function.repr(param) && function.mark(var) == function.mark(param)
+            function.repr(var) == function.repr(param)
+                && function.mark(param).at_least(function.mark(var))
         }
         constant => constant.fits(&function.vars, function.repr(param)),
     }
