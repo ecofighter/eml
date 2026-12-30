@@ -139,6 +139,13 @@ panic = "unwind"
 [profile.release.package.eml_prof]
 codegen-units = 1
 
+# 生成したプログラムを比べる`eml_fuzz`のprofile。debugビルドだけのverifierと検査と桁あふれの確かめを働かせたまま、
+# 1秒に多くのプログラムを動かす (docs/implementation/testing.mdの「生成したプログラムの比較」)
+[profile.fuzz]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true
+
 # 自分が close_notify を送った後に相手から壊れたレコードが届くと、rustls は致命的な alert を
 # 積む前の debug_assert! で panic する。release では alert を積むだけなので、dev でも同じ振る舞いにする
 # (docs/implementation/architecture.md の「`eml_tls` の内部」)

@@ -1,0 +1,23 @@
+[package]
+name = "eml_fuzz"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[[bin]]
+name = "eml_fuzz"
+path = "src/main.rs"
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
+
+[dependencies]
+eml_cli = { workspace = true, features = ["run"] }
+eml_core_ir.workspace = true
+eml_lir.workspace = true
+eml_heap.workspace = true
+eml_sched.workspace = true
+eml_test_support = { workspace = true, features = ["run"] }

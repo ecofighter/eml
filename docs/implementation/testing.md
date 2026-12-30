@@ -38,7 +38,7 @@
 | 2 | 1つの段階の出力 (CST、HIR、推論したシグネチャ、Core IR、LIR) と、その段階の診断の細部 (位置、回復、端のケース) | その段階の crate の結合テスト (`crates/<段階>/tests/`)。ソースから `eml_test_support` で組み立てる |
 | 3 | フロントエンドからは作れない状態(壊れたIR、`decref`の抜けたIRなど)と、テストの中で生成した大きなソース | `eml_lir/tests/`、`eml_core_ir/tests/verify.rs`、`eml_jit/tests/`。LIRはIRのテキストで書いて`eml_lir::text::read`で読み、Core IRは`eml_core_ir::text::read`で読む |
 | 4 | 公開の API から届かないか、内部の状態を直接組まないと確かめにくい部品の振る舞い。レイアウト段、パーサのマーカー、単一化の表、Kind の制約の解消、ヒープ、`eml_io` の driver の核など | `src/` の単体テスト。`eml_io` の核は `src/driver/tests/` で偽の backend の上で確かめる (「`eml_io` の検証」の「核の Miri」)。epoll と kqueue の backend は `src/sys/unix.rs` の `mod tests` で本物のソケットの上で確かめ、Miri では流さない。IOCP の backend は `src/sys/iocp.rs` の `mod tests` で本物のソケットの上で確かめる。そこには、backend が頼るのに文書に書かれていない OS の振る舞い (長さ 0 の `WSARecv`、`OVERLAPPED` なしの呼び出しが packet を積まないこと、`accept` と `AcceptEx` の併用、ループバックで SYN を送り直さないこと) を確かめるテストも置く |
-| 5 | lib API の流れ、CLI の終了コード、テスト補助そのもの | `eml_cli/tests/api.rs`、`eml_cli/tests/cli.rs`、`eml_test_support/tests/` |
+| 5 | lib APIの流れ、CLIの終了コード、テスト補助と`eml_fuzz`そのもの | `eml_cli/tests/api.rs`、`eml_cli/tests/cli.rs`、`eml_test_support/tests/`、`eml_fuzz/tests/` |
 
 プロファイル用のビルド (`cfg(eml_prof)`。「よく使うコマンド」) でだけ意味を持つテスト、つまり記録を要するテストと、そのビルドにだけあるitemを名指すテストは、`mod`の行を`#[cfg(all(unix, eml_prof))]` (unixを要らないものは`#[cfg(eml_prof)]`) で囲んだモジュールに置く。補助の関数とimportもそのモジュールの中に置いて、一緒に外す。そのため、このテストは全target、プロファイル用のビルドにだけあり、ふだんの実行 (`cargo test --workspace -q`、`cargo nextest run`) には1つも入らない。流すのはCIの`prof`のジョブと、`--config .cargo/prof.toml --target-dir target/prof`を付けた実行である。どちらの実行器でも通す。`cargo test`はテストのバイナリごとに1つのプロセスで、`cargo nextest run`はテストごとに1つのプロセスなので、プロセスに残る状態に頼らない。`cfg`は、それを名指すRustのコードを持つcrateの`[lints.rust]`の`check-cfg`に宣言する
 
@@ -72,7 +72,7 @@
 - crate の結合テストが使う表示の関数は `tests/common/mod.rs` に置き、`tests/main.rs` で1回だけ宣言して、各ファイルから `crate::common` で使う。複数の crate で使う部品は `eml_test_support` に置く
 - IRの結合テストは、確かめるパスごとのファイルに置く。LIRのパスとverifierのテストのうち、手で書いたLIRを入力にするものは`crates/eml_lir/tests` (`boxing.rs`、`flatten.rs`、`contract.rs`、`perceus.rs`、`verify.rs`、`text.rs`など)に置き、`boxing`、`flatten`、`contract`、`perceus`を直接呼ぶ。`eml_lir`のdev-dependencyにフロントエンドを入れないためである。生存解析のテストは`perceus.rs`に置く。ソースからパイプラインを通すテストは、パイプラインをつなぐ`eml_core_ir`の`crates/eml_core_ir/tests` (`translate.rs`、`evidence.rs`、`boxing.rs`、`contract.rs`、`perceus.rs`、`verify.rs`、`text.rs`)に置く。translateのテストはほとんどが`Pass::Translate`の直後のCore IRを、boxの挿入のテストはほとんどが`eml_lir::Pass::Boxing`の直後のLIRを見る。パスごとに見るのは、後のパスの書き換えやRCの命令を、確かめたいことと一緒に期待値に入れないためである。Core IRのverifierの段と、Core IRだけの命令(`handle`、`perform`、`mask`)のテストは`eml_core_ir`に、LIRの段とLIRだけの命令(`tail`、`box`、`unbox`、RCの命令)のテストは`eml_lir`に置く。2つのIRに共通する文法だけのテキスト形式のテストは`eml_lir`に置く。EPの後のCore IRの表示と、それを`to_lir`で写したLIRの表示が同じ文字列であることと、reuseの後の生のLIRを書いて読むと`lower`の正規形の出力にちょうど戻ることは、UIテストのすべてのプログラムと`bench/compiler`の入りのファイルで`lowering.rs`が確かめる(プログラムを集めるのは`tests/common/programs.rs`)。正規形の規則ごとのテストは`canonical.rs`にある。externの表との結び付けは`externs.rs`で確かめる。単相化のinstanceの数と名前は`instances.rs`で確かめる。一様な位置そのものは型検査が計算するので、位置の集合とE2012は`eml_types`の`uniform.rs`で確かめる。メソッドの解決の行き先と生成した関数のCore IRは、`translate.rs`で確かめる
 - 単体テストは、ファイルの末尾の`#[cfg(test)] mod tests`に置く。テストが300行を超え、ファイルの半分ほどを占めるようになったら、`eml_types/src/table/tests.rs`のように隣の`tests.rs`に分ける。例外は`rows!`が作る予算の印の表で、[アーキテクチャ](architecture.md)の「`eml_runtime`の内部」に書く
-- `crates/eml_test_support/`は、結合テストのためにパイプラインを組む関数、診断のないことを確かめて組む関数、診断を文字列にする関数、埋め込んだ標準ライブラリのモジュールの組を返す関数、fixを文字列にする関数、段階の表示に診断を足す関数を持つ。開発専用のcrateで、各crateの`tests/`からだけ使う。`src/`の`#[cfg(test)]`から使うと、テストするcrateが2つ別々にリンクされて型が合わなくなる。同じ理由で`eml_types`の単体テストは`eml_cli::Session`も使えないので、`src/lib.rs`の`#[cfg(test)]`の関数`test_program_with_files`が、読み込み、def_map、lowerの段を直接つなぐ
+- `crates/eml_test_support/`は、結合テストのためにパイプラインを組む関数、診断のないことを確かめて組む関数、診断を文字列にする関数、埋め込んだ標準ライブラリのモジュールの組を返す関数、fixを文字列にする関数、段階の表示に診断を足す関数を持つ。開発専用のcrateで、各crateの`tests/`と、開発専用のバイナリ`eml_fuzz`からだけ使う。`src/`の`#[cfg(test)]`から使うと、テストするcrateが2つ別々にリンクされて型が合わなくなる。同じ理由で`eml_types`の単体テストは`eml_cli::Session`も使えないので、`src/lib.rs`の`#[cfg(test)]`の関数`test_program_with_files`が、読み込み、def_map、lowerの段を直接つなぐ
 - `parse`のほかの組む関数は、メモリ上の`(パス, 本文)`の並びを読む`eml_hir::MemorySource` (いくつものパッケージを読む`with_packages`では`(パッケージ, パス, 本文)`の並びを読む`eml_hir::MemoryPackages`) から`eml_cli::Session`を作り、対応するメソッドを呼ぶ薄い包みである。CLIと同じ経路で段階をつなぎ、同じ診断を集めるためである。`run`と`run_stats`は検査モードで、上限のない新しい`Control`を持つ`RunConfig`で走らせる。上限の値に頼るテストは、`RunConfig`を自分で作って`execute`に渡す。スクリプトの引数や標準入力を与えるテストは、`capture()`に`with_args`や`with_stdin`を足して`run_stats_on`に渡すか、`into_ref`で`execute`に渡す。`execute`は`on_run_thread`のスレッドで、`options()`の`Options`でrunを呼ぶ。出力を受け取る側は、`eml_test_support`の1か所で組み立てる。標準ライブラリを差し替えたプログラムは、`with_std(core, std, entry)`の集まりで変換する。標準ライブラリのモジュールの中だけで確かめられる不変条件 (抽象型の木の形など) は、そのモジュールの本文の後ろに確かめる`pub`の関数を足した標準ライブラリに差し替え、公開の関数で組んだ値をその関数で確かめる (`std_invariants.rs`)
 - 段階は feature (`hir` < `types` < `core` < `run`) で選ぶ。各 feature は `eml_cli` の同じ段階までの feature を有効にし、各 crate は自分の段階までを有効にする。下流の crate がまだ組み立たなくても、上流の段階のテストを流せるようにするためである。段階の API そのものを確かめるテストは、`eml_test_support` を通さずに段階の関数を直接呼ぶ。`eml_hir` の `load.rs` と `def_map.rs` の読み込みのテスト、`item_tree.rs` の `item_tree` を直接呼ぶテスト、`eml_types` の `scaling.rs`、`eml_core_ir` の `translate.rs` と `instances.rs` のエントリを選ぶテスト、`instances.rs` のコンパイル時間のテストである
 - HIR と型のダンプは、Prelude だけでなく標準ライブラリのモジュールをすべて飛ばす。標準ライブラリの本文はダンプに加わらない。`println` などの extern の関数への参照は、普通の関数として表示する。ユーザーのモジュールの extern の宣言は、型、エフェクト、関数のどれも `extern` を付けて表示する (`extern data T`、`extern effect E`、`extern f : Int -> Int`)
@@ -744,6 +744,94 @@ REPLのテストは4か所にある。`crates/eml_cli/tests/repl.rs`がトラン
 
 `depth::guard::`、`depth::effects_limit::`、`depth::lir_limit::`、`depth::measure`は、`.config/nextest.toml`のoverrideで1つを10分で止める。
 
+## 生成したプログラムの比較
+
+`crates/eml_fuzz`は、型の付くプログラムを乱数で作り、最適化の有無、モード、workerの数、スケジュールを変えて動かし、終わり方と出力を比べる。パスの誤りは、テストに書いていない形のプログラムでだけ現れ、速いモードでは未定義の動作になりうる。それを、人が形を選ばずに探す。開発専用のバイナリで、libを持たず、どのcrateもこれに依存しない。
+
+```sh
+cargo run --profile fuzz -p eml_fuzz -- run --seed 1 --seconds 60   # 60秒と500個の、遅い方まで流す。--count N、--jobs N (どちらも1以上)、--shrink 秒、--out DIRも取る
+cargo run --profile fuzz -p eml_fuzz -- show 1 42                   # 種1の42番のプログラムを書き出す
+cargo run --profile fuzz -p eml_fuzz -- check FILE 120              # ファイルを1つ確かめ、報告があれば120秒まで縮める
+```
+
+profile `fuzz`は、releaseにdebug assertionsと、整数の桁あふれの確かめを足したものである。各段のverifierと、[Core IR](../spec/core-ir.md)の「読むevidenceの検査」は、debug assertionsのあるビルドでしか働かないためである。`show`のほかのコマンドは、報告が1つでもあれば終了コード1で終わる。
+
+### 作るプログラム
+
+- data型 (`Lin`のもの、引数を持つもの)、エフェクト (`once`、`multi`、`never`の操作、引数を持つもの)、関数、`main`を、この順に作る。後のものは前のものだけを使う。`main`はすべての結果を出力する。`main`から届かない関数は書かない
+- row、線形性、`multi`の操作をまたいで持つ値、型変数の範囲は、作り方が守る。何を書いてよいかは手元のrowと型から決め、作ってから試すことはしない
+- 仕事の量も作り方が抑える。関数は前の関数だけを呼び、再帰はリテラルから数え下ろし、1つの文が届く呼び出しと`multi`の操作の数に上限を置く
+- 並行なプログラムは、joinした後の`main`からだけ出力する。channelは、もう一方の端を待つ前に使う
+- 3分の1のプログラムには、エフェクトを扱う関数で、外側の同じエフェクトを起こす関数の値を包んだもの (`src/layers.rs`) を入れる。`mask`を残した呼び出しの多くはここから出る
+- 1つの値を2回分解して同じ位置を両方で使う形は、両方の数の差を出力するか、`panic`するかを決めるのに使う。どちらの分解も消せない
+
+`src/totals.rs`の`SHAPES`は、プログラムにあるべき形と、その割合の下限を持つ。`run`は、500個以上を作ったときに下限と比べ、下回れば落ちる。`--count`のないrunは、500個に届かなくても落ちる。形は次のとおりである。
+
+- 同じエフェクトの入れ子、handlerの状態、`never`、`return`の節、`multi`、`mask`の要る呼び出し、`optimize`の後に残った`mask`
+- 型の育つ多相再帰、`once`の閉包とその部分適用、`()`のほかにも引数を待つ`par`の子、`Lin`の値を組にした`match`、1つの値の2回の分解
+- runで起きたyieldと巻き戻し、ほかのworkerに渡せるようにした`par`の子、ほかのworkerに置いたタスク、channel
+
+### 確かめること
+
+1つのプログラムから、`optimize`をかけたもの (最適化した形) と飛ばしたもの (そのままの形) を作る。どちらも`eml_core_ir::lower_from`でLIRまで進める。`lower`もこの関数を通るので、パスや検査を足せば、ここでも走る。
+
+| 順 | 形 | モード | run |
+|---|---|---|---|
+| 1 | 最適化した形 | 検査モード | 1つのworkerで逐次 (基準)。`Par`か`Async`があればWのworkerでも、`Async`があれば1つのworkerと種Sのスケジュールでも流す |
+| 2 | そのままの形 | 検査モード | 1つのworker |
+| 3 | 最適化した形 | 速いモード | 1と同じ |
+| 4 | そのままの形 | 速いモード | 1つのworker |
+
+- W (2、4、8のどれか) とSは、プログラムのテキストから決める。だから、ファイルだけで同じrunを流せる
+- 速いモードのコードは、検査モードのどのrunも通った後にだけ動かす
+- そのままの形だけがコンパイルできないときも、最適化した形はすべて流してから報告する
+- どのrunも、テストの時計と`max_bytes` 512 MiBで流す
+
+正しい終わり方は2つだけである。ふつうに終わるか、生成器が書くただ1つの`panic`の文言`stuck`で終わる。次のことが起きれば報告になる。
+
+| 起きたこと | 報告の`key` |
+|---|---|
+| フロントエンドがプログラムを断る | `rejected <番号と文言>` |
+| コンパイラがpanicするか、verifierが断る | `compile …: <文言>` |
+| runがほかの終わり方をする (内部の誤り、ヒープの誤り、リーク、デッドロック、メモリと深さの上限、ほかの文言の`panic`) | `<形> <モード> ends with <文言>` |
+| 終わり方、標準出力、標準エラーが基準と違う | `<形> <モード> differs in …` |
+| 実行系のRustのコードがpanicする。runがほかの点で正しく終わっても、報告になる | `<形> <モード> ends with <終わり方>; <文言>` |
+| ワーカーのプロセスが落ちる | `crash (<終わり方>) in <段>`。panicで落ちれば、その文言が続く |
+| 1つの段が60秒答えないか、ワーカーが3 GiBより多くのメモリを使う (`/proc`のあるOSだけ) | `endless in …`、`out of memory in …` |
+| 生成器がpanicする | `the generator <文言>` |
+
+- タスクのあるプログラムが基準と違うスケジュールで流れ、どちらかが`stuck`で止まったときだけ、一方の出力がもう一方の出力の先頭であることを確かめる。panicするタスクが走るか、その前に`main`が捨てるかは、スケジュールで変わるためである
+- `key`は、文言から数字とバッククォートの中を除いたものである。プログラムを縮める間、同じ`key`の候補だけを残す
+
+コンパイルとrunは、親が見張るワーカーのプロセスで行う。ワーカーは、100個のプログラムの後と、runの報告、落ちたこと、時間切れ、メモリの超過の後に起こし直す。
+
+### 報告が出たとき
+
+`run`は、1つのプログラムごとに番号と`key`を`programs.txt`に書き、新しい`key`の最初のプログラムを`<種>-<番号>.em`に書いて、`FINDING`の行に種、番号、`key`、文言を出す。プログラムができる前の報告には、`no program text`と書く。報告と時間切れが合わせて8つになれば、新しいプログラムを始めない。その後、報告ごとに新しいワーカーでもう1度流す。プログラムのない報告は、種と番号で流す。何か報告が出れば、その`key`を保って縮め、`<種>-<番号>.min.em`に書く (`SHRUNK`)。初めと違う`key`なら、その`key`と文言も出す (`ANOTHER REPORT`)。未定義の動作は、流すたびに違う終わり方をしうるためである。生成器がpanicするか終わらないときは、縮めるものがない (`SHOWN AGAIN`)。生成器を変えると、同じ種から別のプログラムができる。だから、流し直すには`.em`のファイルを`check`に渡す。
+
+`NOT ALONE`は、新しいワーカーでは何の報告も出なかったことを表す。前のプログラムが気づかれずにプロセスを壊したか、プログラムが2回同じように動かないかである。これも失敗で、捨ててはならない。ログにある前の要求の最後のものを、まず疑う。前の要求を1行ずつ、最後に報告の要求を、同じコミットの`eml_fuzz worker`の標準入力に渡せば、同じことをもう1度流せる。
+
+報告は、次のどちらかで片付ける。
+
+- 直す。直しと一緒にUIテストを足す
+- 形を生成器から外す。次の3つがすべて成り立つときだけである
+  - releaseのビルドで、間違って動くものがない。コンパイラが断るか、コードを動かす前にメモリか時間の上限で止まる
+  - 縮めたプログラムで原因をたどり、[ロードマップ](../future/roadmap.md)の項目に結び付けてある
+  - その形だけを抑えるか外し、生成器のコメントにその項目を書く。`SHAPES`の下限はどれも通る。今あるのは`src/generate.rs`の`GROWING`だけである
+
+releaseのビルドが間違って動かす報告は、いつも直す。メモリか時間の上限で止まることは、形を外すまで失敗のままである。
+
+### 守ること
+
+- どのプログラムもフロントエンドを通る。断られたら報告である。生成器を変えたら、新しい種で1300秒 (`--seconds 1300`) 流して確かめる
+- 報告を規則で見逃さない。知っている報告の一覧も、数えるだけの種類も、わざと入れた誤りも持たない
+- プログラムと`key`は、見つけたワーカーが次に進む前に書く。途中で止めた実行にも、見つけたものが残る
+- 製品のcrateに、生成器のためのフック、feature、環境変数を足さない
+- `SHAPES`の形は、プログラムに書いたときか、runで起きたときにだけ数える
+- パスどうしが渡す事実を変える段は、わざと入れる誤りを計画で名指し、リポジトリの外の写しで、生成器がそれを見つける割合を測る
+
+`crates/eml_fuzz/tests/campaign.rs`は、バイナリを動かして、同じ種から同じプログラムができること、生成したプログラムのrunが一致すること、違う終わり方をするプログラムが報告になって縮むことを確かめる。`run`の合否は、集計だけから`Totals::verdict`が決め、単体テストが確かめる。
+
 ## CLI のテスト
 
 `crates/eml_cli/tests/cli.rs`は`eml`バイナリを起動し、終了コードが[コンパイラの構成](architecture.md)の「CLI と lib API」の定めに合うことを確認する。`run`のテストのうち、releaseモード (`--debug`なし) で走るのは、成功と実行時エラーの2本と、下の4つのworkerのrunである。`crates/eml_cli/tests/terminal.rs`は`eml repl`を、`crates/eml_cli/tests/lines.rs`は行のまとめ方を、`crates/eml_cli/tests/pretty.rs`は結果の整形を確かめる (下の段落)。
@@ -1175,6 +1263,7 @@ cargo nextest run -p eml_cli --test integration --run-ignored only -E 'test(/^ru
 cargo insta review                                   # スナップショットの承認
 cargo insta test --test-runner nextest --accept      # テストを流し、スナップショットを受け入れる
 cargo clippy --all-targets -- -D warnings && cargo fmt
+cargo run --profile fuzz -p eml_fuzz -- run --seed 1 --seconds 60   # 乱数で作ったプログラムを、いくつかの形で動かして比べる (生成したプログラムの比較)
 bash nix/crate-graph.sh [--check]                    # crateの図 (--checkは、直接の辺、[features]の節、crateをまたぐ再公開をスクリプトの表と比べ、閉包を確かめる。crates/eml_runtime/build.rsの閉包の表、閉包のtests/、examples/、benches/の取り込み、build.rsとbuildのキーも確かめる。CIの段「crate graph」。引数なしでは今の表を書き出すので、辺、feature、再公開を変えた後に貼る。コンパイラの構成の「crate の依存関係」)
 bash nix/recursion.sh [--check]                     # 7つのcrateの再帰の登録簿 (--checkは、LLVM IRから取った循環をスクリプトの表と比べる。CIの段「recursion」。引数なしでは今の行を印つきで書き出し、新しい行の印は?になる。再帰の登録簿)
 nix shell nixpkgs#shellcheck -c nix run nixpkgs#actionlint -- .github/workflows/ci.yml .github/workflows/release.yml   # CIとリリースのワークフローの検査
