@@ -225,7 +225,9 @@ shapes! {
     // レコードの幅は`MAX_LIST`(32,768)までで、131,072ではLIRの上限で断る。そのため守りの大きさは32,768にする
     record_projections => Shape { small: 1_024, guard: 32_768, growth: Some(Gated(8_192)), ..Shape::flat(flat::record_projections) },
     record_projections_poly => Shape { small: 1_024, guard: 32_768, ..Shape::flat(flat::record_projections_poly) },
-    mk_projections => Shape { small: 2_048, growth: Some(Gated(8_192)), ..Shape::flat(flat::mk_projections) },
+    // 小さい大きさの最大のRSSは、同じプログラムでも約4 MB違う2つの値のどちらかになる。L = 8,192では門3の比が揺れで
+    // 3.0を超えるので、16,384にする (docs/implementation/benchmarks.mdの「コンパイルの規模の測り方」)
+    mk_projections => Shape { small: 2_048, growth: Some(Gated(16_384)), ..Shape::flat(flat::mk_projections) },
     mk_projections_poly => Shape { small: 2_048, growth: Some(Gated(16_384)), ..Shape::flat(flat::mk_projections_poly) },
     // フィールドの型の大きさの合計がn log nに比例し、32,768でRSSが1.4 GBになるので、守りの大きさを下げる
     subset_projections => Shape { small: 512, guard: 32_768, ..Shape::flat(flat::subset_projections) },
