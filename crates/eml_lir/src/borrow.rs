@@ -392,7 +392,7 @@ fn step(
         let root = |var: VarId| roots[var.0 as usize];
         let entry_borrowed = |var: VarId| root(var).is_some_and(borrowed);
         let fresh = |atom: &Atom| match *atom {
-            Atom::Var(var) => function.repr(var).is_rc() && !entry_borrowed(var),
+            Atom::Var(var) => function.vars[var.0 as usize].counted(entry_borrowed(var)),
             _ => false,
         };
         let mut consumed = |atom: Atom| {
@@ -583,7 +583,7 @@ impl Adapter {
             .is_some_and(|lends| lends.contains(&true))
     }
 
-    /// 末尾呼び出し`target(args)`が、貸された位置に、呼んだ側から借りていないRCの対象の変数を貸すか。
+    /// 末尾呼び出し`target(args)`が、貸された位置に、数える変数を貸すか (`VarInfo::counted`)。
     /// 末尾呼び出しの後は呼び出し元のフレームがないので、その値を生かしておくものがない。
     fn lends_fresh(
         &self,
@@ -596,7 +596,7 @@ impl Adapter {
             return false;
         };
         args.iter().zip(lends).any(|(arg, &lent)| {
-            lent && matches!(*arg, Atom::Var(var) if vars[var.0 as usize].repr.is_rc() && !borrowed(var))
+            lent && matches!(*arg, Atom::Var(var) if vars[var.0 as usize].counted(borrowed(var)))
         })
     }
 

@@ -1,0 +1,9 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/borrow/unit_lent_by_a_tail_call.em
+---
+--- stdout ---
+1
+1
+--- stderr ---

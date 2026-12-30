@@ -1378,6 +1378,13 @@ impl VarInfo {
             mark,
         }
     }
+
+    /// 数える変数か。RCの対象で、呼んだ側から借りた変数 (`lent`) でない変数である。参照を持ちうるのはこの変数だけなので、
+    /// フレームを残さない末尾呼び出しと、貸されたブロックの引数への`jump`は、この変数を貸せない。借用のパス、Perceus、
+    /// verifierは、貸せるかどうかをこれで決める (docs/spec/lir.mdの「借用の推論」)。
+    pub(crate) fn counted(&self, lent: bool) -> bool {
+        self.repr.is_rc() && !lent
+    }
 }
 
 /// 関数の変数の表に変数を足し、その番号を返す。

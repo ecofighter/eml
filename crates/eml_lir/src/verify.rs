@@ -1518,11 +1518,11 @@ impl<'a> Checker<'a> {
                 for (&arg, &param) in args.iter().zip(&block.params) {
                     self.cx.check_passed(*target, arg, param)?;
                 }
-                // 合流するブロックは入った辺を区別できないので、どの辺も呼んだ側が持ち続ける値を渡す
+                // 合流するブロックは入った辺を区別できないので、どの辺も数える変数を渡せない (`VarInfo::counted`)
                 for (&arg, &param) in args.iter().zip(&block.params) {
                     if let Atom::Var(var) = arg
                         && block.borrowed.contains(&param)
-                        && !self.is_entry_borrowed(var)
+                        && self.is_counted(var)
                     {
                         return Err(format!(
                             "`{}` is passed to the borrowed parameter `{}` of b{}, but it is not borrowed from the caller",
@@ -1777,11 +1777,9 @@ impl<'a> Checker<'a> {
         Some(holder)
     }
 
-    fn is_entry_borrowed(&self, var: VarId) -> bool {
-        self.entry_borrowed
-            .get(var.0 as usize)
-            .copied()
-            .unwrap_or(false)
+    fn is_counted(&self, var: VarId) -> bool {
+        let index = var.0 as usize;
+        self.function.vars[index].counted(self.entry_borrowed[index])
     }
 
     /// `case` か `unpack` のフィールドを定義する。RC の対象のフィールドは所有を持たずに始まる (借りる)。持ち主と
@@ -2300,10 +2298,10 @@ impl<'a> Checker<'a> {
             |f| call.for_each_consumed(&self.lends, f),
             |f| call.for_each_lent(&self.lends, f),
         );
-        // 末尾呼び出しは貸す値を生かしておくフレームを残さないので、呼んだ側が持ち続ける値だけを貸せる
+        // 末尾呼び出しは貸す値を生かしておくフレームを残さないので、数える変数を貸せない (`VarInfo::counted`)
         if matches!(receiver, Receiver::Tail)
             && let Some(var) = lent.iter().find_map(|&atom| match atom {
-                Atom::Var(var) if !self.is_entry_borrowed(var) => Some(var),
+                Atom::Var(var) if self.is_counted(var) => Some(var),
                 _ => None,
             })
         {

@@ -3,8 +3,8 @@
 
 use eml_lir::text;
 use eml_lir::{
-    At, MaskItem, MaskRef, Prim, Program, Rhs, Stmt, StmtKind, verify, verify_flattened,
-    verify_lowered, verify_scopes,
+    At, MaskItem, MaskRef, Prim, Program, Repr, Rhs, Stmt, StmtKind, StructId, verify,
+    verify_flattened, verify_lowered, verify_scopes,
 };
 use eml_lir::{ScopeId, Source, SourceId, SourceKind, Span, VarId, verify_borrowed};
 
@@ -6557,4 +6557,77 @@ fn an_entered_function_takes_no_mask() {
     }
     // ほかの関数は`mask`を取れる
     assert_eq!(entered("g", "m.0: mask"), Ok(()));
+}
+
+/// 数えない変数には手放す参照がないので、呼んだ側から借りていなくても貸せる。`jump`でも末尾呼び出しでも同じである
+/// (docs/spec/lir.mdの「借用の推論」)。
+#[test]
+fn an_uncounted_variable_is_lent_without_being_borrowed() {
+    let jump = |arg: &str, param: &str| {
+        format!(
+            "entry f\nfn f(x.0: {arg}) -> int {{\n  jump b1(x.0)\nb1(borrowed y.1: {param}):\n  return 0\n}}\n"
+        )
+    };
+    let tail = |arg: &str, param: &str| {
+        format!(
+            "entry f\nfn f(x.0: {arg}) -> int {{\n  tail call g(x.0)\n}}\nfn g(borrowed y.0: {param}) -> int {{\n  return 0\n}}\n"
+        )
+    };
+    assert_eq!(check_borrowed(&jump("unit", "tobj")), Ok(()));
+    assert_eq!(check_borrowed(&tail("unit", "tobj")), Ok(()));
+    for counted in ["obj", "tobj"] {
+        assert_eq!(
+            check_borrowed(&jump(counted, "tobj")),
+            Err("`x.0` is passed to the borrowed parameter `y.1` of b1, but it is not borrowed from the caller in `f`".to_string())
+        );
+        assert_eq!(
+            check_borrowed(&tail(counted, "tobj")),
+            Err("`x.0` is lent to `g` by a tail call, but it is not borrowed from the caller in `f`".to_string())
+        );
+    }
+}
+
+/// 数えない値を、数える位置に変換なしで渡せる組は`unit`から`tobj`だけである。`unit`の語は即値の`()`なので、RCの命令は
+/// 何もしない。数えない変数を貸せる規則はこの組だけを前提にする (docs/spec/lir.mdの「借用の推論」)。
+#[test]
+fn only_unit_is_compatible_with_a_counted_repr_without_a_count() {
+    let reprs = [
+        Repr::Obj,
+        Repr::TObj,
+        Repr::Int,
+        Repr::Float,
+        Repr::Enum,
+        Repr::Unit,
+        Repr::Ev,
+        Repr::Cev,
+        Repr::Rev,
+        Repr::Evv,
+        Repr::Mask,
+        Repr::Token,
+        Repr::Struct(StructId(0)),
+    ];
+    for repr in reprs {
+        // 新しいReprを足したら、ここがコンパイルを止める。上の並びにも足す
+        match repr {
+            Repr::Obj
+            | Repr::TObj
+            | Repr::Int
+            | Repr::Float
+            | Repr::Enum
+            | Repr::Unit
+            | Repr::Ev
+            | Repr::Cev
+            | Repr::Rev
+            | Repr::Evv
+            | Repr::Mask
+            | Repr::Token
+            | Repr::Struct(_) => {}
+        }
+    }
+    let mixed: Vec<(Repr, Repr)> = reprs
+        .iter()
+        .flat_map(|&from| reprs.map(|to| (from, to)))
+        .filter(|(from, to)| from.compatible(*to) && !from.is_rc() && to.is_rc())
+        .collect();
+    assert_eq!(mixed, [(Repr::Unit, Repr::TObj)]);
 }

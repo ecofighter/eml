@@ -380,6 +380,11 @@ impl<'a> Flattener<'a> {
             }
             _ => rhs.for_each_atom_mut(|atom| *atom = self.single(*atom)),
         }
+        // 葉がタグに決まった`enum`の箱は、同じタグの`tobj`の定数である (docs/spec/lir.mdの「値の表現」)
+        if let Rhs::Box(tag @ Atom::Tag(_)) = rhs {
+            self.subst.insert(var, tag);
+            return;
+        }
         out.push(Stmt::new(self.at, StmtKind::Let { var, rhs }));
     }
 
