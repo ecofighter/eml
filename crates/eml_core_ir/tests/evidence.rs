@@ -1,6 +1,6 @@
-//! EP のパス (docs/spec/core-ir.md の「evidence passing」)。yield の地点で関数を分ける部分は、手書きの translate の
-//! 出力の形を入力にし、出力が EP の後の段の verifier を通ることも確かめる。handle、`perform`、`resume`、`mask` の変換は、
-//! ソースから EP の直後までを通した Core IR で確かめる。
+//! EPのパス (docs/spec/core-ir.mdの「evidence passing」)。yieldの地点で関数を分ける部分は、手書きのtranslateの
+//! 出力の形を入力にし、出力がEPの後の段のverifierを通ることも確かめる。handle、`perform`、`mask`の変換は、
+//! ソースからEPの直後までを通したCore IRで確かめる。
 
 use crate::common::{core_text, function};
 use eml_core_ir::text::{read, write};
@@ -629,10 +629,10 @@ yields fn k() -> (,){int, int} {
 
 const ASK: &str = "effect Ask where\n  ask : Unit -> Int\n\n";
 
-/// 関数の値をデータに入れて取り出す。optimize はデータを通った値を既知の閉包としないので
-/// (docs/spec/core-ir.md の「既知の閉包」)、取り出した値への呼び出しは
-/// 特殊化されない。handle の本体に使えば handler への特殊化も起きないので、EP が handle、`perform`、`resume` を
-/// 下ろす形を確かめられる。`hide` は自分を呼ぶので展開されず、取り出した値は呼ぶ側から見えない。
+/// 関数の値をデータに入れて取り出す。optimizeはデータを通った値を既知の閉包としないので
+/// (docs/spec/core-ir.mdの「既知の閉包」)、取り出した値への呼び出しは
+/// 特殊化されない。handleの本体に使えばhandlerへの特殊化も起きないので、EPがhandleと`perform`を
+/// 下ろす形を確かめられる。`hide`は自分を呼ぶので展開されず、取り出した値は呼ぶ側から見えない。
 const HIDE: &str = "data Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\n";
 
 /// handle の場所の形 (docs/spec/core-ir.md の「handle と `prompt$`」)。
@@ -691,8 +691,7 @@ fn a_handle_becomes_one_evidence_instruction() {
 
 #[test]
 fn an_immediate_clause_becomes_its_entry() {
-    // 末尾で1回だけ再開する節は、`k` と状態の引数を除いたエントリになり、状態を evidence の欄から出し入れする。
-    // resume は残らない
+    // 末尾で1回だけ再開する節は、`k`と状態の引数を除いたエントリになり、状態をevidenceの欄から出し入れする。
     let text = format!(
         "{ASK}{HIDE}main : Unit -> <IO, Panic> Unit\nmain () =\n  let Box b = hide 0 (fn () -> ask () + 1)\n  let r =\n    handle b () with\n      | ctl ask () k -> k 41\n  println (show r)"
     );
@@ -725,15 +724,15 @@ fn a_clause_that_does_not_resume_at_once_yields_to_its_handler() {
 
 #[test]
 fn a_resume_becomes_an_apply() {
-    // `resume k(v, s)` は、含む関数の `yields` の印を写した `apply k(v, s)` になる。handle を含む `main` が `yields` で
-    // ないので、節の関数も `apply` も印を持たない
+    // `k`の`apply`は、含む関数の`yields`の印を持つ。handleを含む`main`が`yields`で
+    // ないので、節の関数も`apply`も印を持たない
     let text = format!(
         "{ASK}{HIDE}main : Unit -> <IO, Panic> Unit\nmain () =\n  let Box b = hide 0 (fn () -> ask () + 1)\n  let r =\n    handle b () with\n      | ctl ask () k ->\n        let v = k 10\n        v * 2\n  println (show r)"
     );
     let shown = core_text(&text, Pass::Evidence);
     insta::assert_snapshot!(function(&shown, "main$handle0$ask"), @r#"
     internal uniform from 0 fn main$handle0$ask(p.0: unit, k.1: tobj lin, p.2: unit) -> int {
-      let t.3: int = apply k.1(10, ())
+      let t.3: int = apply k.1(10)
       let t.4: int = extern "core.Prelude.Num Int.*"(t.3, 2)
       return t.4
     }
@@ -915,15 +914,15 @@ fn a_masked_call_in_a_continuation_restores_the_evidence_list_before_it_continue
 
 #[test]
 fn a_resume_in_a_yielding_function_becomes_a_yielding_apply() {
-    // handle を含む `f` は `Log` を外へ通すので `yields` で、節の関数も `yields` になる。`resume k(v, s)` は
-    // `yields apply k(v, s)` になり、末尾でなければ yield の地点になる
+    // handleを含む`f`は`Log`を外へ通すので`yields`で、節の関数も`yields`になる。`k`の再開は
+    // `yields apply k(v)`になり、末尾でなければyieldの地点になる
     let text = format!(
         "{ASK}{HIDE}effect Log where\n  log : Int -> Unit\n\nf : Unit -> <Log, Panic> Int\nf () =\n  let Box b = hide 0 (fn () -> ask () + 1)\n  handle b () with\n    | ctl ask () k ->\n      let v = k 10\n      v * 2\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle f () with\n            | ctl log _ k -> k ()\n  println (show r)"
     );
     let shown = core_text(&text, Pass::Evidence);
     insta::assert_snapshot!(function(&shown, "f$handle0$ask"), @r#"
     internal yields uniform from 0 fn f$handle0$ask(p.0: unit, k.1: tobj lin, p.2: unit) -> int {
-      let t.3: int = yields apply k.1(10, ())
+      let t.3: int = yields apply k.1(10)
       let y.4: int = prim yielding()
       switch y.4 { 0 -> b2, _ -> b1 }
     b1:
@@ -1037,7 +1036,7 @@ fn evidence_is_lin_evv_is_unr_and_state_is_poly() {
     // 状態、κ、節の本体、ダミーは `poly` である。ただし in-place のエントリが取り出す状態は、translate が節の状態の引数に
     // 付けた印のままである。handle の本体の結果は `FileIn` でありうるので `poly` である
     // (docs/spec/core-ir.md の「EP が足す変数の印」)
-    let text = "effect State s where\n  get : Unit -> s\n  put : s -> Unit\n\neffect Ask where\n  ask : Unit -> Int\n\nrun : (Unit -> <e> String) -> <State Int | e> String\nrun cb =\n  let n = get ()\n  let s = cb ()\n  s ++ show n\n\ncb : Unit -> <State String> String\ncb () = get () ++ \"!\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle (handle run cb with\n                    | ctl get () k -> k 42\n                    | ctl put _ k -> k ()) with\n            | ctl get () k -> k \"str\"\n            | ctl put _ k -> k ()\n  println r\n  let Box b = hide 0 (fn () -> ask () + 1)\n  let a = handle b () with\n    | ctl ask () k ->\n      let v = k 10\n      v * 2\n  println (show a)";
+    let text = "effect State s where\n  get : Unit -> s\n  put : s -> Unit\n\neffect Ask where\n  ask : Unit -> Int\n\nrun : (Unit -> <e> String) -> <State Int | e> String\nrun cb =\n  let n = get ()\n  let s = cb ()\n  s ++ show n\n\ncb : Unit -> <State String> String\ncb () = get () ++ \"!\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let r = handle (handle run cb with\n                    | ctl get () k -> k 42\n                    | ctl put _ k -> k ()) with\n            | ctl get () k -> k \"str\"\n            | ctl put _ k -> k ()\n  println r\n  let Box b = hide 0 (fn () -> ask () + 1)\n  let a = handle b () from 1 with\n    | ctl ask () k n ->\n      let v = k 10 n\n      v * 2\n  println (show a)";
     let text = format!("{HIDE}{text}");
     let text = text.as_str();
     let program = eml_test_support::core_until(text, Pass::Evidence);
@@ -1233,10 +1232,14 @@ fn continuations_of_many_yield_points_stay_linear_in_size() {
 
 #[test]
 fn clause_local_function_resumes_once() {
-    // 生の `k` を持ち上げたローカル関数の引数に渡すので、節の `return` は `k` の末尾の `resume` で終わらず、節は
-    // その場で動かない (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)。実行した値は UI テストで確かめる
+    // `k`を持ち上げたローカル関数の引数に渡すので、節の`return`は`k`の末尾の呼び出しで終わらず、節はその場で動かない
+    // (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。`finish`は、最適化が節に展開しない大きさにする。
+    // 実行した値はUIテストで確かめる
+    let steps: String = (1..=40)
+        .map(|n| format!("          let v = v * v + {n}\n"))
+        .collect();
     let text = format!(
-        "{ASK}main : Unit -> <IO, Panic> Unit\nmain () =\n  let r =\n    handle ask () + 1 with\n      | ctl ask () k -> (let finish v = k (v + 1) in finish 1)\n  println (show r)"
+        "{ASK}{HIDE}main : Unit -> <IO, Panic> Unit\nmain () =\n  let Box b = hide 0 (fn () -> ask () + 1)\n  let r =\n    handle b () with\n      | ctl ask () k ->\n        let finish v =\n{steps}          k (v + 1)\n        finish 1\n  println (show r)"
     );
     let shown = core_text(&text, Pass::Evidence);
     insta::assert_snapshot!(function(&shown, "main$handle0$ask$entry"), @"
@@ -1364,9 +1367,8 @@ fn a_fn_clause_that_fails_runs_in_place() {
     "#);
 }
 
-/// 補助の関数の中、`Call::Resume` から作る再開、`$cont$` の中の再開、handle の本体の呼び出しがどれも `apply` になり、
-/// handle の本体の `apply` は着地の印を持つ。`perform` の後を受ける `f$k0` は最後の1個の引数と結果が一様である
-/// (docs/spec/lir.md の「関数の ABI」)。
+/// 補助の関数の中の呼び出し、節の中の`k`の呼び出し、handleの本体の呼び出しがどれも`apply`になり、handleの本体の`apply`は着地の印を持つ。`perform`の後を受ける`f$k0`は最後の1個の引数と結果が一様である
+/// (docs/spec/lir.mdの「関数の ABI」)。
 #[test]
 fn ep_calls_closures_through_apply() {
     use eml_core_ir::{Call, CoreFn, Rhs, StmtKind};
@@ -1413,12 +1415,7 @@ main () =
             })
             .collect()
     };
-    for name in [
-        "prompt$",
-        "resume$",
-        "$cont$@[Int, Int]",
-        "main$handle0$ask",
-    ] {
+    for name in ["prompt$", "resume$", "main$handle0$ask"] {
         let sites = applies(function(name));
         assert!(!sites.is_empty(), "`{name}` applies\n{shown}");
     }
@@ -1495,12 +1492,12 @@ effect Ask { ask(unit) -> obj }
 entry main
 fn main(b.0: tobj, l.1: tobj, r.2: tobj) -> obj {
   let c.3: tobj = closure h$ask(l.1, r.2)
-  let t.4: obj = handle Ask((), b.0) { ask: c.3 } return &h$return
+  let t.4: obj = handle Ask(b.0) { ask: c.3 } return &h$return
   return t.4
 }
 internal uniform from 2 fn h$ask(l.0: tobj, r.1: tobj, p.2: unit, k.3: tobj lin, p.4: unit) -> obj {
   let t.5: obj = par (,) #0(l.0, r.1)
-  let t.6: obj = resume k.3(t.5, ())
+  let t.6: obj = yields apply k.3(t.5)
   return t.6
 }
 internal uniform from 0 fn h$return($r.0: obj, p.1: unit) -> obj {
@@ -1528,7 +1525,7 @@ internal uniform from 0 fn h$return($r.0: obj, p.1: unit) -> obj {
 #[test]
 fn the_ep_helpers_keep_their_names() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/ui/run/effects/mask_multi.em");
+        .join("../../tests/ui/run/effects/mask_behind_state.em");
     let text = std::fs::read_to_string(path).unwrap();
     let program = eml_test_support::lir(&text);
     let mut helpers: Vec<&str> = program
@@ -1544,7 +1541,16 @@ fn the_ep_helpers_keep_their_names() {
     helpers.sort_unstable();
     assert_eq!(
         helpers,
-        ["compose$", "id$", "mask$", "prompt$", "resume$", "rewind$"]
+        [
+            "compose$",
+            "id$",
+            "mask$",
+            "prompt$",
+            "prompt$state",
+            "resume$",
+            "resume$state",
+            "rewind$state"
+        ]
     );
     for name in helpers {
         assert!(eml_lir::ep_helper(name), "{name}");

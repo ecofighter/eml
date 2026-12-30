@@ -1,0 +1,9 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/effects/outer_continuation_from_a_long_clause.em
+---
+--- stdout ---
+x14 155 166 177 3450 36065
+40027
+--- stderr ---

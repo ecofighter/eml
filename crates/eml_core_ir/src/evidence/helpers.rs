@@ -1,6 +1,6 @@
 //! EPが作る補助の関数の中身 (docs/spec/core-ir.mdの「EP が作る補助の関数」)。どれも`yields`の印を立て、`internal`にしな
 //! い。多くの定義から直接呼ばれるためである。`prompt$`はフレーム自身のevidenceを`ev`で受け、その印は`lin`である。
-//! `resume$`と`rewind$`は退いたevidenceを`rev`で受ける。ほかの引数と`ret`は`tobj`で、印は`poly`である。κや状態は
+//! `resume$`と`rewind$state`は退いたevidenceを`rev`で受ける。ほかの引数と`ret`は`tobj`で、印は`poly`である。κや状態は
 //! `FileIn`を持ちうるためである (docs/spec/core-ir.mdの「EP が足す変数の印」)。中の`apply`はどれも印を立てる。補助の関
 //! 数は作るときに最終の形にするので、yieldの確認と遅い道もここで置き、後で分けない。どれも、番号を取るときに足した
 //! 生成のソース`root`を根のスコープに持ち、文と終端は位置を持たない (docs/spec/core-ir.mdの「EP が作る補助の関数」)。
@@ -8,8 +8,8 @@
 use crate::builder::FnBuilder;
 use crate::{Call, CoreFn, Rhs, StmtKind, TermKind};
 use eml_lir::{
-    Atom, BlockId, Case, CasePattern, EP_COMPOSE, EP_ID, EP_MASK, EP_PROMPT, EP_RESUME, EP_REWIND,
-    FnIdx, Mark, Prim, Repr, SourceId, VarId, VarInfo,
+    Atom, BlockId, Case, CasePattern, EP_COMPOSE, EP_ID, EP_MASK, EP_PROMPT, EP_PROMPT_STATE,
+    EP_RESUME, EP_RESUME_STATE, EP_REWIND_STATE, FnIdx, Mark, Prim, Repr, SourceId, VarId, VarInfo,
 };
 
 use super::{captured_mark, direct, dummy, yield_switch};
@@ -55,7 +55,12 @@ pub(super) fn compose(compose: FnIdx, root: SourceId) -> CoreFn {
 /// docs/spec/object-model.mdの「evidence の3つの物体」)。状態1、2、3の道では`x`はダミーで使われないので、道の先頭でdrop
 /// する。`x`は`poly`なので、Perceusの`decref`には任せない。ダミーのdropは何もしない。中断の道では`ret`も使われないので
 /// dropする。捕まえたハンドルを閉じる本当の後始末はこれだけである (docs/spec/core-ir.mdの「EP の明示の `drop`」)。
-pub(super) fn prompt(resume: FnIdx, rewind: FnIdx, root: SourceId) -> CoreFn {
+///
+/// 状態つきのhandlerの形は、道3で状態を持ち越す`rewind`を受ける。状態のないhandlerの形は`rewind`を受けず、状態を
+/// `()`にする。退いたevidenceと`ret`とκだけで元に戻せるので、道3の継続も`resume`のクロージャになる。
+pub(super) fn prompt(resume: FnIdx, rewind: Option<FnIdx>, root: SourceId) -> CoreFn {
+    let state =
+        |b: &mut FnBuilder, ev: VarId| rewind.map_or(Atom::Unit, |_| Atom::Var(last_state(b, ev)));
     let mut b = FnBuilder::new();
     let ev = b.param(VarInfo::new("ev", Repr::Ev, Mark::Lin));
     let ret = b.param(VarInfo::new("ret", Repr::TObj, Mark::Poly));
@@ -79,9 +84,9 @@ pub(super) fn prompt(resume: FnIdx, rewind: FnIdx, root: SourceId) -> CoreFn {
 
     // yield していない
     b.reopen(targets[0]);
-    let state = last_state(&mut b, ev);
+    let st = state(&mut b, ev);
     drop(&mut b, ev);
-    let r = apply(&mut b, "r", ret, vec![Atom::Var(x), Atom::Var(state)]);
+    let r = apply(&mut b, "r", ret, vec![Atom::Var(x), st]);
     b.terminate(TermKind::Return(Atom::Var(r)));
 
     // `ev` 宛ての yield。節の本体に、再開すると `resume$` で handler をつなぎ直す継続を渡す
@@ -89,19 +94,14 @@ pub(super) fn prompt(resume: FnIdx, rewind: FnIdx, root: SourceId) -> CoreFn {
     drop(&mut b, x);
     let k = take(&mut b);
     let clause = prim(&mut b, "c", Prim::YieldFinish, Vec::new());
-    let state = last_state(&mut b, ev);
+    let st = state(&mut b, ev);
     let retired = retire(&mut b, ev);
     let resumption = closure(
         &mut b,
         resume,
         vec![Atom::Var(retired), Atom::Var(ret), Atom::Var(k)],
     );
-    let r = apply(
-        &mut b,
-        "r",
-        clause,
-        vec![Atom::Var(resumption), Atom::Var(state)],
-    );
+    let r = apply(&mut b, "r", clause, vec![Atom::Var(resumption), st]);
     b.terminate(TermKind::Return(Atom::Var(r)));
 
     // `ev` 宛ての中断。巻き戻しで着地したので、κ はない
@@ -110,30 +110,25 @@ pub(super) fn prompt(resume: FnIdx, rewind: FnIdx, root: SourceId) -> CoreFn {
     drop(&mut b, ret);
     drop(&mut b, x);
     let clause = prim(&mut b, "c", Prim::YieldFinish, Vec::new());
-    let state = last_state(&mut b, ev);
+    let st = state(&mut b, ev);
     drop(&mut b, ev);
-    let r = apply(&mut b, "r", clause, vec![Atom::Var(state)]);
+    let r = apply(&mut b, "r", clause, vec![st]);
     b.terminate(TermKind::Return(Atom::Var(r)));
 
-    // ほかの宛先。再開されたら `rewind$` が今の状態で handler をつなぎ直す
+    // ほかの宛先。再開されたら`rewind$state`が今の状態で、状態がなければ`resume$`がhandlerをつなぎ直す
     b.reopen(targets[3]);
     drop(&mut b, x);
-    let state = last_state(&mut b, ev);
+    let st = state(&mut b, ev);
     let k = take(&mut b);
     let retired = retire(&mut b, ev);
-    let rebuilt = closure(
-        &mut b,
-        rewind,
-        vec![
-            Atom::Var(retired),
-            Atom::Var(ret),
-            Atom::Var(state),
-            Atom::Var(k),
-        ],
-    );
+    let (retired, ret, k) = (Atom::Var(retired), Atom::Var(ret), Atom::Var(k));
+    let rebuilt = match rewind {
+        Some(rewind) => closure(&mut b, rewind, vec![retired, ret, st, k]),
+        None => closure(&mut b, resume, vec![retired, ret, k]),
+    };
     yield_dummy(&mut b, rebuilt);
     b.finish(
-        EP_PROMPT.to_string(),
+        rewind.map_or(EP_PROMPT, |_| EP_PROMPT_STATE).to_string(),
         false,
         true,
         Repr::TObj,
@@ -142,21 +137,20 @@ pub(super) fn prompt(resume: FnIdx, rewind: FnIdx, root: SourceId) -> CoreFn {
     )
 }
 
-/// `resume$(ev, ret, κ, v, s)`。状態 `s` の新しい evidence を今の `evv` の先頭に足してから κ を再開し、その結果を
-/// `prompt$` に渡す (docs/spec/core-ir.md の「再開と状態」)。
-pub(super) fn resume(prompt: FnIdx, root: SourceId) -> CoreFn {
+/// `resume$state(h, ret, κ, v, s)`。状態`s`の新しいevidenceを今の`evv`の先頭に足してからκを再開し、その結果を
+/// `prompt$`に渡す(docs/spec/core-ir.mdの「再開と状態」)。状態のないhandlerの`resume$(h, ret, κ, v)`は`s`を受けず、`()`にする。
+pub(super) fn resume(prompt: FnIdx, stateful: bool, root: SourceId) -> CoreFn {
     let mut b = FnBuilder::new();
     let retired = b.param(VarInfo::new("h", Repr::Rev, Mark::Unr));
     let ret = b.param(VarInfo::new("ret", Repr::TObj, Mark::Poly));
     let k = b.param(VarInfo::new("k", Repr::TObj, Mark::Poly));
     let v = b.param(VarInfo::new("v", Repr::TObj, Mark::Poly));
-    let s = b.param(VarInfo::new("s", Repr::TObj, Mark::Poly));
-    let renewed = prim(
-        &mut b,
-        "e",
-        Prim::EvRenew,
-        vec![Atom::Var(retired), Atom::Var(s)],
-    );
+    let s = if stateful {
+        Atom::Var(b.param(VarInfo::new("s", Repr::TObj, Mark::Poly)))
+    } else {
+        Atom::Unit
+    };
+    let renewed = prim(&mut b, "e", Prim::EvRenew, vec![Atom::Var(retired), s]);
     let w = prim(&mut b, "w", Prim::EvvGet, Vec::new());
     let pushed = prim(
         &mut b,
@@ -178,7 +172,7 @@ pub(super) fn resume(prompt: FnIdx, root: SourceId) -> CoreFn {
     );
     b.terminate(TermKind::Return(Atom::Var(r)));
     b.finish(
-        EP_RESUME.to_string(),
+        if stateful { EP_RESUME_STATE } else { EP_RESUME }.to_string(),
         false,
         true,
         Repr::TObj,
@@ -187,8 +181,8 @@ pub(super) fn resume(prompt: FnIdx, root: SourceId) -> CoreFn {
     )
 }
 
-/// `rewind$(ev, ret, s, κ, v)`。外側のフレームの yield で handler の外へ出たときに `prompt$` が取り出した状態 `s` で、
-/// `resume$` を呼ぶ。
+/// `rewind$state(h, ret, s, κ, v)`。外側のフレームのyieldでhandlerの外へ出たときに`prompt$state`が取り出した状態`s`で、
+/// `resume$state`を呼ぶ。
 pub(super) fn rewind(resume: FnIdx, root: SourceId) -> CoreFn {
     let mut b = FnBuilder::new();
     let retired = b.param(VarInfo::new("h", Repr::Rev, Mark::Unr));
@@ -208,7 +202,7 @@ pub(super) fn rewind(resume: FnIdx, root: SourceId) -> CoreFn {
     );
     b.terminate(TermKind::Return(Atom::Var(r)));
     b.finish(
-        EP_REWIND.to_string(),
+        EP_REWIND_STATE.to_string(),
         false,
         true,
         Repr::TObj,

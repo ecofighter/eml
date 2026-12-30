@@ -162,7 +162,7 @@ fn call(call: Call) -> eml_lir::Call {
         },
         Call::Clause { effect, op, args } => eml_lir::Call::Clause { effect, op, args },
         Call::Par { left, right, pair } => eml_lir::Call::Par { left, right, pair },
-        Call::Handle { .. } | Call::Perform { .. } | Call::Resume { .. } => {
+        Call::Handle { .. } | Call::Perform { .. } => {
             panic!("internal error: an effect instruction reaches the lowering to LIR")
         }
     }

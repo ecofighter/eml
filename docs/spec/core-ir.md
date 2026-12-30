@@ -21,15 +21,15 @@
 | 種類 | 命令 |
 |---|---|
 | 文 | `let x = 右辺`、`unpack v L #t(f1, .., fn)` |
-| 右辺 | 呼び出し (`call`、`apply`、`clause`、`par`、`perform`、`resume`、`handle`)、`closure`、`con`、`const`、`extern`、`prim`、`evidence`、`drop` |
+| 右辺 | 呼び出し(`call`、`apply`、`clause`、`par`、`perform`、`handle`)、`closure`、`con`、`const`、`extern`、`prim`、`evidence`、`drop` |
 | 終端 | `return a`、`jump bN(a1, .., an)`、`switch a L { #0 -> bN, #1(y1, .., yn) -> bN, _ -> bN }`、`switch a { 1 -> bN, _ -> bN }` |
 | 手放す | `drop x` (参照を1つ手放す) |
-| エフェクト (translate の出力だけ) | `perform op args`、`handle E(init, body) { 節 } return r`、`resume k(v, s)` (内部の命令)、`drop k`、呼び出しの `mask` |
+| エフェクト(translateの出力だけ) | `perform op args`、`handle E(init, body) { 節 } return r` (`init`は状態つきのhandlerだけが持つ)、`drop k`、呼び出しの`mask` |
 | evidence passingの出力 | `prim` (基本操作)、`evidence` (evidenceを作る)、`clause` (節の呼び出し) |
 
-- `perform`、`handle`、`resume`、呼び出しの`mask`はtranslateだけが出し、evidence passing (EP) が基本操作と`evidence`と節の呼び出しに置き換える (下の「evidence passing」)。`clause`、`evidence`と、REPLの根の2つ (`root_get`、`root_set`) と`var`の節の空の配列 (`empty_mut_array`) を除く`prim`はEPだけが出す
+- `perform`、`handle`、呼び出しの`mask`はtranslateだけが出し、evidence passing (EP)が基本操作と`evidence`と節の呼び出しに置き換える(下の「evidence passing」)。`clause`、`evidence`と、REPLの根の2つ(`root_get`、`root_set`)と`var`の節の空の配列(`empty_mut_array`)を除く`prim`はEPだけが出す
 - LIR との違いは、RC の命令 (`dup`、`decref`、`release`)、`box` と `unbox`、末尾呼び出し `tail` を持たないことと、エフェクトの命令と `mask` を持つことである。RC の命令などは LIR のパスだけが入れる
-- `par` (`Call::Par`)はLIRと同じ命令で、テキストの形も同じである([LIR](lir.md)の「LIRの命令」)。`call`、`apply`、`resume`と同じく`mask`を持てる(`mask #0 par (,) #0(f.1, g.2)`)。EPは`mask`のある`par`をほかの呼び出しと同じく包み、`mask`のない`par`はそのまま残す。子の`evv`は空で、子の`Panic`は子の底が運んで`par`の位置で起こし直すので、`par`は継続を作らない。そのため`par`はyieldの地点にならない。最適化も、`par`をhandlerに触れない文として扱う(下の「handlerへの特殊化」)。その場で動く節の本体に`par`があれば、ほかの呼び出しと同じくunderの形にする(下の「`perform`と節の3つの形」)
+- `par` (`Call::Par`)はLIRと同じ命令で、テキストの形も同じである([LIR](lir.md)の「LIRの命令」)。`call`、`apply`と同じく`mask`を持てる(`mask #0 par (,) #0(f.1, g.2)`)。EPは`mask`のある`par`をほかの呼び出しと同じく包み、`mask`のない`par`はそのまま残す。子の`evv`は空で、子の`Panic`は子の底が運んで`par`の位置で起こし直すので、`par`は継続を作らない。そのため`par`はyieldの地点にならない。最適化も、`par`をhandlerに触れない文として扱う(下の「handlerへの特殊化」)。その場で動く節の本体に`par`があれば、ほかの呼び出しと同じくunderの形にする(下の「`perform`と節の3つの形」)
 - 関数は、名前、内部の関数かどうかの印 (`internal`。[LIR](lir.md)の「関数の ABI」)、一様な位置の始まり (`split`。[LIR](lir.md)の「関数の ABI」)、yieldしうるかの印 (`yields`。下の「`yields` の印」)、エントリの関数の印 (`clause`。[LIR](lir.md)の「エントリの関数の印」)、変数の表、`ret`と`ret_mark`、ブロックの列、スコープの表 (`scopes`。下の「位置」)を持つ。プログラムは、関数、エントリ、始めの関数 (`root`。ないこともある。下の「変換の規則」)、文字列の表、配置の表、構造体の形の表、エフェクトの表、ファイルの表、ソースの表 (`sources`)、Cの関数の表、Cのハンドルの型の表を持つ。externの行は、`extern`命令が持つ`ExternRef`と、プログラムのCの関数の表から引く (`Program::row`)。どちらもLIRと同じ欄で、LIRへの変換がそのまま写す (下の「Core IR から LIR への変換」)
 - ブロックの列の意味 (アトム、`con`、`jump`、`switch`、`unpack`、フィールドの束縛、消費と読む) は、LIR と同じである ([LIR](lir.md) の「ブロックの列」)。RC の命令、`box`、`unbox`、`tail` の項目は Core IR に当たらない。エフェクトの命令の引数は、ほかの呼び出しの引数と同じく消費である
 - Core IR は、[LIR](lir.md) の「構造の規則」のうち印のない部分に従う。R1〜R5、R6 の支配の半分、R7 と R8 のうち境界の検査でない部分である。下の「verifier」の引き継ぐ検査も受ける。境界の検査に従わないのは、translate と EP の出力が、box の挿入より前には境界に合わないためである
@@ -52,7 +52,7 @@
 
 - 多相な位置 (総称的なフィールド、`apply` の結果) の束縛も、具体化した型から Repr を決める。値を受ける位置の Repr は [LIR](lir.md) の「位置の規則」が決め、変数の Repr と互換でなければ、box の挿入が変換を入れる
 - 局所の変数とブロックの引数の Repr は、具体化した型の Repr である
-- translateが決める関数のシグネチャは、具体化した型のReprである。トップレベルの関数はinstanceの代入をかけた宣言の型から (下の「変換の規則」)、ラムダ、節、handleの本体は使う所の型から、`$op$`、`$con$`、`$externN`は参照の型から、`$cont$`と`$cont$state`は`k`の型から、`$list$reverse`はリストのリテラルの型から決める。`$cont$`と`$cont$state`の`k`の引数だけは`tobj`である。`split`以降の一様な位置は、boxの挿入が一様にする ([LIR](lir.md)の「関数の ABI」)。EPが作る関数のシグネチャは、下の「evidence passing」の各項目で決まる
+- translateが決める関数のシグネチャは、具体化した型のReprである。トップレベルの関数はinstanceの代入をかけた宣言の型から(下の「変換の規則」)、ラムダ、節、handleの本体は使う所の型から、`$op$`、`$con$`、`$externN`は参照の型から、`$list$reverse`はリストのリテラルの型から決める。`split`以降の一様な位置は、boxの挿入が一様にする([LIR](lir.md)の「関数の ABI」)。EPが作る関数のシグネチャは、下の「evidence passing」の各項目で決まる
 - 箱の位置 (extern の行、操作の表、エントリの関数 `entry$<名前>` の `ret`) は、構造体の型を `obj` にする。translate はこの読み方を `boxed_repr` で決める。`type_repr` との違いは構造体の型だけである
 
 ### 構造体にする型
@@ -103,9 +103,8 @@
   - `con`を作る出現の印を、引数の印の結びにはしない。`Option (List FileIn)`の`Some []`のように引数が定数だけの出現は`unr`のままで、`unr`の値は`lin`の受け手に渡せる ([LIR](lir.md)の「Kind の印の検査」のV2)。出現が開いて作る`con`は、`Tag`なら`unr`、`con`で作った変数 (`Made`) ならその変数の印を運ぶ。ガードの節点が開いた値を組み直す`con`も、開いた変数の印を運ぶ (下の「変換の規則」)
   - 操作の節の `k` の印は、`k` の型の矢印の線形性から決める。操作の箇所の継続の多重度ではない
 - 構造体の型の値が型のKindに従うのは、`unr`でないRCの葉を持つときだけである。フィールドの印も同じ規則で決まるので、構造体の印が`unr`になるのは、すべてのフィールドの印が`unr`のときである。構造体を箱に入れて持つ位置(操作の表、`entry$`の`ret`)は、箱に同じ印を付ける。boxの挿入は構造体の印を箱に写すので([LIR](lir.md)の「box の挿入」)、箱と位置の印が合う。宣言の型を読む操作の表にも同じ規則をかける。かけなければ、印が`unr`の節の結果を、表の`lin`の行と比べてV2が拒む
-- 宣言の型を代入せずに読む所 (操作の表) は、相対的な型も読める読み方 (`TypeStore::linearity_or_poly`) で決め、`Rigid` と `Var` に依存する値を `poly` にする。保守的なので、`(a, FileIn)` は `lin` でなく `poly` になる。`$op$` と `$con$` は参照の型ごとの instance なので、型のある所の規則で決める
-- `k` を関数の値として包む `$cont$` と `$cont$state` は、引数 `k` を `poly` にする。生の継続の線形性 (`once` の操作なら `Lin`、`multi` なら `Unr`) は `k` の値の型から決まらないためである。再開に渡す値 `v` と状態 `s` と結果 `t` は、`k` の型から決める
-- 導出とタプルの生成器 (`==`、`compare`、`show_prec`、`show`、`tag$` など) の変数はすべて `unr` にする。`Unr` のクラスの規則 ([型と Kind](types.md) の「`Unr` のクラス」) で、instance の頭の型変数は `Unr` だからである。生成器の鍵の `Flexible(Poly)` から決めると、`tag$` の `decref x` を V1 が拒む
+- 宣言の型を代入せずに読む所 (操作の表) は、相対的な型も読める読み方 (`TypeStore::linearity_or_poly`) で決め、`Rigid`と`Var`に依存する値を`poly`にする。保守的なので、`(a, FileIn)`は`lin`でなく`poly`になる。`$op$`と`$con$`は参照の型ごとのinstanceなので、型のある所の規則で決める
+- 導出とタプルの生成器 (`==`、`compare`、`show_prec`、`show`、`tag$`など) の変数はすべて`unr`にする。`Unr`のクラスの規則 ([型と Kind](types.md) の「`Unr` のクラス」) で、instanceの頭の型変数は`Unr`だからである。生成器の鍵の`Flexible(Poly)`から決めると、`tag$`の`decref x`をV1が拒む
 - 表示関数 (`display$N$k` と `display$N$k$rest`) の変数もすべて `unr` にする。表示する値はいつも `Unr` である (下の「表示関数」)
 - `materialize_once` は、同じ形の出現を1つの `con` にまとめるのを、`unr` の出現に限る。`unr` でない値を2か所で使うと、Perceus が `dup` するためである (`let (a, b) = (Some [], Some [])` を `Option (List FileIn)` で書く形)。`unr` でない出現は、作った `con` の表に入れない。入れると、同じ形の `unr` の出現が `lin` の `con` を使い回し、その `con` に `dup` が要るためである
 - 決定木は、`con`で作った変数`v`の引数を直接読むことがある。`v`の印が`unr`でないときは、`v`を使う所が、`v`を検査する式の1つだけのときに開く。開くとは、その`con`がどこでも死ぬということで、ほかの制御の道が`v`を使うと、Perceusが`lin`の引数を`dup`し、`lin`の`con`を`decref`するためである。使う所が1つかは、次の2つがどちらも成り立つかで決める。どちらかが成り立たなければ、`v`そのものを`switch`か`unpack`で分解する
@@ -144,7 +143,7 @@ translateは決定木の葉で、枝が受け取らない`unr`でない値を`dr
 |---|---|---|
 | handleの箇所の`evidence`の結果と、`prompt$`と`resume$`のフレーム自身のevidence (`ev`) | `lin` | 実行中のevidenceの持ち主は1つで、それを1回消費する ([LIR](lir.md)の「Kind の印」) |
 | 節のエントリのevidence、退いたevidence、`evv`、`unit`と`int`の一時変数(`prompt$`の`s`、つまり`yield_status`の`int`を含む) | `unr` | Perceusか基本操作が`dup`する、実行系の中で共有する入れ物である。操作の節は`Unr`の値しか捕まえない([エフェクトとhandler](effects.md)の「handler の意味」) |
-| 状態 (`ev_take_state`)、κ、`closure resume$`・`closure rewind$`・`closure mask$` で作る継続、handle の箇所の `x = apply body(())`、補助の関数 (`id$`、`compose$`、`prompt$`、`resume$`、`rewind$`、`mask$`) の `ret`、`x`、`k`、`r`、`v` (値) と `resume$` の `s` (状態) と戻り値 | `poly` | `FileIn` を持ちうる。in-place のエントリの状態は、translate がその状態の変数に付けた印を残す (`poly` より正確で、渡せる) |
+| 状態(`ev_take_state`)、κ、`closure resume$`・`closure rewind$state`・`closure mask$`で作る継続、handleの箇所の`x = apply body(())`、補助の関数(`id$`、`compose$`、`prompt$`、`resume$`、`rewind$state`、`mask$`)の`ret`、`x`、`k`、`r`、`v` (値)と`resume$state`の`s` (状態)と戻り値 | `poly` | `FileIn`を持ちうる。in-placeのエントリの状態は、translateがその状態の変数に付けた印を残す(`poly`より正確で、渡せる) |
 | ダミー (`prim dummy()`) | `poly` | 戻り値の印が `lin` の関数からも返す |
 | EPが作るクロージャ(`f$kN`、作り直す`compose$`、`yielding_entry`の`g`) | 捕まえた値の印の結び | `FileIn`を持つクロージャが`lin`になり、verifierがその`dup`を断れる |
 | `f$kN` と `f$jJ` の引数 | 元の関数の変数の表から写す | 同じ値である |
@@ -295,6 +294,9 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 
 - externの関数の引数のそろった呼び出しは、`extern`命令(`Rhs::Extern`)にする。externは、その場で実行して値を返す1階の命令で、emlのコードを呼び返さず、継続のフレームも積まない。ただし、`try_io`が捕まえる種類の誤りで失敗すると実行系が`io_failed`の節のエントリを呼び、`Panic`を起こす誤りで失敗するか`panic`を呼ぶと`panicked`の節のエントリを呼び、`exit`は中断を始める([ネイティブの実行系](native.md)の「externの失敗」)。`mask`は持たない。引数の所有権は、コンストラクタの呼び出しと同じく命令に移る。どのexternがあり、引数と結果のReprが何で、純粋かどうかは処理系の表(`eml_extern`)が決める。ユーザーのCの関数(`extern "C"`)の引数のそろった呼び出しも`extern`命令にする。その行はプログラムのCの関数の表の行である(上の「translate の配置」)。足りない引数での呼び出しと値としての参照は、stdのexternと同じく`$externN`で包む。`std.Par.par`だけは`extern`命令にせず、`par`の呼び出しにする(下の「`par`の呼び出し」)。
 - 文字のリテラルは、式では `Int` の定数 (`Atom::Int`)、パターンでは `Int` の case (`CasePattern::Int`) にする。値はスカラー値のコードポイントで、`Char` は `Int` と同じ `int` の Repr を持つので ([LIR](lir.md) の「値の表現」)、リテラルの `switch` も `Int` と同じになる。`Byte` のリテラルも、値 (0 から 255) を `Int` の定数と case にする。元の型は instance の名前に残る。
+- `apply`の引数の並びは、呼ばれる値の形だけで決める。translateは、呼ばれる値の型の矢印に引数をそろえる。後のパスは、その`apply`をそのまま残すか、呼び出し先の引数の数と比べる`known::apply_known`で書き換える。EPが書く`apply`の並びは決まっていて、handlerが状態を持つかによらない。handleの本体は`body(())`、節は`c(k, st)` (`never`の操作では`c(st)`)、`return`の節は`ret(x, st)`、継続の関数は`κ(v)`で呼ぶ。状態のないhandlerの節と`return`の節も、最後の引数で`()`を受けるためである
+- `k`として渡す関数の値は、`k`の型の、handleの結果の型までの矢印と同じ数の引数を取る。状態がなければ1個、あれば2個である。関数の値のReprは引数の数を表さないので、verifierはこの数の違いを見つけられない。EP (`resume$`か`resume$state`の閉包)と`optimize` (継続の関数`<f{H}>$h<N>`とその閉包)は、この数を`handle`の`init`の有無から決める。`init`があるのは`k`の型が状態の矢印を持つときだけなので、数は型と合う。translateは、ソースの`handle`を変換する所でこの対応をデバッグビルドで確かめ、後のパスは`init`の有無を変えない
+- 状態の有無から決めてよいのは、EPの補助の関数の組、`k`の末尾の再開の引数の読み方 (`tail::tail_resumption`)、パスが自分で作る複製が状態の引数と結果を持つか、の3つだけである
 - 表面の構文には `perform` はない。HIR から Core IR への変換で、操作の呼び出しを `perform` 命令に変える。
 - クロージャは「関数 + すでに渡された先頭の引数の並び」で表す。ラムダは、捕まえた変数を先頭の引数に持つ関数に持ち上げる。ラムダの捕獲と部分適用は、どちらもこの形のクロージャになる。
 - 関数値の呼び出しは、実行時に引数の個数を比べる eval/apply 方式で行う。個数が揃えば呼び、足りなければ引数を足した新しいクロージャを作り、余れば先頭の分で呼んだ結果に残りを適用する。呼ぶ相手が分かっている呼び出しは、変換の時点で同じ場合分けをする。
@@ -339,12 +341,12 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
   - 融合した`let x = S`の`x`は、ガードか本体で`x`を使う腕ごとに、根の出現に結んだ名前になる。決定木はそれをパターンの名前と同じに扱い、ガードの引数も葉の値も、結んだ出現から作る。そうした腕のラベルは、パターンの変数の後に`x`を受ける
   - ガードの引数は、呼び出しの後も外のフレームが持ち続ける。ガードの後の腕の本体や、下の腕の戻らない呼び出しの暗黙の後始末 (下の「戻らない呼び出しの前の `drop`」) が、ガードで使った`Unr`の局所変数を名指すことがあるためである。そうした使いがあれば、Perceusが呼び出しの前に`dup`する
   - 節点では、決定木の道の上の印が`unr`でない値を開く。道は、今のブロックに来るまでに`switch`の場合と`unpack`で分けた値と、その構築子と欄の変数の並びである。欄を持たない場合と、印が`unr`の値は道に入れない。`unr`の値は2つの列に現れて、1本の道で2度分けられることがある(`match (xs, xs)`)。節点の下の2つの部分木で開いた値を名指すのは、葉の`drop`だけである(上の「決定木の葉の`drop`」)。葉の引数と値全体の別名は、開いた値を欄から`con`で組み直して受け取る。組み直す`con`の構築子は道の構築子で、ReprとKindの印は開いた変数のものである。ある葉が持ち主を`drop`し、別の葉がその欄を受け取るときは、持ち主と欄がガードの呼び出しをまたいで一緒に生きる。Perceusは持ち主だけを所有にし、欄を借りたままにするので、`unr`でない欄は`dup`されない([LIR](lir.md)の「所有を取る時点」)。`unr`の値は開かずにそのまま使う。決定木の列の出現は置き換えなくてよい。分けた値の列は、欄の列に置き換わっているか、消えているためである
-  - 生の`multi`の継続をガードが使うときは、持ち上げたローカル関数の引数に渡すときと同じく、生の継続を`$guardN`に渡す。その節は、下の「ローカル関数の持ち上げ」と同じ理由で、その場で動かない
+  - `multi`の操作の節の`k`をガードが使うときは、ほかの変数と同じく`$guardN`の引数に渡す。その節は、下の「ローカル関数の持ち上げ」と同じ理由で、その場で動かない
   - 決定木の大きさ: 1列にn個の腕があり、最初の構築子の行より下にガードを持つワイルドカードの行がw個あるとき、節点の数はO(n + C·w)である (Cは場合の数)。そうした行は`switch`のどの場合の部分行列にも残るためである。ガードが構築子かリテラルの行にだけあるならO(n)、ガードを持つワイルドカードの行がg個続く鎖の節点の数はO(g)である
 - `let`、ラムダの引数、等式の引数のパターンも、同じ決定木で分解する。葉が1つなら今のブロックに `unpack` を並べ、続きもそのブロックで変換する。葉が複数なら、葉から続きのブロックへ `jump` し、束縛した変数をその引数にする。
 - 頭のコンストラクタかリテラルが変換の時点で分かっている値(コンストラクタの適用、タプルのリテラル、タグと`Int`の定数、同じ関数の中で`let x = con ..`で束縛した変数)を調べるときは、`switch`を出さずにその場でcaseを選ぶ。印が`unr`でない`con`の変数をこの値として扱う条件は、上の「translate が決める印」にある。
 - `match`、分解する `let`、条件の scrutinee が分岐 (`if`、`match`、それで終わるブロック) なら、分岐の各枝の終わりの値を `match` に直接渡す (case-of-case)。`let x = <分岐>` の直後の本体が `match x` である形も含める。枝の終わりの値で1つの枝に決まれば、コンストラクタを作らずにその枝へ `jump` し、決まらない枝の終わりの値だけを合流させて `switch` する。束縛と `match` の間に文がある形と、呼び出しの結果は扱わない。
-- 関数の末尾の呼び出しは末尾呼び出しにし、呼び出し元のフレームを積まない。末尾の位置の呼び出しの定義と保証は [LIR](lir.md) の「末尾の位置の呼び出し」にあり、末尾呼び出し (`tail`) は LIR の縮約だけが作る。translate は、値を返すだけの合流のブロック (文がなく、`return p` だけを持ち、引数が `p` だけ) へ向かう `jump` を `return` に置き換え、`let x = <呼び出し>` と `return x` を残す。translate の出力では `jump` の実引数と行き先の引数の Repr が同じなので、この転送は Repr に関わらない。印の受け渡しは推移的でないので、実引数が定数か、実引数の印が行き先の引数の印と同じときだけ転送する。葉、枝の終わり、合流の両側の印は同じ型から決まるので、translate の出力では転送は変わらない。対象の呼び出しは、直接の呼び出し、`mask` で分けた `apply` の最後の部分、余った引数を渡す呼び出し、`handle`、`perform`、`resume`、引数のないトップレベルの値である。EP の後は、`clause` も対象になる。
+- 関数の末尾の呼び出しは末尾呼び出しにし、呼び出し元のフレームを積まない。末尾の位置の呼び出しの定義と保証は[LIR](lir.md)の「末尾の位置の呼び出し」にあり、末尾呼び出し(`tail`)はLIRの縮約だけが作る。translateは、値を返すだけの合流のブロック(文がなく、`return p`だけを持ち、引数が`p`だけ)へ向かう`jump`を`return`に置き換え、`let x = <呼び出し>`と`return x`を残す。translateの出力では`jump`の実引数と行き先の引数のReprが同じなので、この転送はReprに関わらない。印の受け渡しは推移的でないので、実引数が定数か、実引数の印が行き先の引数の印と同じときだけ転送する。葉、枝の終わり、合流の両側の印は同じ型から決まるので、translateの出力では転送は変わらない。対象の呼び出しは、直接の呼び出し、`mask`で分けた`apply`の最後の部分、余った引数を渡す呼び出し、`handle`、`perform`、引数のないトップレベルの値である。EPの後は、`clause`も対象になる。
 - 関数のコードは instance ごとに変換する (単相化)。instance は、定義された関数、型引数の列、row のビットの組で、この組を instance の鍵と呼ぶ。型引数は型の表の `TypeId` で、シグネチャの型変数の順 (`generics.type_vars` の順) に並ぶ。型変数を持たない関数の型引数は、空の列である。row のビットは、row 変数ごとに「yield しうる row が入ったか」を持つ (下の「row のビットと instance の鍵」)。変換は、エントリから届く instance だけを Core IR にする。標準ライブラリのうち使わない関数は Core IR に入らない。
   - 鍵は型そのものである。`List Int`と`List String`のようにReprが同じ型引数も、関数型のrowだけが違う型引数 (`Unit -> <e> Int`と`Unit -> <IO> Int`) も、別のinstanceになる。型クラスの証拠が型ごとに変わるためである。Reprが同じinstanceはまとめない ([ロードマップ](../future/roadmap.md)の「フロントエンドとパス」)
   - 本体の中の関数への参照 (呼び出しと、値としての参照の両方) は、型検査が参照ごとに記録した型引数を持つ。呼ぶ先の鍵は、この型引数に、参照を含む instance の代入をかけて作る。instance の代入 (`TypedProgram::substitution`) は、その instance の関数自身のシグネチャの型変数を instance の型引数に置き換え、宣言の Kind 変数 `Var(i)` を `TypedProgram::kind_values` が求めた値 (`Unr`、`Lin`、`Poly`) に置き換え、handler の節の操作ごとの型変数 `OpVar(名前, k)` をいつも `Flexible(k)` に置き換える ([型と Kind](types.md) の「instance での評価」)。row の末尾は変えない。その後、呼ぶ先の一様な位置 (次の項目) の型引数を、参照の型引数によらず `Flexible` にする。この `Flexible` の Kind は、関数なら `TypedProgram::uniform_kind` が呼ぶ先のスキームから決める (`Unr` に固定されていれば `Unr`、そうでなければ `Poly`)。導出とタプルの生成器の鍵では `Poly` である。残った `Flexible` (節の型変数から来たもの、型検査で最後まで決まらなかったもの) は、Kind を持ったまま鍵に入る。`Flexible` の Repr は `tobj` である。extern の関数、操作、コンストラクタへの参照は instance を作らない
@@ -360,12 +362,12 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
   - `@[`と`]`の間が64文字を超えるinstanceは、`@[…]`の代わりに、型引数の構造から計算する128ビットのハッシュを32桁の16進数で`@#`の後に書く(`ident@#3fa91c0d5e2b7a1094c6d8e01f7b523a`)。部分を共有する型の型引数で、名前が指数の長さになるのを防ぐためである。ハッシュは、表示と同じ情報(名前、矢印の線形性、row、Kind)を、型のDAGの節ごとに1回だけ計算する。rowのエフェクトの集合のハッシュは、集合ごとに1回だけ、エフェクトの名前を正規順に並べたものと、それぞれの個数から計算する。rowのハッシュは、集合のハッシュ、ラベルの型引数のハッシュ、末尾から作る。ラベルの型引数は、すべてのラベルの分を正規順に並べた1つの並びとして混ぜる。どの型引数がどのラベルのものかは、集合のハッシュに入る名前から決まる。エフェクトの型引数の数は、名前で決まるためである。`TypeId`にはよらない。debugビルドは、プログラムの中で名前が重ならないことを確かめる。ハッシュは、型引数を1通りに読み戻せるバイト列のSHA-256の、先頭の128ビットである。だから名前は、このハッシュが衝突しない限り、どのビルドでも型引数を1つに決める。1つのプログラムの中で衝突しても、instance、最適化の複製、包む関数(`$op$`など)は、どれも名前でなく鍵で引くので、1つの関数にまとまらない。同じ名前の2つの関数になり、どのビルドでも、実行の前に断る(読み込みなら`LoadError::Duplicate`。[LIR](lir.md)の「追記」)
   - 型変数を持たない関数の名前は、元の名前のままである。立ったビットのrow変数は、名前の後ろに`<e>`の形で書く (下の「rowのビットとinstanceの鍵」)。ラムダ、handleの本体と節、`var`の範囲と節、`$externN`、`$guardN`の名前は、instanceの名前を根にする (`twice@[Int]$lambda0`、下の「`var`の変換」)。ローカル関数の名前は`<instance の名前>$let$<ローカル関数の名前>`で、同じinstanceの中で名前が重なるときは、HIRの順で2つ目から`#2`、`#3`を付ける (`map@[Int, Int]$let$go`、`$let$go#2`。下の「ローカル関数の持ち上げ」)。エントリを呼ぶ関数の名前は、instanceの名前でなく元の名前から作る (`entry$first`)。`eml_lir::entry_function`は、この名前とREPLの入力の`entry$input$N`でプログラムのエントリの関数を見分ける ([LIR](lir.md)の「verifier」)。位置を持たない実行時エラー ([LIR](lir.md)の「実行時エラー」) は、instanceの名前を出す
   - instanceの本体は、本体の型 (式、局所変数、パターン、参照の型引数) にinstanceの代入をかけた型で変換する。代入をかけた後には型変数もKind変数も残らない (debugビルドで確かめる)。型変数を持たず、定数に畳まれない宣言自身のKind変数も持たない関数は、本体の型を写さずに型検査の表をそのまま使う。このとき本体の型に現れる変数は節の`OpVar`だけで、そのKindは定数である。写さない関数の本体にKind変数が残っていないことも、debugビルドで確かめる。トップレベルの関数の引数と`ret`のReprは、宣言の型に代入をかけた型から決める。メソッドの解決も、代入をかけた型引数から行う。ラムダ、ローカル関数、handleの本体、節は、外側のinstanceの型を使う。節の型変数は`Flexible`になるので、節の中のコードは一様なままである
-  - データの配置は、instanceによらずスキームから作る。データの配置まで型ごとに分けると、一様な位置を通るコードと配置が食い違うためである(上の「translate の配置」)。`$op$`、`$con$`、`$cont$`、`$cont$state`は、参照か`k`の型ごとのinstanceである(`$op$read@[Int]`、`$cont$state@[Int, Int, Int]`)。`$list$reverse`は、リストのリテラルの型の引数ごとのinstanceである(`$list$reverse@[Int]`)。`$list$reverse@[T]`の`T`は、リテラルの型`List T`の引数であり、要素の型からは取らない。名前が同じ関数のコードが同じになるようにするためである。型変数のないスキームでは名前に型引数を書かない
+  - データの配置は、instanceによらずスキームから作る。データの配置まで型ごとに分けると、一様な位置を通るコードと配置が食い違うためである(上の「translate の配置」)。`$op$`と`$con$`は、参照の型ごとのinstanceである(`$op$read@[Int]`)。`$list$reverse`は、リストのリテラルの型の引数ごとのinstanceである(`$list$reverse@[Int]`)。`$list$reverse@[T]`の`T`は、リテラルの型`List T`の引数であり、要素の型からは取らない。名前が同じ関数のコードが同じになるようにするためである。型変数のないスキームでは名前に型引数を書かない
 - テキストの形(下の「テキストの形」)は関数とエフェクトを名前で引くので、モジュールをまたいで名前が重なってはいけない。エントリ以外のモジュールでは、関数、操作を包む関数、コンストラクタを包む関数、エフェクトの表の名前に`モジュール名.`を付ける(`Report.Csv.parse`、`$con$Report.Csv.Row`)。標準ライブラリのモジュールもこの規則に含め、正式な名前を使う(`core.Prelude.not`、ラムダは`core.Prelude.>>$lambda0`)。エントリのモジュールの名前には付けない(`parse`、`$op$get`)。externの呼び出し(`extern <正式な名前>(…)`)は、正式な名前をそのまま使う(`extern std.FileIn.open`)。名前のあるパッケージのモジュールの正式な名前はパッケージの名前で始まるので、その関数の名前も`compiler.Base.Vec.len`、`$con$compiler.Base.Vec.Vec`の形になる([モジュールと名前解決](modules.md)の「パッケージ」)。モジュールの名前は鍵だけで決まるので、パッケージのモジュールの関数は、そのパッケージを根として検査しても依存として読んでも同じ名前を持つ。
 - 持ち上げた関数の番号 (`$lambdaN`、`$handleN`、`$externN`、`$guardN`のN) は、外側の関数の本体の中で、HIRの式のIDの順に振る。変換の順に依らないようにするためである。ローカル関数の定義のラムダは`$lambdaN`の番号を使わない。
 - 変換は、`main`を`()`で呼ぶエントリの関数を作る。等式に引数のない`main`は関数値を返すので、エントリの関数が返った値に`()`を適用する。エントリの宣言の型の最初の矢印のrowに`Async`があれば、この包みを根を待つ所で2つの関数に分ける。始めの関数`root$<名前>`は引数を取らず、エントリの値(等式に引数のない`main`では、それが返す関数値)を`std.Async.bottom@[T]`の閉包に包んで`root_start`に渡し、`root_start`が返す根の`Task`を返す(`root$main () = root_start (bottom main)`)。`Program.root`がこの関数を指す。エントリの関数`entry$<名前>`はその`Task`を1つの引数に受け、`root_result`で結果を取る(`entry$main t = <after> (root_result t)`)。REPLの入力も同じく`root$input$N`と`entry$input$N`に分ける(下の「REPL の入力」)。どちらのエンジンも始めの関数を先に呼び、その結果を持って、同じrunのうちにエントリの関数へ渡す([LIR](lir.md)の「エンジンの約束」、[標準ライブラリ](stdlib.md)の「`std.Async`」)。`entry$main`が引数を1つ取るのは`main`のrowに`Async`があるときだけで、それは`main`の型だけで決まる。名前が同じ関数は同じコードになるという規則([LIR](lir.md)の「追記」)は、そのまま成り立つ。エントリの関数が結果をどう扱うかは、どの形でも同じである。
-- `handle`、`perform`、`resume` は、translate の出力では呼び出しの一種である。表面の構文に `resume` はなく、`resume` は変換が作る Core IR の内部の命令 (`Call::Resume`) である。EP がどれも基本操作と普通の呼び出しに置き換える (下の「evidence passing」)。
-- 呼び出し(`Rhs::Call`の`Call::Direct`、`Call::Apply`、`Call::Resume`、`Call::Par`)は`mask`を持つ([エフェクトとhandler](effects.md)の「handler の意味」)。`mask`は、呼び出しの間に飛ばすhandlerを表す項目の並びである。項目(`eml_lir::MaskItem`)は、エフェクトの番号と、残す数nと、飛ばす数mを持つ。mは1以上である。項目はエフェクトの番号の真に昇順に並ぶので、同じエフェクトの項目は2つない。呼び出しが持つのは、プログラムの`mask`の表の番号(`Option<MaskRef>`)で、項目の並びは表が1度だけ持つ。n個のエフェクトを飛ばす呼び出しがn個並んでも、項目の数がnの2乗にならないようにするためである。`mask`のない呼び出しは`None`で、空の並びの`mask`は作らない。externのエフェクトは入れない。`Call::Handle`と`Call::Perform`は`mask`を持たない。LIRの呼び出しは`mask`を持たない。`handle`の本体の中の呼び出しは、持ち上げた本体の関数の中の呼び出しとして`mask`を持つ。
+- `handle`と`perform`は、translateの出力では呼び出しの一種である。EPがどちらも基本操作と普通の呼び出しに置き換える (下の「evidence passing」)。継続の再開に専用の命令はない。`k`は関数の値で、再開は`k`への`apply`である。
+- 呼び出し(`Rhs::Call`の`Call::Direct`、`Call::Apply`、`Call::Par`)は`mask`を持つ([エフェクトとhandler](effects.md)の「handler の意味」)。`mask`は、呼び出しの間に飛ばすhandlerを表す項目の並びである。項目(`eml_lir::MaskItem`)は、エフェクトの番号と、残す数nと、飛ばす数mを持つ。mは1以上である。項目はエフェクトの番号の真に昇順に並ぶので、同じエフェクトの項目は2つない。呼び出しが持つのは、プログラムの`mask`の表の番号(`Option<MaskRef>`)で、項目の並びは表が1度だけ持つ。n個のエフェクトを飛ばす呼び出しがn個並んでも、項目の数がnの2乗にならないようにするためである。`mask`のない呼び出しは`None`で、空の並びの`mask`は作らない。externのエフェクトは入れない。`Call::Handle`と`Call::Perform`は`mask`を持たない。LIRの呼び出しは`mask`を持たない。`handle`の本体の中の呼び出しは、持ち上げた本体の関数の中の呼び出しとして`mask`を持つ。
 - 変換は、型検査が呼び出しの矢印ごとに記録した`mask`の項目([型とKind](types.md)の「推論」)を、エフェクトの番号に写して昇順に並べ、Core IRの呼び出しに付ける。同じ`mask`を使う呼び出しがいくつあっても、並べて表に入れるのは本体ごとに1度である。本体に複数のinstanceがあっても同じである。型検査の項目は、ラベルの正規順に並ぶ。
   - 引数がそろう既知の関数の呼び出し (`Call::Direct`) は、最後の矢印の`mask`を使う。前の矢印は部分適用で、エフェクトを起こさないためである。同じ理由で、引数が足りずにクロージャを作るときは`mask`を付けない。extern、操作、コンストラクタの呼び出しには、型検査が`mask`を記録しない。
   - 余った引数を `Call::Apply` で渡すときは、矢印ごとの `mask` が変わる境目で `apply` を分ける。`mask` は1つの Core IR の呼び出し全体に効くので、違う `mask` の矢印を1つの `apply` にまとめると、片方の矢印に余計な `mask` が効くためである。yield しうる矢印の後でも分ける (下の「`apply` の印と分け方」)。
@@ -374,15 +376,13 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
 - 変換の段のverifierは、`mask`の表の項目を確かめ([LIR](lir.md)の「verifier」)、呼び出しの番号が表にあること(``unknown mask #1``)と、`mask`が`handle`、`perform`、`clause`に付いていないことを確かめる。EPの後の段は、呼び出しに`mask`が残っていれば誤りにする。
 - extern のエフェクト (`IO` と `Panic`) も、ほかのエフェクトと同じく Core IR のエフェクトの表に入る。番号は下の「IO の extern」にある。`mask` は extern のエフェクトを持たない。また verifier は、`extern` 命令の引数の数を表の行と比べる。引数と結果の Repr は、box の挿入の後の LIR の範囲の段と所有の段で比べる ([LIR](lir.md) の「extern の行」)。
 - handle の本体、操作の節、`return` の節は、ラムダと同じく、捕まえた変数を先頭の引数に持つ関数に持ち上げ、そのクロージャか関数の値を `handle` に渡す。本体の関数は `()` を受ける。節はエフェクトの操作の順に並べる。操作を値として使うときは、`perform` を呼ぶだけの関数 (`$op$…`) で包む。`$op$` も `$con$` と同じく参照の型ごとの instance である。
-- 変換は、節ごとに `k` の使い方を HIR で調べ、次の2つの形のどちらかにする。
-  - 直接の形: 節の本体のどこでも (入れ子のラムダや handle の本体の中を含む)、`k` の使用がすべて引数をそろえた直接の呼び出し (`k v`、状態ありなら `k v st`) か `drop k` なら、クロージャを作らない。その呼び出しを、生の継続への `Call::Resume` にする。生の継続をラムダや handle の本体が捕まえても、`Call::Resume` で再開できる。引数が余る呼び出し (`r` が関数型のときの `k v x`) は、`Call::Resume` の結果への `apply` を続ける。`mask` は、その呼び出しの最後の矢印の記録を付ける。持ち上げたローカル関数の引数に生の `k` を渡す呼び出しは、この形に当たらない。呼び出し先の `return` のブロックが `k` の末尾の `resume` で終わらないので、節はその場で動かない (下の「ローカル関数の持ち上げ」)。
-  - 包む形: `k` を関数の値として使う (渡す、しまう、部分適用する) なら、節のエントリで、生の継続を継続を包む関数のクロージャにし、それを `k` とする。`k` の呼び出しは普通の関数値の呼び出し (`Call::Apply`) になる。
-  - 形は名前ごとに決める。`as`やorパターンで1つの継続に名前がいくつも付くと、包む形の名前はそれぞれ、同じ生の継続を包むクロージャを持つ。直接の形の名前は、その生の継続を再開する。そのため、生の継続に結ぶ名前は、どれもHIRの継続の表 (`Body::continuations`) になければならない。表にない名前は普通の関数の値として`apply`され、生の継続をクロージャとして扱ってしまう。translateはhandleを変換するとき、節ごとに、継続のパターンが分解しないことと、それが結ぶ名前がすべて表にあることを確かめる。破れていれば内部の誤りで止まる。
-- 継続を包む関数は、状態のない handler 用の `$cont$` と、状態のある handler 用の `$cont$state` の2つで、使うときだけ `k` の型ごとにプログラムに1つずつ作る。名前の型引数は、再開の値と状態 (状態のある handler だけ) と結果の型である (`$cont$@[Int, Int]`)。`$cont$` は `k` と `v` を受けて `resume k(v, ())` を、`$cont$state` は `k`、`v`、`s` を受けて `resume k(v, s)` を、それぞれ末尾呼び出しする。
-- `resume` (`Call::Resume`) は、継続 `k`、再開の値、状態を持つ。状態のない handler の状態は `()` である。EP がこの `resume` を `apply` にし、handler への特殊化が節の写しの `apply` に写す (下の「handler の複製」)。どちらの `apply` も一様である ([LIR](lir.md) の「関数の ABI」)。
-- 包んだ `k` は、`once` なら1回しか使わないので、Perceus は `dup` / `decref` を付けず、クロージャも一意で、呼ぶと消費される。
-- 包んだ `k` を `drop` するとクロージャが解放され、それが継続を解放する。
-- パラメータ付き handler は脱糖しない。Core IR では、すべての handler を状態のある handler として扱い、状態のない handler は状態を `()` にする。`handle` はつねに状態の初期値を、`resume` はつねに次の状態を持つ。状態のない handler の `k v` は、直接の形なら `resume k(v, ())` に変換し、包む形なら `$cont$` を通って `resume k(v, ())` になる。この `()` は Core IR の中の決まりで、表面の構文では状態のない `k` は1引数の関数である ([エフェクトと handler](effects.md) の「パラメータ付き handler」)。節のクロージャはつねに状態を最後の引数で受け、`return` の節はつねに本体の値と状態を受ける。呼び出しの規約を1つにして、EP で状態の有無を場合分けしないためである。`return` の節はつねにある。省略した handler は、HIR が `| return x -> x` の節 (状態のある handler では、状態を `_` で捨てる `| return x _ -> x`) を合成するので、本体の値をそのまま返し、状態の引数は Perceus が捨てる (RC の対象の状態だけ decref する)。省略した節は状態を `_` で捨てるので、状態の型は `Unr` である ([式](expressions.md) の「パラメータ付き handler」)。
+- 節の継続`k`は、節から見える型の関数の値である。状態のないhandlerでは再開の値`v`を、状態つきのhandlerでは`v`と次の状態`s`を受ける。渡す、しまう、捕まえる、部分適用する、`drop`するといった使い方は、どの関数の値とも同じに変換する。`k`だけの呼び出しの規約がないので、どのパスも、ある`k`がどのhandlerの継続かを知らずに扱える
+  - 引数のそろった`k v`(状態つきなら`k v st`)は、1つの`apply k(v)`(`apply k(v, st)`)にする。状態つきの`k`の最初の矢印は何も起こさないので、そこで`apply`を分けない。`yields`の印と`mask`は、この呼び出しの最後の矢印のものである。引数が余る呼び出し(`r`が関数型のときの`k v x`)は、その結果への`apply`を続ける
+  - 節の`k`を呼ぶ式かどうかは、HIRの継続の表(`Body::continuations`)で引く。表は、継続のパターンが結ぶ名前ごとに`k`の引数の数を持つ。表にない名前で同じ値を呼んでも、ふつうの関数の値の呼び出しとして扱うだけで、意味は変わらない
+  - 末尾の再開とは、末尾の位置 ([LIR](lir.md)の「末尾の位置の呼び出し」) にある、`mask`のない`apply k(v)`(状態つきなら`apply k(v, s)`)のことである。`k`はその節の関数が継続を受ける引数で、`apply`の引数の数は`k`の引数の数とちょうど同じでなければならない。ほかの変数が持つ継続 (外側のhandlerの`k`など) への`apply`は、どれもふつうの呼び出しとして扱う。最適化とEPは、末尾の再開をこの形だけで見分ける(`tail::tail_resumption`)
+- `once`なら1回しか使わないので、Perceusは`dup` / `decref`を付けず、クロージャも一意で、呼ぶと消費される。
+- `k`を`drop`するとクロージャが解放され、それが継続を解放する。
+- パラメータ付きhandlerは脱糖しない。状態つきのhandlerの`handle`は状態の初期値`init`を持ち、状態のないhandlerの`handle`は`init`を持たない。節の関数はどのhandlerでも状態を最後の引数で受け、`return`の節の関数は本体の値と状態を受ける。状態のないhandlerでは、その引数に`()`を渡す。節の呼び出しの規約を1つにして、EPで状態の有無を場合分けする所を減らすためである。`k`の引数の数だけは、節から見える型のとおり状態の有無で違う ([エフェクトとhandler](effects.md)の「パラメータ付き handler」)。`return`の節はつねにある。省略したhandlerは、HIRが`| return x -> x`の節 (状態のあるhandlerでは、状態を`_`で捨てる`| return x _ -> x`) を合成するので、本体の値をそのまま返し、状態の引数はPerceusが捨てる (RCの対象の状態だけdecrefする)。省略した節は状態を`_`で捨てるので、状態の型は`Unr`である ([式](expressions.md)の「パラメータ付き handler」)。
 - メモリ管理は Perceus 方式の参照カウントである。`Lin` の値は2回以上消費されず、`dup` も受けない ([LIR](lir.md) の「値の表現」)。
 
 #### `par` の呼び出し
@@ -414,7 +414,7 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
   - 環境を作る`con`は、組の最初の関数を定義する式の位置を持つ。入口の`unpack`は、関数の本体の式の位置を持つ
 - 使用回数と持ち越しの検査と `closure_kinds`、debug ビルドの `check_captures` は、HIR の捕まえる変数を使う。入れ子のラムダがローカル関数 `go` を参照することは、`go` の1回の使用であり、`go` が捕まえた値の使用ではない。`go` の Kind はその捕まえた値の Kind 以上になるので、`go` を捕まえたラムダの Kind も同じく下から抑えられる。持ち上げの捕まえる変数を直接渡しても、所有の数え方は変わらない
 - `yields` の印は、ローカル関数の最後の矢印の row から、外側の instance の row のビットで決める。row が閉じたローカル関数 (呼び出しの包含を解いて閉じたものを含む。[型と Kind](types.md) の「呼び出しの包含を解く」) は、ラベルだけで決まる。末尾が開いたままのものは、ラムダと同じく外側の instance の row のビットで分類する
-- 生の`k`を持ち上げたローカル関数か`$guardN`の引数に渡す呼び出しと、生の`k`を環境に入れる`con`は、`runs_in_place`の形に当たらない。`runs_in_place`は、`return`で終わるブロックがどれも`k`の末尾の`resume`で終わり、`k`の使いがほかにないことを確かめるので、この呼び出しか`con`を含む節はその場で動かない
+- `k`を持ち上げたローカル関数か`$guardN`の引数に渡す呼び出しか、`k`を環境に入れる`con`を持つ節は、その場で動かない。その場で動く節は、`k`を末尾の再開だけに使う節だからである (下の「`perform` と節の3つの形」)
 - ローカル関数を値として使っても、ABI は変わらない。値の参照は、box の挿入が作る一様な変種 `<f>$uniform` を指す ([LIR](lir.md) の「関数の ABI」)
 - 自分への末尾呼び出しは、トップレベルの関数と同じく contract が `tail` にする
 
@@ -438,11 +438,11 @@ Perceus は、`unr` でない変数に `decref` を置く所がある。V1 と�
   | `Unr` の変数 | `get(unit) -> s`、`set(s) -> unit` |
   | 配列の変数 (`s` は `MutArray e` で、`obj lin`) | `take(unit) -> s`、`length(unit) -> int`、`read(int) -> e`、`write(int, e) -> unit` |
 
-- 節は HIR に元がないので、translate が直接組む。引数は HIR から持ち上げた節と同じく、操作の引数、`k`、状態の順である。`k` は `tobj lin` で、どの操作も1回だけ再開する。状態の引数は初期値の型 (instance の代入をかけた変数の型) の Repr と印を持ち、`return` の節の状態の引数と同じである。節の本体は `mask` のない末尾の `resume k(v, s)` で終わり、`k` をそこで1回だけ使う。状態を渡す形の特殊化が受け付ける、すぐに再開する節の形である (下の「handler の節の形」)
-  - `get` は `resume k(st, st)`、`set` は `resume k((), v)` である
-  - `take` は `let h = prim empty_mut_array()` の後に `resume k(st, h)` である。取り出した後の状態は確保しない不死の空の配列になる ([LIR](lir.md) の「基本操作」)
+- 節はHIRに元がないので、translateが直接組む。引数はHIRから持ち上げた節と同じく、操作の引数、`k`、状態の順である。`k`は`tobj lin`で、どの操作も1回だけ再開する。状態の引数は初期値の型(instanceの代入をかけた変数の型)のReprと印を持ち、`return`の節の状態の引数と同じである。節の本体は末尾の再開`apply k(v, s)`で終わり、`k`をそこで1回だけ使う。状態を渡す形の特殊化が受け付ける、すぐに再開する節の形である(下の「handler の節の形」)
+  - `get`は`apply k(st, st)`、`set`は`apply k((), v)`である
+  - `take`は`let h = prim empty_mut_array()`の後に`apply k(st, h)`である。取り出した後の状態は確保しない不死の空の配列になる([LIR](lir.md)の「基本操作」)
   - `length` と `read` は `std.MutArray.length` と `read` の行を、上の「組を返す extern」と同じ形で配列を借りて呼び、組を `unpack` で開いてから、値と配列で再開する。組は融合の既知のコンストラクタで消える
-  - `write` は `std.MutArray.write` の行で書き、`resume k((), st2)` である
+  - `write`は`std.MutArray.write`の行で書き、`apply k((), st2)`である
 - `return` の節は値と状態を受けて値を返す。`Unr` の変数は状態を捨てる。配列の変数は残った状態を `drop` してから返す
 - 変数を使う所は、どれも L の `perform` にする。型検査は変数の使いを閉じた row で含めるので、ほかの操作の `perform` と同じく `mask` を記録しない
   - `x` は、`Unr` の変数なら `get` を、配列の変数なら `take` を `perform` する。`x <- e` は、`e` を評価してから `set` を `perform` する
@@ -472,7 +472,7 @@ row は「yield しうるか」だけで単相化する。handler を使わな�
 - handle の本体はいつも立てる。本体の row は扱うエフェクトのラベルを含むので、多くの場合は yield しうる。扱うエフェクトのすべての操作が `never` のとき (`Fail.to_result` の handle など) は、そのラベルは yield しうるラベルでなく ([型と Kind](types.md) の「row の具体化の記録」)、本体の row が yield しないこともあるが、それでも立てる。印が保守的なだけで、本体に置いた yield の確かめは yield を見つけないので、意味は変わらない (この節の最後の項)。費用は、そうした本体の末尾でない呼び出しに残る確かめと、本体の中で設けた handler の節が印を写して `yields` になることだけである。印は本体の row の分類では決めない
 - 操作の節と `return` の節は、handle を含む関数の印と同じにする。節は handle の外側の row で動き、その row は handle を含む関数が動いている row である
 - `$guardN`は、ガードの節点を本体に持つ関数 (instance、ラムダ、ローカル関数、handleの本体、節、`var`の範囲) の印と同じにする。ガードはその関数のrowで動くためである
-- `$op$`は、その操作を呼ぶ形なので立てる。`$cont$`と`$cont$state`は、どの文脈からも呼ばれる補助の関数なので立てる。`$con$`、導出とタプルの生成器が作る関数、`tag$`、表示関数、`$externN`、`$list$reverse`は立てない。`$externN`は行が`Effectful`でも立てない。`Effectful`のexternの呼び出しはyieldの地点でないためである (下の「IO の extern」)
+- `$op$`は、その操作を呼ぶ形なので立てる。`$con$`、導出とタプルの生成器が作る関数、`tag$`、表示関数、`$externN`、`$list$reverse`は立てない。`$externN`は行が`Effectful`でも立てない。`Effectful`のexternの呼び出しはyieldの地点でないためである(下の「IO の extern」)
 - `optimize` は、書き換えた後のプログラムで印を付け直す (下の「最適化」の「`yields` の付け直し」)
 - EP が作る関数の印は、下の「evidence passing」の各項目で決まる
 - `evv` を関数の引数でなく実行の文脈に持つので ([LIR](lir.md) の「実行の文脈」)、yield しうる関数とそうでない関数の呼び出しの規約は同じである。そのため、印が保守的でも規約は食い違わない
@@ -482,7 +482,7 @@ row は「yield しうるか」だけで単相化する。handler を使わな�
 - translate は、`mask` の変わる境目で余った引数を渡す `apply` を分けるのに加えて、yield しうる矢印の後でも `apply` を分ける。実行時の `apply` は、呼ばれる関数の引数の数で引数を分けて順に呼ぶ (eval/apply) ので、1つの `apply` の途中の矢印で yield すると、残りの引数を渡す処理が継続に入らないためである。分けた後の1つの `apply` の中では、最後の矢印のほかは yield しない
 - `Call::Apply` は `yields` の印を持ち、translate は、その `apply` が受け持つ矢印のどれかが yield しうるなら立てる。分け方から、これは最後の矢印が yield しうるときである
 - テキストの形では`yields apply c.0(x.1)`と書く。`mask`があれば`mask #0 yields apply …`の順にする
-- `Call::Resume` から EP が作る `apply` の印は、その命令を含む関数の印と同じにする。`k` の最後の矢印の row は handle の外側の row である。生の継続をラムダや handle の本体が捕まえて再開する形でも、それを含む関数の row は `k` の row を含まなければならないので、この印は安全側である
+- `var`の節が`k`を再開する`apply`の印は、その節の関数の印と同じにする。この節はHIRに元がなく、矢印の記録を持たないためである
 
 ### メソッドの解決
 
@@ -598,8 +598,8 @@ V2 は、`lin` の値を `unr` の受け手に渡すことだけを拒む。`unr
 - translateが作る関数は、根のスコープだけを持つ表を持つ。根のソースは次のとおりである。ソースは値で表に入るので、同じ関数のinstanceは1つのソースを指す
   - トップレベルの関数のinstanceは`function`のソースを持つ。名前はinstanceの名前が始まる修飾された名前で、型引数を含まない (`map@[Int, Int]`なら`map`)。範囲は、本体の式とパターンをすべて含むいちばん小さい範囲である
   - 本体から持ち上げる関数は、ローカル関数が`local` (その名前を持つ)、ラムダが`lambda`、handleの本体が`handle`、操作の節が`clause` (`<エフェクト>.<操作>`を持つ)、`return`の節が`return`、`match`の腕のガードが`guard`のソースを持つ。名前は外側のトップレベルの関数の名前である。範囲は、ローカル関数を定義するラムダ、ラムダ、handleの本体の式、節、ガードの式のそれぞれの範囲である
-  - translateが組み立てるほかの関数 (`var`の範囲、`$op$`、`$con$`、`$cont$`、`$cont$state`、`$externN`、`var`の節、導出とタプルの生成器、`tag$`、表示関数、`$list$reverse`、`entry$<名前>`、`root$<名前>`) は、関数と同じ名前の`generated`のソースを持ち、範囲を持たない
-- ソースの`std`は、ソースのもとの宣言が標準ライブラリのモジュールにあるときに真になる。読み込みが記録したモジュールの出どころで決め、パスでは決めない。持ち上げる関数、`$externN`、`var`の範囲と節では外側のトップレベルの関数の宣言、`$op$`と`$con$`では操作とコンストラクタの宣言、導出した関数ではinstanceの宣言、表示関数では表示する型の宣言を見る。タプルの生成器、タプルの表示関数、`$list$reverse`では`core.Prelude`を見る。`$cont$`、`$cont$state`、`entry$<名前>`、`root$<名前>`はもとの宣言を持たないので偽である
+  - translateが組み立てるほかの関数(`var`の範囲、`$op$`、`$con$`、`$externN`、`var`の節、導出とタプルの生成器、`tag$`、表示関数、`$list$reverse`、`entry$<名前>`、`root$<名前>`)は、関数と同じ名前の`generated`のソースを持ち、範囲を持たない
+- ソースの`std`は、ソースのもとの宣言が標準ライブラリのモジュールにあるときに真になる。読み込みが記録したモジュールの出どころで決め、パスでは決めない。持ち上げる関数、`$externN`、`var`の範囲と節では外側のトップレベルの関数の宣言、`$op$`と`$con$`では操作とコンストラクタの宣言、導出した関数ではinstanceの宣言、表示関数では表示する型の宣言を見る。タプルの生成器、タプルの表示関数、`$list$reverse`では`core.Prelude`を見る。`entry$<名前>`、`root$<名前>`はもとの宣言を持たないので偽である
 - 根のソースが範囲を持つ関数では、どの文と終端も根のスコープで位置を持つ。translateの直後に`verify_placed`がこれを確かめる。パスが新しく作る文は位置を持たないことがあり、位置を書かないテキストを読み直したIRも位置を持たないので、`verify_translated`はこれを確かめない
 - translateは、式とパターンを変換し始めるときにその先頭の位置を今の位置にし、変換し終えたら前の位置に戻す。`match`の決定木の比較と`switch`、`if`の`switch`のように、式が自分のために作る文と終端は、その式の位置を持つ。ガードの節点の`$guardN`の呼び出しと、その結果の`switch`は、ガードの式の位置を持つ。節点が引数に作る値と、開いた値を組み直す`con`は、`match`の式の位置を持つ。値を渡す`jump`と`return`は、値を渡す式の位置を持つ。分解する`let`と引数の決定木は、パターンの位置を持つ。`k`を包む閉包のように本体より前に作る文は、本体の式の位置を持つ
 - 位置には、今の式の位置と違うものが3つある
@@ -629,8 +629,8 @@ REPLの入力から作る関数`input$N` (Nは入力の番号) は、`()`を1つ
 - 変換の段の verifier は、translate が出す基本操作として `root_get` と `root_set` と、`var` の節の `empty_mut_array` だけを受ける (下の「verifier」)
 - セッションの item は、種類 (型、コンストラクタ、エフェクト、操作、クラス、メソッド、instance、関数) によらず中段の名前を持つ。前の入力が同じ名前の item を (名前空間によらず) 定義していなければ名前そのもの、定義していれば定義した入力の番号を付けた `名前#N` である。前の入力は変わらないので、前のバージョンの名前は後の入力で変わらない。名前空間の違う同じ名前の item (型とそのコンストラクタ) は IR の別の表に入るので重ならない。エフェクトの名前、`$op$E.op`、`$con$A`、配置の名前も中段の名前から作る。セッションのモジュールの名前 (`<input N>`) は接頭辞にしない
 - `#`を含む関数の名前は、テキストの形では空白を含む名前と同じく引用符で囲む([LIR](lir.md)の「字句」)。エフェクトと配置の名前は、`#`を含んでも1つの語として読めるので囲まない
-- `$op$`、`$con$`、`$cont$`、`$cont$state`は複数の定義が値として使う`internal`の関数である。どれも値と部分適用でだけ使われ、直接は呼ばれない。ABIは名前の型引数で決まる。`optimize`もこれらを直接呼ばない。引数のそろった`apply`は包んでいる命令に戻すか`apply`のまま残し、これらを複製しない(下の「最適化」の「包む関数」)。どのプログラムでも同じコードになるので、REPLの追記と食い違わない。直接は呼ばれないことを、テストで固定する
-- `optimize` の複製の名前は、呼び出し先の instance の名前と、閉包の関数の名前と捕獲の数から作る (下の「最適化」の「鍵と名前」)。前の入力の高階関数に後の入力のラムダを渡すと、後の入力の関数の名前を含む複製ができる。名前が同じ複製はどの入力でも同じコードになるので、追記の確かめを通る。handler の複製 `<f>{H=<ret>}`、継続の関数 `<f{H}>$h<N>`、節の写し `<g>{k}` の名前も、経路の関数と handle の節の関数の名前だけから決まる (下の「最適化」の「handler の複製」)
+- `$op$`と`$con$`は複数の定義が値として使う`internal`の関数である。どれも値と部分適用でだけ使われ、直接は呼ばれない。ABIは名前の型引数で決まる。`optimize`もこれらを直接呼ばない。引数のそろった`apply`は包んでいる命令に戻すか`apply`のまま残し、これらを複製しない(下の「最適化」の「包む関数」)。どのプログラムでも同じコードになるので、REPLの追記と食い違わない。直接は呼ばれないことを、テストで固定する
+- `optimize`の複製の名前は、呼び出し先のinstanceの名前と、閉包の関数の名前と捕獲の数から作る(下の「最適化」の「鍵と名前」)。前の入力の高階関数に後の入力のラムダを渡すと、後の入力の関数の名前を含む複製ができる。名前が同じ複製はどの入力でも同じコードになるので、追記の確かめを通る。handlerの複製`<f>{H=<ret>}`、継続の関数`<f{H}>$h<N>`、節の関数の複製`<g>{…}`の名前も、経路の関数とhandleの節の関数の名前だけから決まる(下の「最適化」の「handler の複製」と「節の関数の、継続についての複製」)
 - 構造で書く型を表示する入力のたびに、その入力の表示関数が実行のコードに増える。`entry$input$N`が入力ごとに増えるのと同じで、受け入れる
 
 ### テキストの形
@@ -638,11 +638,11 @@ REPLの入力から作る関数`input$N` (Nは入力の番号) は、`()`を1つ
 Core IRのテキストは`eml_core_ir::text::write`が書き、`eml_core_ir::text::read`が読む。字句、文法、読み戻しの規則と正規形は[LIR](lir.md)の「テキストの形」と同じで、ここにはその差分だけを書く。関数、配置、Cの表の順と、変数とスコープの番号は、LIRと同じくテキストの規則で決まる([LIR](lir.md)の「正規形」)。2つのIRに共通する命令は同じに書き、`to_lir`は表と番号を写すだけなので、EPの後のCore IRのテキストは、`to_lir`で写したLIRのテキストと同じ文字列になる(下の「Core IR から LIR への変換」)。
 
 - `dup`、`decref`、`release`、`box`、`unbox`、`tail`、`borrowed`はない。終端は`return`、`jump`、`switch`のどれかで、ブロックが終端なしに終わると読みの誤りになる(``expected a statement; a block ends with return, jump or switch``。テキストが終わったときは、その後に``, found the end of the text``が続く)。`borrowed`は``Core IR has no `borrowed` parameters``で断る
-- 右辺は、LIRの右辺から`box`と`unbox`を除き、`perform E.op(..)`、`perform never E.op(..)`、`resume k(v, s)`、`handle E(init, body) { 節 } return r`を足したものである
+- 右辺は、LIRの右辺から`box`と`unbox`を除き、`perform E.op(..)`、`perform never E.op(..)`、`handle E(init, body) { 節 } return r`を足したものである
 - `perform`は`perform <エフェクト名>.<操作名>(…)`と書く。エフェクトの名前は`.`を含みうるが、操作の名前は含まないので、読み手は最後の`.`でエフェクトの名前と操作の名前に分ける(`perform Report.Csv.Parse.next(t.1)`)。再開しない操作の`perform`には`never`を付ける。読み手は`never`を書いたとおりに読み、エフェクトの表と合うかはverifierが確かめる
-- `handle`は`handle Ask(s.0, b.1) { ask: c.2 } return r.3`と書く。括弧の中は、状態の初期値と本体の関数である。節は`操作の名前: 値`をエフェクトの操作の順に並べ、節がなければ`{}`と書く。`resume`は`resume k.1(v.2, s.3)`と書き、括弧の中は値と次の状態である。`resume ()(…)`は、呼ばれる値が`()`の`resume`である
-- `mask`は、LIRと同じくプログラムの宣言の`mask #0 = [State]`の行に書く([LIR](lir.md)の「テキストの形」と「正規形」)。呼び出しは、`let`の右辺の呼び出しの前に`mask #N`と書いて行を指す(`let t.2: tobj = mask #0 yields apply c.0(())`、`let t.3: tobj = mask #0 resume k.1(t.2, ())`、`let t.4: int = mask #1 call f(c.0)`、`let t.5: obj = mask #0 par (,) #0(f.1, g.2)`)。項目はエフェクトの番号の順に並べ、エフェクトの名前の後に、残す数nが0でなければ`@n`を、飛ばす数mが1でなければ`*m`を続けて書く(`[State]`はn = 0、m = 1、`[Yield@1*2]`はn = 1、m = 2)。定数`mask #N`も同じ行を指す(`prim evv_mask(mask #0, w.1)`)。表の外のエフェクトは`#N`で書く
-- 印の立った`apply`に`mask`があれば、`mask #0 yields apply …`の順に書く。`handle`、`perform`、`clause`の前の`mask`は読みの誤りである(`a mask is only on call, apply, resume and par`)
+- `handle`は`handle Ask(s.0, b.1) { ask: c.2 } return r.3`と書く。括弧の中は、状態の初期値と本体の関数である。状態のないhandlerでは本体の関数だけを書く(`handle Ask(b.1) { ask: c.2 } return r.3`)。節は`操作の名前: 値`をエフェクトの操作の順に並べ、節がなければ`{}`と書く
+- `mask`は、LIRと同じくプログラムの宣言の`mask #0 = [State]`の行に書く([LIR](lir.md)の「テキストの形」と「正規形」)。呼び出しは、`let`の右辺の呼び出しの前に`mask #N`と書いて行を指す(`let t.2: tobj = mask #0 yields apply c.0(())`、`let t.4: int = mask #1 call f(c.0)`、`let t.5: obj = mask #0 par (,) #0(f.1, g.2)`)。項目はエフェクトの番号の順に並べ、エフェクトの名前の後に、残す数nが0でなければ`@n`を、飛ばす数mが1でなければ`*m`を続けて書く(`[State]`はn = 0、m = 1、`[Yield@1*2]`はn = 1、m = 2)。定数`mask #N`も同じ行を指す(`prim evv_mask(mask #0, w.1)`)。表の外のエフェクトは`#N`で書く
+- 印の立った`apply`に`mask`があれば、`mask #0 yields apply …`の順に書く。`handle`、`perform`、`clause`の前の`mask`は読みの誤りである(`a mask is only on call, apply and par`)
 - 空の並びの行(`mask #0 = []`)と、項目の`@0`、`*1`、0で始まる数は、書き手が書かない綴りなので読みの誤りである(``write `A` for `A@0` ``、``write `A@1` for `A@1*1` ``)。`*0`は何も飛ばさない項目なので、これも誤りにする(``line 3: `A*0` skips no handler``)
 - 相手のIRにしかない命令の語は、ほかの知らない語と同じ形の誤りになる。Core IRでは``expected a statement, found `tail` ``、``expected a right-hand side, found `box` ``など、LIRでは``expected a right-hand side, found `perform` ``、``expected a right-hand side, found `mask` ``などである
 
@@ -654,11 +654,11 @@ Core IRのテキストは`eml_core_ir::text::write`が書き、`eml_core_ir::tex
 |---|---|---|
 | 変換 (`translate`) | 誤りのない型付き HIR | Core IR。基本操作と `clause` はない |
 | 最適化 (`optimize`) | translate の出力 | translate の出力と同じ段の Core IR。既知の閉包への `apply` を直接の呼び出しにし、既知の閉包を受ける関数と閉包を複製にし、本体が既知の `handle` を handler の複製の呼び出しにし、小さな関数を展開して、既知のコンストラクタを解き、既知の閉包をフィールドに持つ `con` を受ける関数を複製にしたもの (下の「最適化」) |
-| evidence passing (`evidence`) | `optimize` の出力 | `handle`、`perform`、`resume`、`mask` のない Core IR。基本操作、`clause`、EP が作る関数を含む |
+| evidence passing (`evidence`) | `optimize`の出力 | `handle`、`perform`、`mask`のないCore IR。基本操作、`clause`、EPが作る関数を含む |
 | LIR への変換 (`to_lir`) | EP の後の Core IR | 変換の直後の LIR (下の「Core IR から LIR への変換」) |
 
 - `eml_core_ir::Pass` は `Translate`、`Optimize`、`Evidence` の3つである。`core_until(input, Pass)` は、指定したパスの直後の Core IR で止める。`input` は `Input { hir, typed, entry, files }` で、どのエントリも同じものを受け取る。テストは各パスの直後の IR を見られる
-- 全体のエントリは`lower(input)`と`lower_until(input, eml_lir::Pass)`で、どちらもLIRを返す。translate、`optimize`、EP、`to_lir`、`eml_lir::passes_until`の順に呼ぶ。`lower`はreuseまで進んでから、最後にプログラムを正規形にする(`eml_lir::canonical`、[LIR](lir.md)の「正規形」)。`lower_until`は止めたパスの生の出力を返す。2つの層をつなぐ順番を知るのは、この2つの関数だけである
+- 全体のエントリは`lower(input)`と`lower_until(input, eml_lir::Pass)`で、どちらもLIRを返す。translate、`optimize`、EP、`to_lir`、`eml_lir::passes_until`の順に呼ぶ。`lower`はreuseまで進んでから、最後にプログラムを正規形にする(`eml_lir::canonical`、[LIR](lir.md)の「正規形」)。`lower_until`は止めたパスの生の出力を返す。`lower_from(core)`は、`core_until`が返すtranslateか`optimize`の出力から`lower`の残りを進める。`optimize`を通さないプログラムを動かして、通したものと比べるためである。2つの層をつなぐ順番を知るのは、この3つの関数だけである
 - verifierはデバッグビルドだけでかけ、誤りはパスの名前を付けて報告する。translateと`optimize`の後は変換の段を、EPの後はEPの段をかけ(下の「verifier」)、誤りを`internal error: invalid Core IR after {pass}: {error}`と報告する。`optimize`の後は、`mask`の項目の検査も続けてかける(下の「最適化」の「検査」)。`to_lir`の直後には別の検査を置かない。`to_lir`の出力はEPの段の検査を通ったIRを写しただけで、`passes_until`のエントリの検査がすぐに同じことを確かめるためである
 - どのパスの後でも、ブロックの列は構造の規則を満たす。パスの間で古くなる索引やキャッシュは IR に持たせない
 - 後のパスの置き場所: 呼び出しを作るか行き先を変えるパス (インライン化、evidence passing など) は、Core IR の上で translate と box の挿入の間に置く。Core IR は `tail`、`box`、`unbox` を持たないので、こうしたパスはそれらを出さない。box の挿入がプログラム全体の ABI と変換を1か所で決め、縮約が末尾呼び出しを作るためである
@@ -668,7 +668,7 @@ Core IRのテキストは`eml_core_ir::text::write`が書き、`eml_core_ir::tex
 
 `optimize` (`optimize/`) は、translate の出力を EP の前に書き換える。EP の前に置くのは、EP が見る `apply` と `yields` の印を先に減らすためと、handler への特殊化が `handle` と `perform` の残る段で動くためである。
 
-- 出力は translate の出力と同じ段の Core IR で、`handle`、`perform`、`resume`、`mask` を残す。基本操作、`clause`、`tail`、`box`、`unbox`、RC の命令は出さない (上の「パス」の後のパスの置き場所)
+- 出力はtranslateの出力と同じ段のCore IRで、`handle`、`perform`、`mask`を残す。基本操作、`clause`、`tail`、`box`、`unbox`、RCの命令は出さない(上の「パス」の後のパスの置き場所)
 - 既知の閉包への特殊化は、関数ごとの作業リストで動く。translate の関数を順に書き換え、途中で作った複製を後ろに足して、同じ規則で書き換える。複製は鍵ごとに1つなので、作業リストは止まる
 - 既知の閉包への特殊化 (`specialize`)、handlerへの特殊化 (`handlers`)、融合 (`fuse`) の順に動く。それぞれの後に`yields`の印を付け直し (下の「`yields` の付け直し」)、最後にエントリから届かない関数を落とす。始めの関数とランタイムが名前で呼ぶ関数はエントリと並べて根にし、何も呼ばなくても残す。残った関数は元の順のまま番号を振り直す。
 
@@ -693,9 +693,9 @@ Core IRのテキストは`eml_core_ir::text::write`が書き、`eml_core_ir::tex
 
 #### 包む関数
 
-translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) は、名前でなく形で見分ける。引数をそのままの順で1つの命令に渡し、結果を返すだけの `internal` の関数である。`internal` に限るのは、トップレベルの関数の呼び出しを命令に開くのがインライン化の受け持ちだからである。
+translateの包む関数(`$op$`、`$con$`)は、名前でなく形で見分ける。引数をそのままの順で1つの命令に渡し、結果を返すだけの`internal`の関数である。`internal`に限るのは、トップレベルの関数の呼び出しを命令に開くのがインライン化の受け持ちだからである。
 
-- 引数のそろった `apply` と直接の呼び出しを、包んでいる命令に戻す。`$op$E.op` は `perform E.op(引数…)` に、`$con$C` は `con C(引数…)` に、`$cont$` と `$cont$state` は捕獲の生の継続への `resume` にする
+- 引数のそろった`apply`と直接の呼び出しを、包んでいる命令に戻す。`$op$E.op`は`perform E.op(引数…)`に、`$con$C`は`con C(引数…)`にする
 - `mask` の付いた `$op$` への `apply` は書き換えない。`perform` は `mask` を持てないためである
 - 戻した命令は、もとの`apply`か呼び出しの出どころを持つ
 - 包む関数は直接呼ばない。複製の呼び出し先にもしない (上の「REPL の入力」)
@@ -734,8 +734,7 @@ translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) は、�
 
 - 特殊化する handle は、std の印でなく Core IR の形で見分ける。`Async` のスケジューラが、待っているタスクの `k` を返す形で書かれれば、同じ規則で特殊化できるようにするためである
 - 既知の閉包への特殊化と1回目の`yields`の付け直しの後に動き、そのあともう一度印を付け直してから、届かない関数を落とす。どの関数のhandleも、下の「入れ子の handler」の順で1度だけ決める。パスが作る関数はどれも、もう書き換わらないコードから作る。経路の関数のコードは変わらず、節は自分のhandleを決めた後で写すためである。そのコードは名前ごとに決まっているので、どのhandleを特殊化するかも、複製のコードも、handleを含む関数と、それが依る関数だけで決まる([LIR](lir.md)の「追記」)
-- 状態つきの handler は、`init` が `()` でない handler である。`from ()` の状態つきの handler は、状態のない handler と同じに扱う。状態の値が `()` なので、渡しても省いても同じである
-- そのため、`from ()` の handler の、`k` を値として使う節 (`Iter k`) は特殊化しない。translate はその節で `k` を `$cont$state` で包むが、状態のない handler として扱うと包む関数が `$cont$` でないので、下の条件の最後に当たる
+- 状態つきのhandlerは、`init`を持つhandlerである。`from ()`のhandlerも状態つきで、状態の値が`()`なだけである。節から見える`k`が状態を受けるので、`()`も省かずに渡す
 
 特殊化には2つの形がある。形は下の「handler の節の形」で決まるので、1つの handle はいつも1つの形になる。
 
@@ -744,7 +743,7 @@ translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) は、�
 
 経路の関数は、handle の本体から、`yields` の関数の直接の呼び出しをたどって届く関数である。末尾の経路の形では末尾の位置の呼び出しだけをたどり、状態を渡す形では末尾の位置かどうかによらずたどる。末尾の位置は、EP と box の挿入と縮約が使うのと同じ定義 (`tail.rs` の `tail_position_call`) で決める。
 
-- 状態を渡す形では、H に触れる関数への呼び出しだけをたどる。H に触れるとは、その関数か、直接の呼び出しでたどれる関数が、H 宛ての `perform`、`mask` の付いた呼び出し、`handle`、`resume`、`clause`、`yields` の `apply` のどれかを持つことである (`optimize/handlers/touch.rs`、直接の呼び出しについての最小の固定点)
+- 状態を渡す形では、Hに触れる関数への呼び出しだけをたどる。Hに触れるとは、その関数か、直接の呼び出しでたどれる関数が、H宛ての`perform`、`mask`の付いた呼び出し、`handle`、`clause`、`yields`の`apply`のどれかを持つことである(`optimize/handlers/touch.rs`、直接の呼び出しについての最小の固定点)
 - H に触れない関数は経路に入れず、複製の中でも呼び出しをそのまま残す。H の evidence を引かないので、H の handle を特殊化して evidence がなくなっても、そのまま動く。経路に入れると、H の `perform` に届かない関数も複製され、使わない状態を受け渡して組で返すことになる
 - 末尾の経路の形の経路は H に触れるかどうかによらずたどる
 
@@ -754,13 +753,12 @@ translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) は、�
 - 本体、節、`return`の節のどれかが、関数の値でも、このhandleだけが使う既知の閉包(上の「既知の閉包」)でもない。捕獲を複製の引数に開くので、閉包をほかの所でも使うと、`unr`でない捕獲を2か所で消費することになるためである
 - 節と`return`の節の捕獲の数の和が、上の「特殊化の上限」を超える。経路のどの呼び出しも、節の捕獲を並べるためである
 - エフェクトの操作がすべて `never` である (`std.Fail` と `IO`)。中断はすでに巻き戻しで安いためである
-- 経路の関数に、`mask`の付いた呼び出し、入れ子の`handle`、`resume`、`yields`の`apply` (末尾の位置かどうかによらない)がある。末尾の経路の形では、末尾の位置でない`yields`の関数の直接の呼び出しも当たる。yieldしうる操作を持つエフェクトの`perform`は、それを含む関数の印に必ず表れる([型とKind](types.md)の「row の具体化の記録」)。そのため、経路の外でHのevidenceが読まれないことは、この印で安全側に判断できる(下の「handler の特殊化で意味が変わらない理由」)
+- 経路の関数に、`mask`の付いた呼び出し、入れ子の`handle`、`yields`の`apply` (末尾の位置かどうかによらない)がある。末尾の経路の形では、末尾の位置でない`yields`の関数の直接の呼び出しも当たる。yieldしうる操作を持つエフェクトの`perform`は、それを含む関数の印に必ず表れる([型とKind](types.md)の「row の具体化の記録」)。そのため、経路の外でHのevidenceが読まれないことは、この印で安全側に判断できる(下の「handler の特殊化で意味が変わらない理由」)
 - 扱うエフェクトが `never` の操作を持ち、経路の関数が、`yields` でない関数のうち付け直す前の translate の印が立った関数を直接呼ぶ。付け直しは再開する操作の `perform` だけを yield の地点に数えるので、`never` の操作だけを起こす関数は印を失い、特殊化した後の `perform` が handler を見つけられなくなるためである。translate の印は名前ごとに決まるので、判断も名前ごとに決まる
 - 経路の関数の H 宛ての `perform` の引数が、節の関数の引数と同じ Repr でないか、印を受け渡せない。節の本体を展開すると、box の挿入が直す呼び出しの境目がないまま、違う Repr の値を使うことになるためである。展開するすぐに再開する節では、引数の印が節の引数の印を超えないことも求める (`unr` < `poly` < `lin`)。展開した本体は引数を何度も使いうるので、`unr` の引数の所に `poly` の値を置くと、`unr` でない値を写すことになる ([LIR](lir.md) の「Kind の印の検査」の V1)。それ以外の節には呼び出しで渡すので、印は受け渡せれば足りる
 - 状態つきの handler で、節の状態の引数の Repr と印が、`return` の節の状態の引数と違う。複製は受けた状態をそのまま節に渡すためである
 - 末尾の経路の形で、本体を展開しない節(下の「handler の節の形」)の`ret`のReprが`return`の節の`ret`と違うか、印を受け渡せない。節の結果が、そのまま複製の結果になるためである
-- 再開する操作の「それ以外の節」で、`k` が、`resume k(..)` の呼ばれる値、`k` を包む `closure $cont$(k)` か `closure $cont$state(k)` (handler の状態の有無と合う方)、`drop k` のほかに現れる。生の継続を入れ子の関数が捕獲する形は、その関数の中の `resume` も書き換えることになるので扱わない
-- 状態を渡す形で、経路の関数のH宛ての`perform`の結果の変数と、その操作の節の末尾の`resume k(v, s)`のvのReprが互換でないか、印を受け渡せない。状態つきのhandlerでは、sと`return`の節の状態の引数も同じく比べる。展開した節の`resume`は`perform`の後ろのブロックへの`jump`になり、`jump`の実引数にはboxの挿入が変換を入れないためである([LIR](lir.md)の「位置の規則」)。vが操作の引数なら、置き換える`perform`の実引数で比べる。`<g>{r}`(下の「handler の複製」)を呼ぶ操作でも、vとsを同じく比べる。この操作では、経路の`perform`の結果の変数のReprと印が、どれも同じであることも求める。1つの関数の結果を、どの`perform`も受けるためである。この条件に当たるhandlerは、経路がすべて末尾の呼び出しでも、末尾の経路の形に切り替えずにEPの道に残す。末尾の経路の形にすればこうしたhandlerも特殊化できるが、1つのhandlerに2つの形を持たないために特殊化しない([計測の基準](../implementation/benchmarks.md)の「状態を渡す形にしない handler」)
+- 状態を渡す形で、経路の関数のH宛ての`perform`の結果の変数と、その操作の節の末尾の再開で渡すvのReprが互換でないか、印を受け渡せない。状態つきのhandlerでは、sと`return`の節の状態の引数も同じく比べる。展開した節の末尾の再開は`perform`の後ろのブロックへの`jump`になり、`jump`の実引数にはboxの挿入が変換を入れないためである([LIR](lir.md)の「位置の規則」)。vが操作の引数なら、置き換える`perform`の実引数で比べる。`<g>{r}`(下の「handler の複製」)を呼ぶ操作でも、vとsを同じく比べる。この操作では、経路の`perform`の結果の変数のReprと印が、どれも同じであることも求める。1つの関数の結果を、どの`perform`も受けるためである。この条件に当たるhandlerは、経路がすべて末尾の呼び出しでも、末尾の経路の形に切り替えずにEPの道に残す。末尾の経路の形にすればこうしたhandlerも特殊化できるが、1つのhandlerに2つの形を持たないために特殊化しない([計測の基準](../implementation/benchmarks.md)の「状態を渡す形にしない handler」)
 
 #### 入れ子の handler
 
@@ -772,11 +770,11 @@ translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) は、�
 - 同じ成分の中では、判断の順を付けない。経路が同じ成分のhandleを含む関数に届くhandleは、その関数のhandleを同じ成分で特殊化しても、特殊化しないまま残る
 - 1つの成分の判断は、どれもその成分を書き換える前のコードと印で行う。これは安全である。立っていない印は立たない。handleを持つ成分のどの関数も、書き換える前はどのエフェクトにも触れる。後で失われる印は、handleのない関数を経路に入れたか、handleを断っただけである
 - 外側のhandlerは、内側のhandlerが作った複製の複製を作る。名前は接尾辞を重ねた`<f>{H=<r1>}{H=<r2>}`である(下の「handler の複製」)
-- パスが作る関数は、作った時点でもう変わらない。前の成分にある節gは、すでに決まっている。そのhandlerと同じ成分にある節gは、同じ段で書き換えてから`<g>{k}`を写す。節がすぐに再開するかは、書き換える前に判断したもののままである。節を地点ごとに写すか(下の「handler の節の形」)は、書き換えた後のgで決める。`<g>{k}`に残るhandleは条件を満たさないhandleで、そのまま残る
+- パスが作る関数は、作った時点でもう変わらない。前の成分にある節gは、すでに決まっている。そのhandlerと同じ成分にある節gは、同じ段で書き換えてから、下の複製`<g>{…}`を作るか、そのまま呼ぶ。節がすぐに再開するかは、書き換える前に判断したもののままである。節を地点ごとに写すか(下の「handler の節の形」)は、書き換えた後のgで決める。書き換えた後のgに残るhandleは条件を満たさないhandleで、そのまま残る
 - パスが作る関数は、作ったときに、本体に現れない変数と、どの文も終端も届かないスコープ(`origins::compact`)を表から除く。外側のhandlerはこの関数をまた写すので、消した文だけが使っていた項目を残すと、表が入れ子の段ごとに育つ
 - 作る複製`f{H}`の数は、handlerごとの経路の長さの和である。外側のhandlerは、経路にある内側の複製をどれもまた写すためである。外側のhandlerの複製に替わった途中の複製は、参照されないまま残る
-- パスが作る関数は、もとの関数のtranslateの印を受け継ぐ。`f{H}`、`f{H}$hN`、`f{H}$hjJ`はfの印を、`<g>{k}`と`<g>{k}{…}`と`<g>{r}`はgの印を受け継ぐ。上の条件のうち、translateの印を見る判断に使うためである
-- 複製の表((f、`return`の節の関数)から複製への表と、節の関数から写し`<g>{k}`への表と、節の関数から`<g>{r}`への表)は、どの成分にも共通である。同じ名前の関数は一度だけ作る
+- パスが作る関数は、もとの関数のtranslateの印を受け継ぐ。`f{H}`、`f{H}$hN`、`f{H}$hjJ`はfの印を、`<g>{…}`と`<g>{r}`はgの印を受け継ぐ。上の条件のうち、translateの印を見る判断に使うためである
+- 複製の表((f、`return`の節の関数)から複製への表と、節の関数から`<g>{r}`への表)は、どの成分にも共通である。同じ名前の関数は一度だけ作る
 - 経路に特殊化しないhandle(`try_panic`のような、`never`の操作だけのエフェクトのhandleなど)が残る外側のhandlerは、特殊化しない
 - パスに入るときのプログラムのどのhandleも1度だけ決めるので、パスは最後の成分の後で止まる
 
@@ -784,14 +782,14 @@ translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) は、�
 
 節の関数 g を、Core IR の形から次の2つに分ける。`fn` と `ctl` の書き方には依らない。
 
-- **すぐに再開する節**: 再開する操作の節で、本体に`handle`がなく、`return`で終わるブロックがどれも、末尾の位置の`mask`のない`resume k(v, s)`の結果を返し、`k`の出現がその`resume`だけである節。EPの「すぐに再開する節」(下の「`perform`と節の3つの形」)の4つ目の条件(本体にyieldの地点がない)は要らない。節はhandlerの外側でふつうの関数の一部として動き、本体のyieldはEPが扱うためである
-- **それ以外の節**: `k`を値として使う節(`Iter k`)、`k`を末尾でなく呼ぶ節、`k`を使わない節、`never`の操作の節、本体に`handle`を持つ節。節の写し`<g>{k}`(下の「handler の複製」)は、g自身のhandleを決めた後のgから作る(上の「入れ子の handler」)。前の成分にあり、handleをすべて特殊化したgはhandleを持たないので、ほかの節と同じく判断する
+- **すぐに再開する節**: 再開する操作の節で、本体に`handle`がなく、`return`で終わるブロックがどれも末尾の再開(上の「変換の規則」)の結果を返し、`k`の出現がその再開だけである節。EPの「すぐに再開する節」(下の「`perform`と節の3つの形」)の4つ目の条件(本体にyieldの地点がない)は要らない。節はhandlerの外側でふつうの関数の一部として動き、本体のyieldはEPが扱うためである
+- **それ以外の節**: `k`を値として使う節(`Iter k`)、`k`を末尾でなく呼ぶ節、`k`を使わない節、`never`の操作の節、本体に`handle`を持つ節。節の関数の複製(下の「節の関数の、継続についての複製」)は、g自身のhandleを決めた後のgから作る(上の「入れ子の handler」)。前の成分にあり、handleをすべて特殊化したgはhandleを持たないので、ほかの節と同じく判断する
 
 再開する操作の節は、次の条件で、本体を`perform`の地点ごとに写すか、どの地点からも1つの関数を呼ぶかに分ける。
 
-- 地点ごとに写すのは、本体に`handle`がなく、さらに、上の「特殊化の上限」が写すのを許す節である。写す所の数は、経路にあるその操作のH宛ての`perform`の数である。すぐに再開する節は本体を地点に展開し、それ以外の節は地点ごとの写し`<g>{k}{…}`にする
-- ほかの節は、どの地点からも1つの関数を呼ぶ。状態を渡す形では`<g>{r}`を呼ぶ。末尾の経路の形では、すぐに再開する節も含めて、継続の閉包を`<g>{k}`に渡す
-- `handle`を持つ節を写さないのは、写した所ごとにその`handle`が写り、節の関数がちょうど1つの`handle`に属するというEPの前提(`evidence/handlers.rs`の`entries`)に反するためである。`<g>{k}`は1つだけで、もとのgは使われなくなって消える
+- 地点ごとに写すのは、本体に`handle`がなく、さらに、上の「特殊化の上限」が写すのを許す節である。写す所の数は、経路にあるその操作のH宛ての`perform`の数である。すぐに再開する節は本体を地点に展開し、それ以外の節は地点の継続の関数について複製した`<g>{…}`にする
+- ほかの節は、どの地点からも1つの関数を呼ぶ。状態を渡す形では`<g>{r}`を呼ぶ。末尾の経路の形では、すぐに再開する節も含めて、継続の閉包を`k`としてgそのものに渡す
+- `handle`を持つ節を写さないのは、写した所ごとにその`handle`が写り、節の関数がちょうど1つの`handle`に属するというEPの前提(`evidence/handlers.rs`の`entries`)に反するためである。写さない節はどの地点もgそのものを呼ぶので、`handle`は写らない
 
 #### handler の複製
 
@@ -808,28 +806,26 @@ translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) は、�
 
 H 宛ての `perform E.op(a…)` は、どれもそこで複製を終える。後ろから順に書き換えるので、前の `perform` の続きを切り出すときには、その中の後ろの `perform` がすでに書き換えてある。
 
-- 再開する操作では、`perform` より後ろを継続の関数 `f{H}$hN` に切り出す。N は f の中の H 宛ての `perform` の、ブロックと文の順の通し番号である (0 から振る)。引数は、`perform` の後で生きている変数 (結果と状態を除き、番号の昇順)、再開の値 v、状態つきなら次の状態 s の順で、閉包として呼ばれるときは `$cont$` (`v` を受ける) と `$cont$state` (`v` と `s` を受ける) と同じ形である。`internal` にするかどうかは、下の `internal` の印の規則で決まる。`yields` の印は f の印を写し、後の付け直しで決まる。本体は `perform` の後ろのブロックの残りをエントリにし、そこから届くブロックを元の順に続ける。変数の表は、下の EP の「継続の関数」と同じく、本体に現れる変数だけに詰める。接尾辞を EP の `$kN` と分けるのは、`f{H}` がほかのエフェクトで yield すると、EP が `f{H}$kN` を作って名前が重なるためである
+- 再開する操作では、`perform`より後ろを継続の関数`f{H}$hN`に切り出す。Nはfの中のH宛ての`perform`の、ブロックと文の順の通し番号である(0から振る)。引数は、`perform`の後で生きている変数(結果と状態を除き、番号の昇順)、再開の値v、状態つきなら次の状態sの順で、閉包として呼ばれるときは、節から見える`k`と同じ引数を受ける。`internal`にするかどうかは、下の`internal`の印の規則で決まる。`yields`の印はfの印を写し、後の付け直しで決まる。本体は`perform`の後ろのブロックの残りをエントリにし、そこから届くブロックを元の順に続ける。変数の表は、下のEPの「継続の関数」と同じく、本体に現れる変数だけに詰める。接尾辞をEPの`$kN`と分けるのは、`f{H}`がほかのエフェクトでyieldすると、EPが`f{H}$kN`を作って名前が重なるためである
 - 合流のブロック: 継続の関数の本体は、f の合流のブロック J (入る辺が2本以上か、引数を持つブロック) の手前で止める。J への `jump` は、合流のブロックの関数 `f{H}$hjJ` を、`jump` の実引数、J のエントリで生きているほかの変数 (状態を除き、番号の昇順)、状態つきなら今の状態の順で末尾で呼ぶ形にする。`f{H}$hjJ` の本体は J とそこから届くブロックで、継続の関数と同じく次の合流のブロックで止まり、中の `perform` も同じ規則で書き換えてある。J は f でのブロックの番号である。`internal` にせず、`yields` の印は f の印を写す。EP の継続の関数が合流のブロックで `f$jJ` を呼ぶ (下の「継続の関数」) のと同じく、コードの大きさを `perform` の数に比例させるためである。合流のブロックを写すと、条件つきの `perform` が並ぶ形で、合流のブロックとその先がその前のどの継続の関数にも入り、大きさが `perform` の数の2乗で育つ。展開した節のブロックは合流のブロックにしない。1つの `perform` の地点からだけ届くので1つの続きにしか入らず、節が状態を使った後なので、状態を渡す形にも合わないためである。接尾辞を EP の `$jJ` と分ける理由は `$hN` と同じである
 - 生存: 複製のブロックを後ろから1回だけたどって求め、`perform` はたどる途中で書き換える。辺はすべて番号の大きいブロックへ向かうので、`perform` の後ろと合流のブロックの生存は、そこへ着いたときには書き換えた後のコードで決まっている。`perform` ごとに続きをたどり直すと、`perform` の数の2乗の手間になる
-- 地点ごとに写す、すぐに再開する節: 節の本体を`perform`の地点に展開する。節の変数は新しい変数にし、捕獲と操作の引数を置き換える。節のスコープの表は、上の「インライン化」と同じく、`perform`の出どころを親にして複製の表に継ぐ(`origins::graft`)。末尾の`resume`に代わる文と終端は、継いだ番号での`resume`の出どころを持つ。末尾の`resume k(v, s)`は`f{H}$hN(生きている変数…, v, s)`の末尾呼び出しにする(状態のないhandlerではsを省く)。状態がいつも関数の引数なので、ブロックの間で状態を持ち回らず、組も確保しない。展開した節の文は、H宛てとして書き換えない。節の中の`perform`は、もとの意味でもhandlerの外側で動くためである。gは再帰しないので、展開は止まる
+- 地点ごとに写す、すぐに再開する節: 節の本体を`perform`の地点に展開する。節の変数は新しい変数にし、捕獲と操作の引数を置き換える。節のスコープの表は、上の「インライン化」と同じく、`perform`の出どころを親にして複製の表に継ぐ(`origins::graft`)。末尾の再開に代わる文と終端は、継いだ番号での、その再開の出どころを持つ。末尾の再開`apply k(v, s)`は`f{H}$hN(生きている変数…, v, s)`の末尾呼び出しにする(状態のないhandlerではsを省く)。状態がいつも関数の引数なので、ブロックの間で状態を持ち回らず、組も確保しない。展開した節の文は、H宛てとして書き換えない。節の中の`perform`は、もとの意味でもhandlerの外側で動くためである。gは再帰しないので、展開は止まる
 - 定数の操作の引数: 展開した節の本体の `switch` が、引数を置き換えて定数 (`True`、引数のないコンストラクタ、整数) で分けるようになったら、合う case か `default` へのジャンプにする。定数で分ける `switch` は verifier が断るためである。飛ばした case のフィールドにも新しい変数を振り、辺の入らなくなったブロックは複製の最後に落とす
-- 展開しない節: 地点ごとに写す節では、節の写しをこの地点の継続の関数について複製した`<g>{k}{…}` (下の「節の写しの、継続についての複製」)を、節の捕獲、a…、生きている変数、今の状態で末尾で呼び、閉包は作らない。1つの関数を呼ぶ節では、`let k = closure f{H}$hN(生きている変数…)`を作り(捕獲がなければ関数の値`&f{H}$hN`)、gの写し`<g>{k}`を、節の捕獲、a…、k、今の状態で末尾で呼ぶ。閉包の印は、gの`k`の引数の印と捕獲の印の結びで、`once`の操作なら`lin`である。`multi`の継続の捕獲は、Kindが持ち越し規則([エフェクトとhandler](effects.md))で`Unr`に限られる。それでも、呼ぶ側の型やrowで決まる変数の印は`poly`なので、それを捕獲した閉包の印も`poly`になる。EPが作る継続と同じく、`poly`の閉包は、呼び出しで`unr`の`k`の引数に渡せる([LIR](lir.md)の「Kind の印の検査」のV2)。`multi`の操作の閉包が`lin`の値を捕獲すれば、印が`lin`になり、V2が拒む
+- 展開しない節: 地点ごとに写す節では、節の関数をこの地点の継続の関数について複製した`<g>{…}` (下の「節の関数の、継続についての複製」)を、節の捕獲、a…、生きている変数、今の状態で末尾で呼び、閉包は作らない。どの地点も1つの関数を呼ぶ節では、`let k = closure f{H}$hN(生きている変数…)`を作り(捕獲がなければ関数の値`&f{H}$hN`)、gそのものを、節の捕獲、a…、k、今の状態で末尾で呼ぶ。`k`はもともと関数の値なので、gのコードは変えない。閉包の印は、gの`k`の引数の印と捕獲の印の結びで、`once`の操作なら`lin`である。`multi`の継続の捕獲は、Kindが持ち越し規則([エフェクトとhandler](effects.md))で`Unr`に限られる。それでも、呼ぶ側の型やrowで決まる変数の印は`poly`なので、それを捕獲した閉包の印も`poly`になる。EPが作る継続と同じく、`poly`の閉包は、呼び出しで`unr`の`k`の引数に渡せる([LIR](lir.md)の「Kind の印の検査」のV2)。`multi`の操作の閉包が`lin`の値を捕獲すれば、印が`lin`になり、V2が拒む
 - `never` の操作: g を、節の捕獲、a…、今の状態で末尾で呼び、`perform` より後ろは捨てる。g は `k` を受けないので写さない
 - 展開しない節と`never`の操作の2つの形では、末尾の呼び出しにも閉包にも渡さない`unr`でない値(節と`return`の節の捕獲と、`perform`の後で生きていた変数)を、呼び出しの前に`drop`する。もとの意味でも、中断の巻き戻しと`prompt$`の`drop ret`が、そこで同じ値を捨てる。`unr`の値はPerceusが手放すが、`unr`でない値には`decref`を出せない([LIR](lir.md)の「Kind の印の検査」のV1)
 - 出どころ: 複製`f{H}`はfのスコープの表を写し、根のソースを保つ。handleの地点の呼び出しは、handleの出どころを持つ。経路の関数への末尾呼び出しを複製の呼び出しにした文は、もとの呼び出しの出どころを保つ。`return`の節の呼び出しと、その結果を返す`return`は、もとの`return`の出どころを持つ。`perform`で複製を終えるときの`drop`、閉包、節かその写しの末尾呼び出し、`return`は、その`perform`の出どころを持つ。継続の関数と合流のブロックの関数は、`f{H}`の表を写してから、本体の文と終端が届かないスコープを除く (`origins::compact`)。ほかの`perform`に展開した節のスコープには、切り出した本体の文が1つも届かないことがあるためである。合流のブロックの関数を呼んで本体を閉じる`let`と`return`は、置き換えた`jump`の出どころを持つ ([LIR](lir.md)の「出どころ」)
 
-節の写し `<g>{k}` は、`k` に生の継続でなく継続の関数の閉包を受ける g の写しである。
+特殊化したhandlerの節の関数gのABIは、次のとおりである。
 
--鍵はgだけで、名前は`<g>{k}`である。gはちょうど1つのhandleに属するので、状態の有無もgで決まる。80字を超えた名前はハッシュの形にする
-- `k` の引数は位置を変えず、Repr を `tobj` にして印を保つ。`k` を包む `closure $cont$(k)` と `closure $cont$state(k)` は消して、使う所を `k` そのものにする。継続の関数の閉包は包む関数と同じ引数を受けるので、包む必要がないためである
-- `resume k(v, s)` は、状態のない handler では `apply k(v)` に、状態つきでは `apply k(v, s)` にする。`apply` の `yields` の印は g の印にする。EP が `resume` から作る `apply` (上の「`apply` の印と分け方」) と同じである。`mask` はそのまま残す。この `apply` も、ほかの `apply` と同じく一様である。継続として渡す `f{H}$hN` は、生きている変数を捕獲として受け、その後の再開の値と状態と結果を一様にする (`split` は生きている変数の数)。値の参照が残らなければ、`optimize` の最後に `split` を外す (下の「直接だけ呼ばれる持ち上げた関数」)
-- `<g>{k}`はgのスコープの表を写す。書き換えた文は出どころを保つ
+- gの値の参照は`handle`に渡す`closure`だけなので、その`handle`を特殊化した後のgは直接呼ばれるだけになる。そこでgの`split`を外し、引数と結果を型どおりのReprで受け渡す ([LIR](lir.md)の「関数の ABI」)
+- gの中の`k`への`apply`は、ほかの`apply`と同じく一様である。`k`として渡す`f{H}$hN`は、生きている変数を捕獲として受け、その後の再開の値と状態と結果を一様にする(`split`は生きている変数の数)。値の参照が残らなければ、`optimize`の最後に`split`を外す(下の「直接だけ呼ばれる持ち上げた関数」)
 
 `internal` の印は次のとおりである。
 
-- 複製`f{H}`、合流のブロックの関数`f{H}$hjJ`、節の写し`<g>{k}`とその複製`<g>{k}{…}`、下の`<g>{r}`は、直接呼ばれるために生まれるので`internal`にしない
-- 継続の関数`f{H}$hN`は、`k`として節の写しに渡すもの(節の本体を展開しない形)だけを`internal`にする。すぐに再開する節を展開した所で末尾で呼ぶだけの継続の関数は`internal`にしない。どちらになるかは、その`perform`の操作の節を展開するかどうかで決まり、それは名前で決まる
-- handlerへの特殊化が作るほかの関数(`f{H}`、直接呼ぶ`f{H}$hN`、`f{H}$hjJ`、`<g>{k}`、`<g>{k}{…}`、`<g>{r}`)は、`split`を持たない。直接呼ばれるためである。値として参照されれば、boxの挿入が変種を作る。`internal`の印はABIを決めない([LIR](lir.md)の「関数の ABI」)。特殊化の後に直接呼ぶ`return`の節は`split`を持ったままなので、呼ぶ所にboxの挿入が変換を入れる。`return`の節は小さいのでふつうは展開され、変換は覗き穴で消える
+- 複製`f{H}`、合流のブロックの関数`f{H}$hjJ`、節の関数の複製`<g>{…}`、下の`<g>{r}`は、直接呼ばれるために生まれるので`internal`にしない
+- 継続の関数`f{H}$hN`は、`k`として節の関数か、その複製に渡すもの(節の本体を展開しない形)だけを`internal`にする。すぐに再開する節を展開した所で末尾で呼ぶだけの継続の関数は`internal`にしない。どちらになるかは、その`perform`の操作の節を展開するかどうかで決まり、それは名前で決まる
+- handlerへの特殊化が作るほかの関数(`f{H}`、直接呼ぶ`f{H}$hN`、`f{H}$hjJ`、`<g>{…}`、`<g>{r}`)は、`split`を持たない。直接呼ばれるためである。値として参照されれば、boxの挿入が変種を作る。`internal`の印はABIを決めない([LIR](lir.md)の「関数の ABI」)。特殊化の後に直接呼ぶ`return`の節は`split`を持ったままなので、呼ぶ所にboxの挿入が変換を入れる。`return`の節は小さいのでふつうは展開され、変換は覗き穴で消える
 
 状態を渡す形の複製`f{H}` (`optimize/handlers/passing.rs`)は、状態を変数で持ち回る1つの関数である。継続の関数と合流のブロックの関数は作らず、足す関数は複製と、地点ごとに写さない節の`<g>{r}`だけである。テキストの形に新しい書き方はない。
 
@@ -841,25 +837,25 @@ H 宛ての `perform E.op(a…)` は、どれもそこで複製を終える。�
 - タプルは配置`(,)`、`(,,)`、… の`con (,) #0(…)`で作る。構造体なら`con`は構造体の変数を束縛し、引数は形のフィールドのReprと比べる正確な位置になる。`return`の値が結果のReprと互換なだけで同じでなければ(`obj`の変数や`tobj`の位置の`()`)、値と状態を、並びのReprの引数を持つブロックへの`jump`で渡し、そこでタプルを作る。`jump`の実引数は互換の位置で、`obj`の値と`()`は`tobj`の引数に命令なしで渡るためである。translateがタプルに使う配置(フィールドはどれも`tobj`)と同じ形で、配置の表になければ、handlerの段がその成分の複製を作る前に、使う大きさの分を足す
 - f のブロックを順に写す。H 宛ての `perform` 1つごとに、その操作の節のエントリより後ろのブロックと、続きのブロック C を、`perform` のブロックの後ろに足す。どのブロックも番号の大きいブロックへ向かうので、前向きの辺だけの並び (R2) は保たれる。写す前に、元のブロックが新しい並びのどこから始まるかを決め、元の行き先はその位置に向け直す
 - 状態は今の値を持つ変数で持ち回る。エントリは受けた状態で始まる。元の `jump` の行き先のブロックには状態の引数を足し、どの `jump` も今の状態を渡す。`switch` の行き先は入る辺が1本で引数を持たないので (R3)、`switch` の地点の状態で始まる
-- 地点ごとに写す節の操作の`let r = perform E.op(a…)`: 節の本体を`perform`の地点に展開する。節の変数を新しい変数にすること、捕獲と操作の引数と状態を置き換えること、定数で分ける`switch`を畳むこと、節のスコープの表を`perform`の出どころの下に継ぐことは、末尾の経路の形と同じである。末尾の`resume k(v, s)`は`jump C(v, s)`にする(状態のないhandlerではsを省く)。Cはrと次の状態を引数で受け、`perform`の後ろの文と終端を続ける。コードは`perform`の数に比例して育つ
+- 地点ごとに写す節の操作の`let r = perform E.op(a…)`: 節の本体を`perform`の地点に展開する。節の変数を新しい変数にすること、捕獲と操作の引数と状態を置き換えること、定数で分ける`switch`を畳むこと、節のスコープの表を`perform`の出どころの下に継ぐことは、末尾の経路の形と同じである。末尾の再開`apply k(v, s)`は`jump C(v, s)`にする(状態のないhandlerではsを省く)。Cはrと次の状態を引数で受け、`perform`の後ろの文と終端を続ける。コードは`perform`の数に比例して育つ
 - 地点ごとに写さない節の操作の`let r = perform E.op(a…)`: `<g>{r}`を、節の捕獲、a…、今の状態(状態のないhandlerでは`()`)の順で呼び、結果を下の経路の関数の末尾でない呼び出しと同じ形で受ける。末尾の位置の`perform`でも同じである
-- `<g>{r}`は、gから`k`の引数を除き、末尾の`resume k(v, s)`を、vとsの並びの`return`に替えた関数である。鍵も名前もgだけで決まる。gはちょうど1つのhandleに属し、handleが経路と状態を決めるためである。元の並びは`perform`の結果で、上の複製の結果と同じく、Reprが`unit`なら空、ほかはその1つである。Reprと印は`perform`の結果の変数のものである。状態つきのhandlerは、それに状態を1つ足す。`return`の作り方は、下の`return a`と同じである。外側のhandlerは、`<g>{r}`をふつうの経路の関数として複製し、元の並びにはこの並びを使う
+- `<g>{r}`は、gから`k`の引数を除き、末尾の再開`apply k(v, s)`を、vとsの並びの`return`に替えた関数である。鍵も名前もgだけで決まる。gはちょうど1つのhandleに属し、handleが経路と状態を決めるためである。元の並びは`perform`の結果で、上の複製の結果と同じく、Reprが`unit`なら空、ほかはその1つである。Reprと印は`perform`の結果の変数のものである。状態つきのhandlerは、それに状態を1つ足す。`return`の作り方は、下の`return a`と同じである。外側のhandlerは、`<g>{r}`をふつうの経路の関数として複製し、元の並びにはこの並びを使う
 - 経路の関数gの末尾でない呼び出し`let r = call g(args…)`: `g{H}`を、args、操作の節の捕獲、今の状態の順で呼ぶ。結果は、元の並びをrのReprと印で受ける並びに替え、状態つきなら状態を足した並びで受ける。元の並びが1つならrのReprと印で、2つ以上ならrの形のフィールドのReprと印で受ける。rが構造体でなければ、フィールドのReprと印は元の並びのものを使う。印はどれもrの印との小さいほうにする。gが一様なinstanceなら、rのReprは元の並びのReprと違いうる。その違いは呼び出しの結果の変換で、boxの挿入が受け持つ([LIR](lir.md)の「box の挿入」)。受けたタプルを開く`unpack`のフィールドは正確な位置なので、そこでは直せない。状態のないhandlerでは結果がそのままrになる。状態つきでgの元の並びが空なら、結果を次の状態として受け、後ろのrの使いを`()`にする。元の並びが1つなら、受けたタプルを`unpack p (,) #0(r, s')`で開き、s'を次の状態にする。元の並びが2つ以上なら、受けたタプルを開いてs'を次の状態にし、残りの値でrのタプルを作り直す。rは、gの結果を開く内側のhandlerのコードがすぐ後ろで開くので、作り直したタプルは融合で消える(下の「既知のコンストラクタ」)
 - 経路の関数の末尾の呼び出し: 状態のない handler か、g の元の並びが f の元の並びと同じ (Repr と印の並びが等しい) なら、`g{H}` の末尾の呼び出しにする。違えば末尾でない呼び出しとして受け、下の `return` の規則で f の並びの結果にする。タプルの形は値の Repr と印で決まるので、大きさが同じでも並びが違えば結果の形が違うためである
 - `return a`: 状態のない handler では `return a` のままにする。状態つきで f の元の並びが空なら、今の状態を返し、a が `unr` でない変数なら先に `drop a` を置く。元の並びが1つなら `con (,) #0(a, 今の状態)` を返す。元の並びが2つ以上なら、a はそのタプルなので、開いてから今の状態を足したタプルを作って返す。タプルの変数の印は結果の印に要素の印を結んだものにする
 - handle の地点の `let x = handle …` は、本体の複製 `body{H}` を、本体の捕獲、`()`、操作の節の捕獲、状態つきなら init の順で呼び、結果を上の末尾でない呼び出しと同じく並びの形で開いてから、`return` の節を、その捕獲、本体の結果、最後の状態で呼ぶ。状態のない handler では結果をそのまま本体の結果にして、状態は `()` を渡す。本体の元の並びが空なら本体の結果を `()` にする。足す変数は、本体の `ret` と、`return` の節の状態の引数の Repr と印を写す。文が増えるので、関数ごとに後ろの地点から置き換える
-- 出どころ: 複製はfのスコープの表を写す。写した文と終端は出どころを保つ。展開した節の`resume`に代わる`jump C`は、`resume`の出どころを持つ。`<g>{r}`はgのスコープの表を写し、`resume`に代わる文と終端は`resume`の出どころを持つ。`<g>{r}`の呼び出しと、その結果を開く`unpack`は、`perform`の出どころを持つ。経路の関数の呼び出しに代わる呼び出しと、その結果を開く`unpack`と作り直すタプルは、もとの呼び出しの出どころを持つ。`return`に代わる`drop`、`unpack`、タプルの`con`、`return`、タプルを作るブロックへの`jump`とそのブロックの文と終端は、もとの`return`の出どころを持つ。handleの地点に置く文は、`return`の節の呼び出しも含めて、handleの出どころを持つ
+- 出どころ: 複製はfのスコープの表を写す。写した文と終端は出どころを保つ。展開した節の末尾の再開に代わる`jump C`は、その再開の出どころを持つ。`<g>{r}`はgのスコープの表を写し、末尾の再開に代わる文と終端はその再開の出どころを持つ。`<g>{r}`の呼び出しと、その結果を開く`unpack`は、`perform`の出どころを持つ。経路の関数の呼び出しに代わる呼び出しと、その結果を開く`unpack`と作り直すタプルは、もとの呼び出しの出どころを持つ。`return`に代わる`drop`、`unpack`、タプルの`con`、`return`、タプルを作るブロックへの`jump`とそのブロックの文と終端は、もとの`return`の出どころを持つ。handleの地点に置く文は、`return`の節の呼び出しも含めて、handleの出どころを持つ
 
-#### 節の写しの、継続についての複製
+#### 節の関数の、継続についての複製
 
-末尾の経路の形の複製で、節の写しに渡す継続は、いつも既知の閉包`closure f{H}$hN(生きている変数…)`である。そこで、節の写し`<g>{k}`を上の「複製」と同じ規則でその閉包についてさらに複製し、`k`への`apply`を継続の関数の直接の呼び出しにする。閉包を作らず、再開の値と状態を一様な位置に通さないためである。地点ごとに写してよい節(上の「handler の節の形」)だけに行い、ほかの節では`<g>{k}`に閉包を渡す。
+末尾の経路の形の複製で、節の関数gに渡す継続は、いつも既知の閉包`closure f{H}$hN(生きている変数…)`である。そこで、gを上の「複製」と同じ規則でその閉包について複製し、`k`への`apply`を継続の関数の直接の呼び出しにする。閉包を作らず、再開の値と状態を一様な位置に通さないためである。地点ごとに写してよい節(上の「handler の節の形」)だけに行い、ほかの節ではgそのものに閉包を渡す。
 
--名前は既知の閉包の複製と同じ書き方の`<g>{k}{<位置>=<f{H}$hN>/<捕獲の数>}`で、位置は`k`の引数の位置である。捕獲がなければ`/<捕獲の数>`を省く。80字を超えた名前は、上の「鍵と名前」と同じくハッシュの形にする。継続の関数は`perform`の地点ごとに1つなので、複製も地点ごとに1つで、その地点だけから呼ばれる。複製のコードはgと継続の関数の名前で決まる
+- 名前は既知の閉包の複製と同じ書き方の`<g>{<位置>=<f{H}$hN>/<捕獲の数>}`で、位置は`k`の引数の位置である。上と下の節で`<g>{…}`と書くのはこの複製のことである。捕獲がなければ`/<捕獲の数>`を省く。80字を超えた名前は、上の「鍵と名前」と同じくハッシュの形にする。継続の関数は`perform`の地点ごとに1つなので、複製も地点ごとに1つで、その地点だけから呼ばれる。複製のコードはgと継続の関数の名前で決まる
 - `k` の引数は、継続の関数の捕獲の位置の引数 (生きている変数) に開く。Repr と印は継続の関数の引数から写し、印は `k` の印を超えない
-- `k` への `apply` は、上の「既知の閉包」と同じ条件で書き換えられるとき、`call f{H}$hN(捕獲…, v, s)` にする (状態のない handler では s を省く)。`mask` はそのまま残す
+- `k`への`apply`は、上の「既知の閉包」と同じ条件で書き換えられるとき、同じ規則で`call f{H}$hN(捕獲…, v, s)`にする(状態のないhandlerではsを省く)。引数の足りない`apply`は閉包に、余る`apply`は呼び出しと残りの引数の`apply`になる。どれも引数の数を継続の関数の引数の数と比べて決めるので、gがほかのhandlerの継続を持っていても取り違えない。`mask`はそのまま残す
 - `drop k` は、`unr` でない捕獲の `drop` にする。閉包を捨てると捕獲を手放すのと同じで、`unr` の捕獲は Perceus が手放す
 - ほかの使う所 (`Iter k` のように値として使う所や、書き換えられない `apply`) では、その場で閉包を作り直す。`unr` でない `k` は経路ごとに1回しか使われないので、捕獲もそれぞれの経路で1回だけ使われる
-- 複製は`<g>{k}`のスコープの表を写す。`call`にした`apply`と、`drop`にした`drop k`は、もとの文の出どころを保つ。その場で作り直す閉包は、それを使う文か終端の出どころを持つ
+- 複製はgのスコープの表を写す。`call`にした`apply`と、`drop`にした`drop k`は、もとの文の出どころを保つ。その場で作り直す閉包は、それを使う文か終端の出どころを持つ
 
 #### handler の特殊化で意味が変わらない理由
 
@@ -892,7 +888,7 @@ handler への特殊化と2回目の `yields` の付け直しの後に、融合�
 #### インライン化
 
 - 展開する本体は、呼び出し先の書き換えた後のコードから写す。その中の呼び出しは、呼び出し先を書き換えたときに展開するかどうかを決めてあるので、呼ぶ側では展開し直さない。展開する本体はどれも `INLINE_LIMIT` 以下なので、最初の走査で関数が育つ分は、その関数の直接の呼び出しの数に比例する。呼び出しの連なりが深くても、深さの積では育たない。元のコードから写して呼ぶ側ごとに展開し直すと、展開の深さの打ち切りがプログラムによって違う所で効き、コードが深さの指数で育つ
-- 展開してよい関数は、直接の呼び出しの関係で再帰せず(2つ以上の関数のSCCに入らず、自分を呼ばない)、書き換えた後の大きさが`INLINE_LIMIT`(160)以下で、スコープの表の鎖が`MAX_INLINE_DEPTH`より浅く(下の「融合が止まること」)、`handle`、`resume`、`clause`を持たない関数である。大きさは、文の数の4倍と、要素の数の大きい方である。ブロックの終端も1つの文と数える。定数を返す枝の多い`match`も、展開すれば終端の数だけコードが増えるためである。要素は、文と終端が読む値、`unpack`とcaseが束縛するフィールドである。呼び出しの`mask`は、項目がいくつでも表の番号1つなので数えない。文の数だけでは、n個のフィールドの`con`や`unpack`を1つと数え、それを持つ関数をn個の所で呼ぶプログラムのコードがnの2乗で育つ。この大きさなら、1回の展開が増やす文と要素の数は定数で抑えられる。`handle`を持つ関数を展開しないのは、EPが、節の関数がちょうど1つの`handle`に属することを前提にするためである(`evidence/handlers.rs`の`entries`)。しきい値を文の40個分にした理由は[計測の基準](../implementation/benchmarks.md)の「`INLINE_LIMIT`と`GROWTH_FACTOR`」にある
+- 展開してよい関数は、直接の呼び出しの関係で再帰せず(2つ以上の関数のSCCに入らず、自分を呼ばない)、書き換えた後の大きさが`INLINE_LIMIT`(160)以下で、スコープの表の鎖が`MAX_INLINE_DEPTH`より浅く(下の「融合が止まること」)、`handle`、`clause`を持たない関数である。大きさは、文の数の4倍と、要素の数の大きい方である。ブロックの終端も1つの文と数える。定数を返す枝の多い`match`も、展開すれば終端の数だけコードが増えるためである。要素は、文と終端が読む値、`unpack`とcaseが束縛するフィールドである。呼び出しの`mask`は、項目がいくつでも表の番号1つなので数えない。文の数だけでは、n個のフィールドの`con`や`unpack`を1つと数え、それを持つ関数をn個の所で呼ぶプログラムのコードがnの2乗で育つ。この大きさなら、1回の展開が増やす文と要素の数は定数で抑えられる。`handle`を持つ関数を展開しないのは、EPが、節の関数がちょうど1つの`handle`に属することを前提にするためである(`evidence/handlers.rs`の`entries`)。しきい値を文の40個分にした理由は[計測の基準](../implementation/benchmarks.md)の「`INLINE_LIMIT`と`GROWTH_FACTOR`」にある
 - 呼び出しの場所でも、展開した本体が Repr と印の検査を通ることを確かめる。変数の実引数は、引数と同じ Repr と印を持たなければならない。印を下げて置き換えると、本体がその引数を `lin` の受け手に渡す所で `unr` と `lin` が出会うためである ([LIR](lir.md) の「Kind の印の検査」の V2)。定数の実引数は、引数の Repr の値になれればよい。本体の `return` の値は、Repr が呼び出しの結果の受け手と互換で、印を受け手に渡せなければならない (`unr` の値は `lin` の受け手に渡せ、逆は渡せない)。yield しうる本体は、yield しうる関数にだけ展開する。`yields` の付け直しは、印の立っていない関数を yield しないものとして扱うためである
 - `mask` の付いた呼び出しは展開しない。`mask` は呼び出し先の本体のエフェクトに掛かるので、展開すると掛ける所がなくなるためである
 - 最初の走査で展開するのは、書き換え終えた展開してよい関数への直接の呼び出しである。値の参照も辺にした同じ SCC の中の関数でも、直接の呼び出しの呼ばれる関数は先に書き換えてあるので展開する (`Iter.map` のラムダが `map` を呼ぶ形)
@@ -949,7 +945,7 @@ handler への特殊化と2回目の `yields` の付け直しの後に、融合�
 
 #### `yields` の付け直し
 
-書き換えた後のプログラムで、`yields` の印を最小の固定点で付け直す。translate の印が立ち、本体に yield の地点 (再開できる `perform`、`yields` の `apply`、`resume`、`handle`、yield しうる関数の直接の呼び出し) が残る関数だけを yield しうるとする。純粋なラムダで特殊化した `map` の複製は、中に yield しうる呼び出しが残らなければ `yields` でなくなる。
+書き換えた後のプログラムで、`yields`の印を最小の固定点で付け直す。translateの印が立ち、本体にyieldの地点(再開できる`perform`、`yields`の`apply`、`handle`、yieldしうる関数の直接の呼び出し)が残る関数だけをyieldしうるとする。純粋なラムダで特殊化した`map`の複製は、中にyieldしうる呼び出しが残らなければ`yields`でなくなる。
 
 - プログラムの中の `handle` が本体、節、`return` の節として使う関数は、translate の印のままにする。これらの印は、本体の中身でなく handle で決まるためである (上の「`yields` の印」)
 - 包む関数の形の関数 (上の「包む関数」) は、プログラムのどこかで値として使われる (`closure f(..)` か `&f`) 間だけ、translate の印のままにする。値はどの文脈からも呼ばれ、ABI は名前で決まるためである。直接呼ばれるだけの関数は、ほかの関数と同じく固定点で印を決める。handle を特殊化した後の `return` の節がこれに当たる。`return x c -> (x, c)` のような `return` の節は包むコンストラクタと同じ形なので、印を保つと、yield しない関数の `yields` の印が呼ぶ側に広がる
@@ -969,9 +965,9 @@ evidenceを読むのは、そのエフェクトの`perform`と、`mask`のその
 
 `optimize` は最後に、届かない関数を落とす前に、値の参照が残らない持ち上げた関数と、handler への特殊化が `k` として渡す継続の関数を、`split` のない関数にする。値として生まれても直接だけ呼ばれる関数が、結果を一様にして呼ぶたびに箱を作らないためである。
 
-- 対象は、translate が `split` を付けた内部の関数 (ラムダ、handle と `var` の範囲の本体、節、`return` の節) のうち、持ち主のあるものである。持ち主は、名前の `$` より前の部分を名前に持つ内部でない関数のうち、名前が最も長いものである (`main$lambda0` の持ち主は `main`)。translate は持ち上げた関数を `<持ち主>$…` と名付け、持ち主と一緒に出す。包む関数 (`$con$`、`$op$`、`$cont$`、`$cont$state`) は、どこからでも参照されるので持ち主を持たせない。そのため、名前を `$` で始め、どの関数の名前に `$` を続けた形にもならないようにする。利用者の関数 `con` があっても、`$con$core.Prelude.Some@[Int]` の持ち主にはならない。`optimize` の複製と EP が作る関数も対象にしない
+- 対象は、translateが`split`を付けた内部の関数(ラムダ、handleと`var`の範囲の本体、節、`return`の節)のうち、持ち主のあるものである。持ち主は、名前の`$`より前の部分を名前に持つ内部でない関数のうち、名前が最も長いものである(`main$lambda0`の持ち主は`main`)。translateは持ち上げた関数を`<持ち主>$…`と名付け、持ち主と一緒に出す。包む関数(`$con$`、`$op$`)は、どこからでも参照されるので持ち主を持たせない。そのため、名前を`$`で始め、どの関数の名前に`$`を続けた形にもならないようにする。利用者の関数`con`があっても、`$con$core.Prelude.Some@[Int]`の持ち主にはならない。`optimize`の複製とEPが作る関数も対象にしない
 - 一族は、持ち主と、同じ持ち主を持つ持ち上げた関数である。一族の `optimize` の後のコードのどこにも値の参照 (`&f` と `closure f(..)`) がない持ち上げた関数を、`split` のない関数にする
-- handler への特殊化の末尾の経路の形の複製 `f{H}` も一族を作る。一族は `f{H}` と、それを作るときに作った継続の関数 `f{H}$hN`、合流のブロックの関数 `f{H}$hjJ`、節の写しの複製 `<g>{k}{…}` である (上の「handler の複製」)。一族のコードのどこにも値の参照がない `f{H}$hN` を、`split` のない関数にする。節の写しの複製は `k` への `apply` を継続の関数の直接の呼び出しにするので、`k` を値として使う節 (`Iter k`)、`k` への `apply` を上の「既知の閉包」と同じ条件で書き換えられない節、本体に `handle` を持つ節のどれでもなければ、値の参照は残らない。一族のコードはどれも `f{H}` の名前で決まるので、決め方も名前だけで決まる
+- handlerへの特殊化の末尾の経路の形の複製`f{H}`も一族を作る。一族は`f{H}`と、それを作るときに作った継続の関数`f{H}$hN`、合流のブロックの関数`f{H}$hjJ`、節の関数の複製`<g>{…}`である(上の「節の関数の、継続についての複製」)。一族のコードのどこにも値の参照がない`f{H}$hN`を、`split`のない関数にする。この複製は`k`への`apply`を継続の関数の直接の呼び出しにするので、`k`を値として使う節(`Iter k`)、`k`への`apply`を上の「既知の閉包」と同じ条件で書き換えられない節、本体に`handle`を持つ節のどれでもなければ、値の参照は残らない。一族のコードはどれも`f{H}`の名前で決まるので、決め方も名前だけで決まる
 - 決め方は名前だけで決まる。一族の関数のコードはどれも名前で決まり、持ち上げた関数があれば一族はそろって translate の出力にあるためである。そのため、名前が同じ持ち上げた関数は、どのプログラムでも同じ ABI を持つ ([LIR](lir.md) の「関数の ABI」)
 - 一族の外のコード (持ち主の複製や、持ち上げた関数を鍵にする複製) に値の参照が残っていても、`split` は外す。その参照は、box の挿入が作る変種が受ける
 
@@ -981,26 +977,27 @@ debugビルドでは、`optimize`の後に変換の段のverifier (`verify_trans
 
 ### evidence passing
 
-エフェクトの操作とhandlerを、Core IRからCore IRへのevidence passing (EP) の変換で実装する。XieとLeijenのgeneralized evidence passing (MSR-TR-2021-5。KokaのCバックエンドの方式) を基にする。先行のevidence passing translation (ICFP 2020) は、継続を捕まえたときと同じhandlerの文脈でしか再開できないが、この方式はその制限を持たないので、第一級の`k`をそのまま扱える。スタックを切り替えてhandlerを探す方式 (OCaml 5) は採らない。`multi`の継続にスタックの複写が要り、出力先にスタックを切り替える仕組みが要るためである。変換の後のIRは、普通の呼び出しと分岐、節の呼び出し、決まった表の基本操作だけになる。LIRとネイティブのコード生成器は、`handle`、`perform`、`resume`、`mask`を持たない入力を受け取る。
+エフェクトの操作とhandlerを、Core IRからCore IRへのevidence passing (EP)の変換で実装する。XieとLeijenのgeneralized evidence passing (MSR-TR-2021-5。KokaのCバックエンドの方式)を基にする。先行のevidence passing translation (ICFP 2020)は、継続を捕まえたときと同じhandlerの文脈でしか再開できないが、この方式はその制限を持たないので、第一級の`k`をそのまま扱える。スタックを切り替えてhandlerを探す方式(OCaml 5)は採らない。`multi`の継続にスタックの複写が要り、出力先にスタックを切り替える仕組みが要るためである。変換の後のIRは、普通の呼び出しと分岐、節の呼び出し、決まった表の基本操作だけになる。LIRとネイティブのコード生成器は、`handle`、`perform`、`mask`を持たない入力を受け取る。
 
 - EP は translate と box の挿入の間に置く。型は読まない。読むのは、関数の `yields` と `clause` の印、`apply` の印、操作の表、Core IR の形と生存解析だけである
 - EP は `tail`、`box`、`unbox`、RC の命令を出さない。Core IR はこれらを持たない (上の「パス」の後のパスの置き場所)
-- 書き換えるのは、EP の前からある関数 (translate と `optimize` が作った関数) のうち、`yields` の関数と、`handle`、`perform`、`resume`、`mask` を含む関数である。`yields` でない関数も、row が純粋なまま handle を含むことがある (handle の本体は yield する)。どれにも当たらない関数は変えない
+- 書き換えるのは、EPの前からある関数(translateと`optimize`が作った関数)のうち、`yields`の関数と、`handle`、`perform`、`mask`を含む関数である。`yields`でない関数も、rowが純粋なままhandleを含むことがある(handleの本体はyieldする)。どれにも当たらない関数は変えない
 - EP が作る関数 (補助の関数、継続の関数、合流のブロックの関数、エントリの関数) は、作るときに最終の形 (yield の確認と遅い道を置いた形) で作り、もう一度は書き換えない
 - evidence は実行時にエフェクトの番号で探す ([LIR](lir.md) の「evidence を探す」)。閉じた row の静的な添字と、閉じた row の関数を広い row の文脈から呼ぶときにベクタを合わせる包み (Koka の open) は作らない。トップレベルの関数の row はすべて閉じているので、handler の下での呼び出しの多くが包みを通り、包みは部分ベクタを確保して末尾呼び出しも失うためである。動的に探す費用は handler の数に比例する数命令である
 - EP の出力の基本操作、節の呼び出し、エントリの関数の印の意味と、それが読み書きする実行の文脈、evidence、ダミーの値、`evv` の不変条件は、[LIR](lir.md) の「基本操作と実行の文脈」にある
 
 #### EP が作る補助の関数
 
-EPは、使うときだけ次の関数をプログラムに1つずつ足す。どれも`yields`の印を立て、`internal`にしない。多くの定義から直接呼ばれるためで、導出の生成器が作る関数を`internal`にしないのと同じ理由である。`prompt$`はフレーム自身のevidenceを`ev`で、`resume$`と`rewind$`は退いたevidenceを`rev`で、`mask$`は飛ばす項目を`mask`で受ける。ほかの引数と`ret`は`tobj`で、どれも一様である。`split`は持たない ([LIR](lir.md)の「関数の ABI」)。
+EPは、使うときだけ次の関数をプログラムに1つずつ足す。どれも`yields`の印を立て、`internal`にしない。多くの定義から直接呼ばれるためで、導出の生成器が作る関数を`internal`にしないのと同じ理由である。handlerをつなぎ直す関数は、状態のないhandlerの組`prompt$`と`resume$`と、状態つきのhandlerの組`prompt$state`、`resume$state`、`rewind$state`に分かれる。節に渡す`k`は`resume$`か`resume$state`のクロージャなので、捕獲の後の引数の数が、節から見える`k`の引数の数でなければならないためである。組は、`handle`が`init`を持つかどうかで選ぶ。ほかの節で`prompt$`、`resume$`とだけ書くところは、断らないかぎり両方の組に当てはまる。`prompt$`はフレーム自身のevidenceを`ev`で、`resume$`と`rewind$state`は退いたevidenceを`rev`で、`mask$`は飛ばす項目を`mask`で受ける。ほかの引数と`ret`は`tobj`で、どれも一様である。`split`は持たない ([LIR](lir.md)の「関数の ABI」)。
 
 | 関数 | 引数 | 本体 |
 |---|---|---|
 | `id$` | `x` | `return x` |
 | `compose$` | `κ`、`c`、`x` | `r = apply κ(x)`。yield 中なら、`drop r` の後、取り出した κ' と c で `compose$(κ', c)` を κ にしてダミーを返す。そうでなければ `apply c(r)` を末尾で呼ぶ |
-| `prompt$` | `ev`、`ret`、`x` | 下の「handle と `prompt$`」 |
-| `resume$` | `h`、`ret`、`κ`、`v`、`s` | 下の「再開と状態」 |
-| `rewind$` | `h`、`ret`、`s`、`κ`、`v` | `resume$(h, ret, κ, v, s)`を末尾で呼ぶ |
+| `prompt$`、`prompt$state` | `ev`、`ret`、`x` | 下の「handle と `prompt$`」 |
+| `resume$` | `h`、`ret`、`κ`、`v` | 下の「再開と状態」 |
+| `resume$state` | `h`、`ret`、`κ`、`v`、`s` | 下の「再開と状態」 |
+| `rewind$state` | `h`、`ret`、`s`、`κ`、`v` | `resume$state(h, ret, κ, v, s)`を末尾で呼ぶ |
 | `mask$` | `m`、`κ`、`v` | 下の「`mask` の包み」。`m`は項目を持つ`mask`の定数で、どの`mask`も同じ1つの関数を使う。項目も表の番号も名前に入れない。名前が同じ関数のコードを、プログラムのほかの部分から独立にするためである |
 
 名前は`eml_lir`の定数 (`EP_ID`など) で、補助の関数かは`eml_lir::ep_helper`が名前だけで決める。これらの関数のエントリの`evv`は、利用者のプログラムのどの地点の`evv`でもない。そのため、タスクの上限はそこでは起こさない ([ネイティブの実行系](native.md)の「タスクの上限」)。名前だけで決めるので、エントリの`evv`がプログラムの地点のものでない関数をEPに足すときは、その名前を定数と`ep_helper`に足す。どのパスも補助の関数を別の名前で写してはいけない。`compose$$uniform`のような写しは上限を起こす関数に分類され、そのエントリで起こしてしまう。今は補助の関数がどれも一様な`tobj`を返すので、boxの挿入は写しを作らない。名前の組と写しのないことは`crates/eml_core_ir/tests/evidence.rs`の`the_ep_helpers_keep_their_names`が確かめる。
@@ -1015,7 +1012,7 @@ EPは次の不変条件を守る。yieldの地点で生きている文脈の変�
 - `mask`の包み (`w0`、`w1`): 継続の区間は`evv_set(w0)`の後から始まるので、`w0`はそこで生きていない (下の「`mask` の包み」)
 - underの形のエントリ (`w`、`o`、`e`): in-placeの節の定義により、本体にyieldの地点がない (下の「`perform` と節の3つの形」)
 - 再開するエントリと`never`のエントリ (`e`): `yield_to`か`yield_abort`が消費する
-- 補助の関数`prompt$`、`resume$`、`rewind$`、`mask$`: 本体は決まっていて、`mask$`は再開の後にリストを読み直し、`apply`をまたいでクロージャに持たない
+- 補助の関数`prompt$`、`resume$`、`rewind$state`、`mask$`: 本体は決まっていて、`mask$`は再開の後にリストを読み直し、`apply`をまたいでクロージャに持たない
 
 クロージャが捕獲するのは、yieldの地点で生きている変数 (継続)、補助の関数の決まった捕獲 (`κ`、`c`、`ret`、`h: rev`、`m: mask`、状態)、ソースの値だけである。そのため、どのクロージャも`ev`、`cev`、`evv`を捕獲せず、文脈のReprでは退いたevidenceと`mask`だけを捕獲するというverifierの規則は、EPが作るどのプログラムも拒まない ([LIR](lir.md)の「verifier」)。
 
@@ -1081,7 +1078,7 @@ EPは次の不変条件を守る。yieldの地点で生きている文脈の変�
 
 - κ は、いつも普通のクロージャである。yield を始めるとき、κ は `&id$` である
 - 普通のフレームは、上のとおり `compose$(κ, c)` で κ を作り直す。κ を先に呼び、その結果で c を呼ぶ
-- 包むフレーム (`prompt$` と `mask` の包み) は、κ を最後の捕獲に持つクロージャ (`rewind$`、`mask$`) で κ を作り直す。再開されると、包むフレームが `evv` を整えてから κ を呼ぶ
+- 包むフレーム(`prompt$`と`mask`の包み)は、κを最後の捕獲に持つクロージャ(`resume$`、`rewind$state`、`mask$`)でκを作り直す。再開されると、包むフレームが`evv`を整えてからκを呼ぶ
 - 再開は `apply κ(v)` で、内側のフレームの続きから順に動き、値は外側へ返る
 - `once` の継続は `Lin` の値を持ってよく、`multi` の継続は持ち越し規則で `Unr` の値だけを持つ。共有されたクロージャへの `apply` は中身を写すので ([LIR](lir.md) の「関数の ABI」)、`multi` の継続を2回再開しても写すのは捕獲だけである
 
@@ -1104,17 +1101,18 @@ translate の `let r = handle E(init, body) { c_0, .., c_n } return ret` を、�
 - `apply body(())`には着地の印`prompt ev`を付ける ([LIR](lir.md)の「着地の印」)。`ev`宛ての中断は、巻き戻しがこの`apply`の結果xにダミーを書いて止まり、続く`prompt$`が状態2の経路に進む ([ネイティブの実行系](native.md)の「巻き戻しの地点」)。印を付けるのはEPだけで、付ける所はここと、下の「再開と状態」の`resume$`の2か所である。どちらの印もフレーム自身の`ev`で、verifierはどのビルドでも印のReprが`ev`であることを求める ([LIR](lir.md)の「verifier」)
 - 着地から`yield_finish`までの間に、呼び出しの巻き戻しの地点を通らない。印の付いた`apply`のすぐ後に`call prompt$`が続き、その間にexternの行も巻き戻しの地点も`yield_to`もない。`prompt$`は状態`0`のほかの経路で、`yield_finish`の前に巻き戻しの地点 (呼び出し、失敗しうるexternの行、`yield_abort`など) も`yield_to`も走らせない。ネイティブのコードは呼び出しの後で`abort`のバイトだけを確かめるので、これに頼る ([ネイティブの実行系](native.md)の「巻き戻しの地点」)。どちらの半分も、LIRのverifierが確かめるので、どのビルドでも`Trusted::new`が確かめる ([LIR](lir.md)の「着地の印」)。前半はネイティブの下ろしも確かめる
 - `prompt$(ev, ret, x)` は、最初に `w = ev_take_evv(ev)` で `ev` の外側の `evv` を取り出し、`evv_set(w)` で `evv` に戻してから、`yield_status(ev)` で4つに分ける。外側の `evv` の参照は `dup` せずに `ev` から `evv` へ移る。`evv` を戻すときに、今の `evv` を手放す。中断が着地したときの `evv` は中断を始めた所の `evv` のままで意味がないが ([LIR](lir.md) の「`evv` の不変条件」)、ここで正しい `evv` に戻る
-  - 0 (yieldしていない): `st = ev_last_state(ev)`で状態を取り出し、`drop ev`の後、`apply ret(x, st)`を末尾で呼ぶ
-  - 1 (`ev`宛てのyield): `drop x`の後、`κ = yield_cont_take()`、`c = yield_finish()`、`st = ev_last_state(ev)`を得て、`h = ev_retire(ev)`で`ev`を退かせ、`k = closure resume$(h, ret, κ)`を作り、`apply c(k, st)`を末尾で呼ぶ
+  - 0 (yieldしていない): `st = ev_last_state(ev)`で状態を取り出し(状態のないhandlerの`prompt$`は、どの道でも取り出さずに`st`を`()`にする)、`drop ev`の後、`apply ret(x, st)`を末尾で呼ぶ
+  - 1 (`ev`宛てのyield): `drop x`の後、`κ = yield_cont_take()`、`c = yield_finish()`、`st = ev_last_state(ev)`を得て、`h = ev_retire(ev)`で`ev`を退かせ、`k = closure resume$(h, ret, κ)`(状態つきなら`resume$state`)を作り、`apply c(k, st)`を末尾で呼ぶ
   - 2 (`ev`宛ての中断): `drop ret`と`drop x`の後、`c = yield_finish()`と`st = ev_last_state(ev)`を得て、`drop ev`の後、`apply c(st)`を末尾で呼ぶ。中断はκを組み立てないので、取り出すκはない
-  - 3 (ほかの宛先のyield): `drop x`の後、状態を`ev_last_state(ev)`で取り出し、`h = ev_retire(ev)`で`ev`を退かせ、κを`rewind$(h, ret, st, κ)`のクロージャで作り直して、ダミーを返す。ほかの宛先の中断は、巻き戻しがこのフレームを着地せずに外すので、`prompt$`に届かない。EPは状態3の経路を中断とyieldで分けずに作るが、中断では通らない
-- どの道でも`prompt$`は外側の`evv`と状態を`ev`から取り出す。状態1と3の道はその後`ev_retire`で`ev`を退かせる。`ev_retire`は状態か外側の`evv`が`()`でないevidenceを断るので、退いたevidence (`rev`) はエントリの表とtagだけを持ち、状態と外側の`evv`の欄は`()`である。退いたevidenceを使うのは`resume$`と`rewind$`だけで、`ev_renew`で表とtagだけを読む (下の「再開と状態」)。継続が捕まえた退いたevidenceから走っているevidenceに届かないことを、`par`のforkが頼る ([オブジェクトモデル](object-model.md)の「evidence の3つの物体」)
+  - 3 (ほかの宛先のyield): `drop x`の後、状態を`ev_last_state(ev)`で取り出し、`h = ev_retire(ev)`で`ev`を退かせ、κを`rewind$state(h, ret, st, κ)`のクロージャ(状態のないhandlerでは、持ち越す状態がないので`resume$(h, ret, κ)`のクロージャ)で作り直して、ダミーを返す。ほかの宛先の中断は、巻き戻しがこのフレームを着地せずに外すので、`prompt$`に届かない。EPは状態3の経路を中断とyieldで分けずに作るが、中断では通らない
+- どの道でも`prompt$`は外側の`evv`を`ev`から取り出し、`prompt$state`は状態も取り出す。状態のないhandlerのevidenceの状態の欄は、作ったときから`()`である。状態1と3の道はその後`ev_retire`で`ev`を退かせる。`ev_retire`は状態か外側の`evv`が`()`でないevidenceを断るので、退いたevidence (`rev`)はエントリの表とtagだけを持ち、状態と外側の`evv`の欄は`()`である。退いたevidenceを使うのは`resume$`と`rewind$state`だけで、`ev_renew`で表とtagだけを読む(下の「再開と状態」)。継続が捕まえた退いたevidenceから走っているevidenceに届かないことを、`par`のforkが頼る([オブジェクトモデル](object-model.md)の「evidence の3つの物体」)
 
 #### 再開と状態
 
-- `resume$(h, ret, κ, v, s)`は、`ev2 = ev_renew(h, s)`で新しいevidenceを作り、今の`evv`の先頭に`ev2`を`evv_enter`で足して`evv`にする。その後`x = apply κ(v) prompt ev2`を呼び、`prompt$(ev2, ret, x)`を末尾で呼ぶ。着地の印のevidenceは新しい`ev2`で、再開した計算の中の`ev2`宛ての中断がこの`apply`に着地する。deep handlerの再接続と、スコープの外での再開に当たる。`ev2`の外側の`evv`は再開した時点の`evv`なので、handleが返った後の再開も、ほかのhandlerの中での再開も、その場の文脈の上につながる
-- `rewind$` は、外側のフレームの yield で handler の外へ出たときに `prompt$` が取り出した状態で、`resume$` を呼ぶ
-- 再開した計算の中の操作は、節の呼び出しが探して`ev2`を見つける。古い実行中のevidenceを持ったまま止まっているフレームはない。実行中の`ev`を持つのは`prompt$`だけで、節のエントリが受ける`cev`を持つのは、yieldを始めるエントリ (止まらない) とin-placeの節 (本体にyieldの地点がないので止まらない) だけで、`resume$`と`rewind$`のクロージャは退いた`h`を持つからである
+- `k`は、再開したhandlerをつなぎ直す関数のクロージャである。状態つきのhandlerでは`closure resume$state(h, ret, κ)`、状態のないhandlerでは`closure resume$(h, ret, κ)`で、捕獲の後の引数は節から見える`k`の引数 (`v`と`s`、または`v`) と同じである。そのため、節の`k v st`も、`k`を渡した先の関数やデータから取り出した所の呼び出しも、部分適用も、ふつうの`apply`のままで正しい。EPは、`k`を呼ぶ`apply`を見分けない
+- `resume$state(h, ret, κ, v, s)`は、`ev2 = ev_renew(h, s)`で新しいevidenceを作り、今の`evv`の先頭に`ev2`を`evv_enter`で足して`evv`にする。その後`x = apply κ(v) prompt ev2`を呼び、`prompt$state(ev2, ret, x)`を末尾で呼ぶ。`resume$(h, ret, κ, v)`は、`s`を`()`にして同じことをし、`prompt$`を呼ぶ。着地の印のevidenceは新しい`ev2`で、再開した計算の中の`ev2`宛ての中断がこの`apply`に着地する。deep handlerの再接続と、スコープの外での再開に当たる。`ev2`の外側の`evv`は再開した時点の`evv`なので、handleが返った後の再開も、ほかのhandlerの中での再開も、その場の文脈の上につながる
+- `rewind$state`は、外側のフレームのyieldでhandlerの外へ出たときに`prompt$state`が取り出した状態で、`resume$state`を呼ぶ。κを再開する側は再開の値だけを渡すので、状態を捕獲に持つ関数が要るためである。状態のないhandlerでは`resume$`のクロージャがそのまま再開の値だけを受けるので、この関数は要らない
+- 再開した計算の中の操作は、節の呼び出しが探して`ev2`を見つける。古い実行中のevidenceを持ったまま止まっているフレームはない。実行中の`ev`を持つのは`prompt$`だけで、節のエントリが受ける`cev`を持つのは、yieldを始めるエントリ(止まらない)とin-placeの節(本体にyieldの地点がないので止まらない)だけで、`resume$`と`rewind$state`のクロージャは退いた`h`を持つからである
 - handler の実行中にその handler 自身の継続を再開する形も、deep handler の意味 ([エフェクトと handler](effects.md) の「handler の意味」) のとおりに動く。次のプログラムでは、`k r 100` の再開が状態 100 の新しい evidence を作り、外側の実行の evidence (状態 1) は変わらないので、101 を表示する (`tests/ui/run/effects/resume_inside_own_handler.em`)
 
   ```haskell
@@ -1144,8 +1142,7 @@ translate の `let r = handle E(init, body) { c_0, .., c_n } return ret` を、�
       | return x _ -> x
   ```
 
-- translateの`Call::Resume { k, v, s }`は、`apply k(v, s)`にする。`k`は`resume$`のクロージャ (直接の形) か、`$cont$`と`$cont$state`のクロージャ (包む形) である。`resume`の`mask`は下の「`mask` の包み」の形にする。`apply`は`resume`の出どころを保つ
-- `drop k` は、そのままクロージャの破棄になる。継続のクロージャが捕まえていた値は、解放の連鎖で1回ずつ解放される
+- `drop k`は、そのままクロージャの破棄になる。継続のクロージャが捕まえていた値は、解放の連鎖で1回ずつ解放される
 
 #### `perform` と節の3つの形
 
@@ -1161,13 +1158,13 @@ in-place のエントリは、translate が作った節の関数 g から、EP �
 
 - **すぐに再開する節**: 次をすべて満たす節である
   - `never` の操作の節でない
-  - g の `k` の引数の使いが、末尾の位置の `mask` のない `resume k(v, s)` だけである
-  - g のすべての `return` が、そのような `resume` の結果を返す
-  - g の本体に、yield の地点になる呼び出しがない。EP は translate の出力の上でこれを決めるので、translate の命令で書くと次のどれもないことである: 再開する操作の `perform`、g が `yields` のときの `handle`、`mask` 付きの呼び出し、最後の末尾の `resume` のほかの `resume`、`yields` の関数への末尾でない直接の呼び出し、印の立った末尾でない `apply`。`mask` 付きの呼び出しは、g が `yields` でなく、その呼び出しが yield の地点にならないとき (下の「`mask` の包み」) も保守的に数える。`never` の操作の `perform` と `IO` の extern の呼び出しは数えない。中断は巻き戻しで進み、節の本体を継続に入れないためである (下の「`never` の中断」と「IO の extern」)
+  - gの`k`の引数の使いが、末尾の再開(上の「変換の規則」)だけである
+  - gのすべての`return`が、末尾の再開の結果を返す
+  - gの本体に、yieldの地点になる呼び出しがない。EPはtranslateの出力の上でこれを決めるので、translateの命令で書くと次のどれもないことである: 再開する操作の`perform`、gが`yields`のときの`handle`、`mask`付きの呼び出し、`yields`の関数への末尾でない直接の呼び出し、末尾の再開でない、印の立った`apply`。`mask`付きの呼び出しは、gが`yields`でなく、その呼び出しがyieldの地点にならないとき(下の「`mask` の包み」)も保守的に数える。`never`の操作の`perform`と`IO`のexternの呼び出しは数えない。中断は巻き戻しで進み、節の本体を継続に入れないためである(下の「`never` の中断」と「IO の extern」)
 
-  エントリの関数`g$entry` (`clause`の印) はgの写しである。引数は、捕獲、evidence `ev`、操作の引数の順にし、gの`k`と状態の引数を除く。状態はエントリの先頭の`ev_take_state(ev)`で得る。末尾の`let r = resume k(v, s)`と`return r`を、`ev_set_state(ev, s)`と`return v`に替える。`yields`の印はgの印を写す。gは使われなくなるので消す。エントリはgをその場で書き換えるので、gのスコープの表を保つ。`resume`に代わる`ev_set_state`はその`resume`の出どころを保ち、underの形でその後ろに足す`evv_set(w)`も同じ出どころを持つ。`return v`は、もとの`return`の出どころを保つ。エントリの先頭に足す文は、ブロックの最初の文の出どころを受け、文がなければ終端の出どころを受ける ([LIR](lir.md)の「出どころ」)
+  エントリの関数`g$entry` (`clause`の印)はgの写しである。引数は、捕獲、evidence `ev`、操作の引数の順にし、gの`k`と状態の引数を除く。状態はエントリの先頭の`ev_take_state(ev)`で得る。末尾の再開`let r = apply k(v, s)`から`return r`までを、`ev_set_state(ev, s)`と`return v`に替える(状態のないhandlerでは`ev_set_state(ev, ())`)。間にある使われない純粋な`let`は写さない。`yields`の印はgの印を写す。gは使われなくなるので消す。エントリはgをその場で書き換えるので、gのスコープの表を保つ。末尾の再開に代わる`ev_set_state`はその再開の出どころを保ち、underの形でその後ろに足す`evv_set(w)`も同じ出どころを持つ。`return v`は、もとの`return`の出どころを保つ。エントリの先頭に足す文は、ブロックの最初の文の出どころを受け、文がなければ終端の出どころを受ける([LIR](lir.md)の「出どころ」)
 
-  g の本体が、最後の末尾の `resume` のほかに呼び出し (`Rhs::Call`。直接の呼び出し、`apply`、`perform`、`handle`) か `faults` の extern (std の行では `Pure` でない extern) を1つでも持てば、エントリを under の形にする。エントリの先頭 (状態を取り出す前) で `evv` を evidence の外側の `evv` に替え、各 `return v` の前 (`ev_set_state(ev, s)` の後) で元に戻す。
+  gの本体が、末尾の再開のほかに呼び出し(`Rhs::Call`。直接の呼び出し、`apply`、`perform`、`handle`)か`faults`のextern (stdの行では`Pure`でないextern)を1つでも持てば、エントリをunderの形にする。エントリの先頭(状態を取り出す前)で`evv`をevidenceの外側の`evv`に替え、各`return v`の前(`ev_set_state(ev, s)`の後)で元に戻す。
 
   ```
     let w = prim evv_get()
@@ -1206,7 +1203,7 @@ in-place のエントリは、translate が作った節の関数 g から、EP �
 
 #### `mask` の包み
 
-translate の `mask` 付きの呼び出し (直接の呼び出し、`apply`、`resume` から作った `apply`) を、囲む関数が `yields` なら次の形にする。`mask #N`は呼び出しの`mask`の番号の定数で、`evv_mask`の引数と`mask$`の捕獲にそのまま渡す。
+translateの`mask`付きの呼び出し(直接の呼び出し、`apply`)を、囲む関数が`yields`なら次の形にする。`mask #N`は呼び出しの`mask`の番号の定数で、`evv_mask`の引数と`mask$`の捕獲にそのまま渡す。
 
 ```
   let w0 = prim evv_get()
@@ -1233,7 +1230,7 @@ b_fast:
 ## Core IR から LIR への変換
 
 - `to_lir(eml_core_ir::Program) -> eml_lir::Program`は、関数、ブロック、変数の表、配置の表、文字列の表、エフェクトの表、ファイルの表、Cの関数とハンドルの型の表を、番号と名前を変えずに写す。エントリと始めの関数も同じ関数を指す。関数の印 (`internal`、`yields`、`clause`)、`split`、構造体の形の表、文と終端の出どころ、関数のスコープの表、ソースの表も写す。Core IRの`ret`と`ret_mark`は、LIRの値1つの`rets`になる
-- 写すだけで、命令を足しも消しもしない。`handle`、`perform`、`resume` か空でない `mask` が残っていれば、内部の誤りとしてパニックする。EP の段の verifier が先に拒む形なので、捨てて先へ進むことはしない
+- 写すだけで、命令を足しも消しもしない。`handle`、`perform`か空でない`mask`が残っていれば、内部の誤りとしてパニックする。EPの段のverifierが先に拒む形なので、捨てて先へ進むことはしない
 - 配置の表は、変換で LIR に移る。変換の直後の LIR は、RC の命令、`box`、`unbox`、`tail` を持たない。LIR のパスがそれを入れる ([LIR](lir.md) の「パスの順番」)
 - 変数の名前と番号が変わらないので、EPの後のCore IRの表示と、それを写したLIRの表示は同じ文字列になる。2つのテキストの形は、共通の命令を同じに書く(上の「テキストの形」)。`crates/eml_core_ir/tests/lowering.rs`が、UIテストのすべてのプログラムでこれを確かめる
 
@@ -1241,9 +1238,9 @@ b_fast:
 
 - Core IRのverifierは2つの段を持つ。段はパスの順に並ぶ。どちらの段も、共有の道で`origins::check`を1回呼び、出どころの3つの不変条件を確かめる ([LIR](lir.md)の「出どころ」)
   - 変換の段 (`verify_translated`) はtranslateと`optimize`の後にかける。[LIR](lir.md)の「構造の規則」の印のない部分と、引き継ぐ検査を確かめる。EPが作るもの (REPLの根の`root_get`と`root_set`と、`var`の節の`empty_mut_array`を除く`prim`、`evidence`、`clause`、`clause`の印の関数) を拒む (`` `prim evv_get` is used before the evidence pass ``、`an evidence is made before the evidence pass`、`a clause call is used before the evidence pass`、``a clause of `Counter.get` is defined before the evidence pass``)
-  - EPの段 (`verify_evidence`) はEPの後にかける。変換の段の検査からEPが作るものの拒否を除き、基本操作と`evidence`と`clause`の検査 (`evidence`のエントリの数、エントリの関数の印、捕獲の数を含む。[LIR](lir.md)の「verifier」) を足す。`handle`、`perform`、`resume`と、呼び出しの`mask`を拒む (``a perform remains after the evidence pass``。`a handler`、`a resume`、`a mask`も同じ形)。EPの段は、LIRのverifierのエントリの規則と`callee`の規則とevidenceの役の規則を、同じ部品 (`eml_lir::check`) で確かめる ([LIR](lir.md)の「verifier」)
+  - EPの段(`verify_evidence`)はEPの後にかける。変換の段の検査からEPが作るものの拒否を除き、基本操作と`evidence`と`clause`の検査(`evidence`のエントリの数、エントリの関数の印、捕獲の数を含む。[LIR](lir.md)の「verifier」)を足す。`handle`、`perform`と、呼び出しの`mask`を拒む(``a perform remains after the evidence pass``。`a handler`、`a mask`も同じ形)。EPの段は、LIRのverifierのエントリの規則と`callee`の規則とevidenceの役の規則を、同じ部品(`eml_lir::check`)で確かめる([LIR](lir.md)の「verifier」)
 - 着地の印 ([LIR](lir.md)の「着地の印」) もEPが作るものなので、変換の段は拒む (`a prompt marker appears before the evidence pass`)。EPの段は、`apply`のほかの検査の後に、印の変数vが見えること、印の付いた`apply`が末尾の位置 ([LIR](lir.md)の「末尾の位置の呼び出し」) にないこと、vのReprが`ev`であること、vが呼び出しの直後で生きていることを、この順に確かめる (``an apply with the prompt marker `ev.2` is in a tail position, which leaves no frame to land on``、`` `ev.2` is the prompt marker of an apply, but it is tobj, not ev ``、`` `ev.2` is the prompt marker of an apply, but it is not used after the call ``)。生きているかは、生存解析のエントリの集合を関数ごとに1回だけ求め、ブロックの終端と後ろの文から逆にたどって決める。印の変数は呼び出しの使いではないので、生存解析は印を使いに数えない
-- 印の検査は、Core IR の2つの段で、`jump` と `return` の V2 と、作る所の検査を行う。それ以外の受け渡しは、境界に合うようになってから LIR の範囲の段で比べる。`perform`、`handle`、`resume` の受け渡しは比べず、EP がそれらを `clause` と基本操作に置き換えた後の段で比べる。`never` の操作の `perform` (変換の段) と `clause` (EP の段) の結果を束縛する変数は、使いに制御が届かないので、V2 と作る所の検査の対象にしない。V1 は `dup` と `decref` が Core IR にないので走らない ([LIR](lir.md) の「Kind の印の検査」)
+- 印の検査は、Core IRの2つの段で、`jump`と`return`のV2と、作る所の検査を行う。それ以外の受け渡しは、境界に合うようになってからLIRの範囲の段で比べる。`perform`、`handle`の受け渡しは比べず、EPがそれらを`clause`と基本操作に置き換えた後の段で比べる。`never`の操作の`perform` (変換の段)と`clause` (EPの段)の結果を束縛する変数は、使いに制御が届かないので、V2と作る所の検査の対象にしない。V1は`dup`と`decref`がCore IRにないので走らない([LIR](lir.md)の「Kind の印の検査」)
 - `par` は2つの段のどちらでも受ける。`mask` を持てるのは変換の段だけである。組の構築子の検査は LIR と同じ部品で、同じ文言である ([LIR](lir.md) の「verifier」)。子の Repr と印は、境界に合うようになってから LIR の範囲の段で比べる
 - RC の命令、`box`、`unbox`、`tail` は Core IR の型にないので、verifier は確かめない。境界の検査もしない。translate と EP の出力は、box の挿入より前には境界に合わないためである
 - 構造体の `con`、`unpack`、タグの `switch` の規則 ([LIR](lir.md) の「構造の規則」) は、2つの段で確かめる

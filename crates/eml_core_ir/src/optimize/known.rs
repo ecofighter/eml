@@ -44,7 +44,7 @@ pub(crate) fn known_closures(function: &CoreFn) -> FxHashMap<VarId, KnownClosure
         .collect()
 }
 
-/// translate の包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`) が包んでいる命令。
+/// translateの包む関数 (`$op$`、`$con$`) が包んでいる命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Wrapper {
     Perform {
@@ -53,10 +53,6 @@ pub(crate) enum Wrapper {
         resumable: bool,
     },
     Con(Ctor),
-    /// 引数は `(k, v)` か、`stateful` なら `(k, v, s)` である。
-    Resume {
-        stateful: bool,
-    },
 }
 
 /// 引数をそのままの順で1つの命令に渡して結果を返すだけの内部の関数なら、その命令。名前でなく形で見分ける。
@@ -95,18 +91,6 @@ pub(crate) fn wrapper(function: &CoreFn) -> Option<Wrapper> {
             resumable: *resumable,
         }),
         Rhs::Con { ctor, args } if *args == params => Some(Wrapper::Con(*ctor)),
-        Rhs::Call {
-            call: Call::Resume { k, arg, state, .. },
-            mask,
-        } if mask.is_none() => match params[..] {
-            [pk, pv] if (*k, *arg, *state) == (pk, pv, Atom::Unit) => {
-                Some(Wrapper::Resume { stateful: false })
-            }
-            [pk, pv, ps] if (*k, *arg, *state) == (pk, pv, ps) => {
-                Some(Wrapper::Resume { stateful: true })
-            }
-            _ => None,
-        },
         _ => None,
     }
 }
@@ -722,48 +706,70 @@ fn replace_kinds(
                 _ => return None,
             };
             let callee = &callees[closure.function.0 as usize];
-            if !rewritable(vars, structs, &closure, callee, var, args, *mask) {
-                return None;
-            }
-            let mut given = closure.captures;
-            given.extend(args.iter().copied());
-            if given.len() < callee.arity {
-                // 部分適用はエフェクトを起こさないので `mask` を落とす (docs/spec/core-ir.md の「変換の規則」)
-                return Some(vec![StmtKind::Let {
-                    var,
-                    rhs: Rhs::MakeClosure(closure.function, given),
-                }]);
-            }
-            let rest = given.split_off(callee.arity);
-            let rhs = saturated(closure.function, callee, given, *mask);
-            if rest.is_empty() {
-                return Some(vec![StmtKind::Let { var, rhs }]);
-            }
-            // 余った引数は、translate の既知の呼び出しと同じく、結果の関数の値に `apply` する。`mask` が空のときだけ
-            // ここに来るので、分けても `mask` の掛かる範囲は変わらない
-            let result = push_var(
+            apply_known(
                 vars,
-                VarInfo {
-                    name: "t".to_string(),
-                    repr: callee.ret,
-                    mark: callee.ret_mark,
-                },
-            );
-            Some(vec![
-                StmtKind::Let { var: result, rhs },
-                StmtKind::Let {
-                    var,
-                    rhs: Rhs::call(Call::Apply {
-                        callee: Atom::Var(result),
-                        args: rest,
-                        yields: *yields,
-                        prompt: *prompt,
-                    }),
-                },
-            ])
+                structs,
+                closure,
+                callee,
+                var,
+                (args, *yields, *prompt),
+                *mask,
+            )
         }
         _ => None,
     }
+}
+
+/// 閉包`closure`への`let var = apply closure(args)`を置き換える文。`callee`は閉包の関数である。書き換えられなければ
+/// (`rewritable`) `None`。
+pub(crate) fn apply_known(
+    vars: &mut Vec<VarInfo>,
+    structs: &Structs,
+    closure: KnownClosure,
+    callee: &Callee,
+    var: VarId,
+    (args, yields, prompt): (&[Atom], bool, Option<VarId>),
+    mask: Option<MaskRef>,
+) -> Option<Vec<StmtKind>> {
+    if !rewritable(vars, structs, &closure, callee, var, args, mask) {
+        return None;
+    }
+    let mut given = closure.captures;
+    given.extend(args.iter().copied());
+    if given.len() < callee.arity {
+        // 部分適用はエフェクトを起こさないので`mask`を落とす (docs/spec/core-ir.mdの「変換の規則」)
+        return Some(vec![StmtKind::Let {
+            var,
+            rhs: Rhs::MakeClosure(closure.function, given),
+        }]);
+    }
+    let rest = given.split_off(callee.arity);
+    let rhs = saturated(closure.function, callee, given, mask);
+    if rest.is_empty() {
+        return Some(vec![StmtKind::Let { var, rhs }]);
+    }
+    // 余った引数は、translateの既知の呼び出しと同じく、結果の関数の値に`apply`する。`mask`が空のときだけ
+    // ここに来るので、分けても`mask`の掛かる範囲は変わらない
+    let result = push_var(
+        vars,
+        VarInfo {
+            name: "t".to_string(),
+            repr: callee.ret,
+            mark: callee.ret_mark,
+        },
+    );
+    Some(vec![
+        StmtKind::Let { var: result, rhs },
+        StmtKind::Let {
+            var,
+            rhs: Rhs::call(Call::Apply {
+                callee: Atom::Var(result),
+                args: rest,
+                yields,
+                prompt,
+            }),
+        },
+    ])
 }
 
 /// 引数のそろった呼び出し。包む関数は直接呼ばず、包んでいる命令に戻す。`$op$` と `$con$` は値と部分適用でだけ使われる
@@ -793,15 +799,5 @@ fn instruction(callee: &Callee, args: Vec<Atom>, mask: Option<MaskRef>) -> Optio
         }),
         // `con` はエフェクトを起こさないので `mask` は要らない
         Wrapper::Con(ctor) => Some(Rhs::Con { ctor, args }),
-        Wrapper::Resume { stateful: _ } => {
-            let mut args = args.into_iter();
-            let k = args.next().expect("a continuation wrapper takes k");
-            let arg = args.next().expect("a continuation wrapper takes a value");
-            let state = args.next().unwrap_or(Atom::Unit);
-            Some(Rhs::Call {
-                call: Call::Resume { k, arg, state },
-                mask,
-            })
-        }
     }
 }

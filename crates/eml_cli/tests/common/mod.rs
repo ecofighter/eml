@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use eml_cli::{Signal, VirtualSignal};
+use eml_cli::{Clock, CompileMode, RunConfig, Signal, VirtualSignal};
+use eml_test_support::{capture, execute, link};
 
 /// 1つのテストが多くのファイルを流すので、この時間を超えて走るファイルの名前を出し、どこで止まったかを分かるようにする
 /// (docs/implementation/testing.md の「UI テスト」)。
@@ -31,6 +32,20 @@ pub fn workspace() -> PathBuf {
         .join("../..")
         .canonicalize()
         .unwrap()
+}
+
+/// translateか`optimize`の出力のCore IRを残りのパスで下ろし、検査モードで流した標準出力。
+pub fn core_output(core: eml_core_ir::Program) -> String {
+    let lir = eml_core_ir::lower_from(core);
+    // SAFETY: 誤りのないソースからtranslateが作ったCore IRを、パイプラインと同じパスで下ろしたLIRである。飛ばせるのは
+    // 意味を変えない`optimize`だけである
+    let program = unsafe { eml_lir::Trusted::new(lir) }.unwrap_or_else(|error| panic!("{error}"));
+    let host = capture();
+    let out = host.output();
+    let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
+    execute(&program, &link(&program), &config, host.into_ref())
+        .unwrap_or_else(|error| panic!("{}\n{error:?}", out.contents()));
+    out.contents()
 }
 
 fn shown(path: &Path) -> String {

@@ -512,15 +512,24 @@ fn f(borrowed s.0: obj, t.1: obj) -> int {
     assert_eq!(entry_of(text, "len"), []);
 }
 
-/// EPの補助の関数は6つで、`ep_helper`はそれだけを選ぶ。名前の似たほかの関数は選ばない。
+/// EPの補助の関数は8つで、`ep_helper`はそれだけを選ぶ。名前の似たほかの関数は選ばない。
 /// ネイティブのコードは、選んだ関数のエントリではタスクの上限を起こさない (docs/spec/native.mdの「タスクの上限」)。
 #[test]
 fn ep_helper_names_only_the_ep_helpers() {
-    let helpers = ["id$", "compose$", "prompt$", "resume$", "rewind$", "mask$"];
+    let helpers = [
+        "id$",
+        "compose$",
+        "prompt$",
+        "resume$",
+        "prompt$state",
+        "resume$state",
+        "rewind$state",
+        "mask$",
+    ];
     for name in helpers {
         assert!(eml_lir::ep_helper(name), "{name}");
     }
-    for name in ["f", "$cont$@[X]", "compose$x"] {
+    for name in ["f", "$op$ask", "compose$x"] {
         assert!(!eml_lir::ep_helper(name), "{name}");
     }
 }

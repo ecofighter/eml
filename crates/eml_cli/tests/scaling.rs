@@ -1780,10 +1780,10 @@ main () = println (show (count {n} (fn r -> r)))
     assert_eq!(tail_edges(&text, "count$lambda0@#…"), ["apply"]);
 }
 
-/// `k` を値として使う節 (`Iter.generate` の `yield` の節) は節の写し `<g>{k}` になり、handler の複製 (`{H=…}`) に
-/// 展開される。`Iter` をデータに通して
-/// `Iter.fold` に渡すので、`fold` が `Iter` の `k` を `apply` で再開するループになる。スタックもヒープも反復の数に
-/// よらない (docs/spec/core-ir.md の「handler の複製」)。
+/// `k`を値として使う節(`Iter.generate`の`yield`の節)は継続の関数について複製され、handlerの複製(`{H=…}`)に
+/// 展開される。`Iter`をデータに通して
+/// `Iter.fold`に渡すので、`fold`が`Iter`の`k`を`apply`で再開するループになる。スタックもヒープも反復の数に
+/// よらない (docs/spec/core-ir.mdの「handler の複製」)。
 #[test]
 fn a_resume_loop_through_a_clause_copy_stays_flat() {
     let program = |n: u64| {

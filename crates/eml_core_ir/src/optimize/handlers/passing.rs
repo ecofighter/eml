@@ -1,6 +1,6 @@
 //! 状態を渡す形のhandlerの複製(docs/spec/core-ir.mdの「handler の複製」)。どの節もすぐに再開するhandlerの
-//! 経路の関数fを、状態を変数で持ち回る1つの関数`f{H}`に写す。H宛ての`perform`には節の本体を展開し、その`resume`を
-//! `perform`の後ろのブロックへのジャンプにする。地点ごとに写さない節は、`resume`を`return`に替えた関数`<g>{r}`にして
+//! 経路の関数fを、状態を変数で持ち回る1つの関数`f{H}`に写す。H宛ての`perform`には節の本体を展開し、その末尾の再開を
+//! `perform`の後ろのブロックへのジャンプにする。地点ごとに写さない節は、再開を`return`に替えた関数`<g>{r}`にして
 //! 呼び、結果を下の複製の呼び出しと同じ形で受ける。経路の関数の呼び出しは、末尾かどうかによらず複製の
 //! 呼び出しにし、次の状態を結果の値の並び(`Returned`)で受ける。Hに触れない関数の呼び出しはそのまま残す。継続の
 //! 関数と合流のブロックの関数は作らない。
@@ -9,7 +9,7 @@ use super::super::blocks;
 use super::super::specialize::limited;
 use super::touch::Touching;
 use super::{ClauseUse, Copies, KnownFn, Perform, Shape, Table, capture_params, piece};
-use crate::tail::tail_position_call;
+use crate::tail::{tail_position_call, tail_resumption};
 use crate::translate::tuple_struct;
 use crate::{Block, Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_lir::push_var;
@@ -242,7 +242,7 @@ pub(super) fn receive(
     (stmts, Some(value), Some(next))
 }
 
-/// 節`clause`の末尾の`resume k(v, s)`の値を、`perform`の後ろへそのまま渡せるか。展開した節(`inlined`)の`resume`は、
+/// 節`clause`の末尾の再開で渡す値を、`perform`の後ろへそのまま渡せるか。展開した節(`inlined`)の再開は、
 /// `perform`の後ろのブロックへのジャンプになる。ジャンプの実引数にはboxの挿入が変換を入れないので
 /// (docs/spec/lir.mdの「位置の規則」)、vは`perform`の結果の変数と、sは状態の引数と、Reprも印も互換でなければならない。
 /// vが操作の引数なら、置き換える`perform`の実引数で比べる。`<g>{r}`の`return`にも同じ条件を求め、節の引数で比べる。
@@ -270,21 +270,17 @@ pub(super) fn resumes_fit(
                 _ => true,
             }
     };
+    let k = params[params.len() - 2];
     source.blocks.iter().all(|block| {
-        let Some((
-            _,
-            Call::Resume {
-                arg, state: next, ..
+        tail_resumption(block, k, state.is_some(), &program.c_functions).is_none_or(
+            |(_, arg, next)| {
+                fits(arg, perform.result()) && state.is_none_or(|state| fits(next, state))
             },
-        )) = tail_position_call(block, &program.c_functions)
-        else {
-            return true;
-        };
-        fits(*arg, perform.result()) && state.is_none_or(|state| fits(*next, state))
+        )
     })
 }
 
-/// 節の関数`clause`から作る`<g>{r}`の番号。gから`k`の引数を除き、末尾の`resume k(v, s)`を、vとsの並びの`return`に
+/// 節の関数`clause`から作る`<g>{r}`の番号。gから`k`の引数を除き、末尾の再開を、vとsの並びの`return`に
 /// 替えた関数である。`result`はvだけの並びで、`perform`の結果のものである。節の関数はちょうど1つのhandleに属し、handleが
 /// 経路と状態を決めるので、鍵も名前も節の関数だけでよい(docs/spec/core-ir.mdの「handler の複製」)。
 fn clause_function(
@@ -310,18 +306,17 @@ fn clause_function(
     code.split = None;
     code.ret = info.repr;
     code.ret_mark = info.mark;
-    let k = code.params().len() - 2;
-    code.blocks[0].params.remove(k);
+    let position = code.params().len() - 2;
+    let k = code.blocks[0].params.remove(position);
     let next = code.blocks.len() as u32;
     let mut extra = Vec::new();
     for number in 0..code.blocks.len() {
         let block = &mut code.blocks[number];
-        let Some((at, &Call::Resume { arg, state: s, .. })) =
-            tail_position_call(block, &program.c_functions)
+        let Some((at, arg, s)) = tail_resumption(block, k, state.is_some(), &program.c_functions)
         else {
             continue;
         };
-        // `return`は、それが代わる`resume`の出どころを持つ(docs/spec/lir.mdの「出どころ」)
+        // `return`は、それが代わる再開の出どころを持つ(docs/spec/lir.mdの「出どころ」)
         let origin = block.stmts[at].at;
         let mut stmts = std::mem::take(&mut block.stmts);
         stmts.truncate(at);
@@ -490,6 +485,7 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                             clause,
                             &clause_args,
                             current_state.map_or(Atom::Unit, Atom::Var),
+                            stateful,
                             here + 1,
                             &program.c_functions,
                             |_, value, next| {

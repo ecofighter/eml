@@ -1,4 +1,4 @@
-//! handle、`perform`、`resume`、`mask`の変換と、節ごとのin-placeのエントリ
+//! handle、`perform`、`mask`の変換と、節ごとのin-placeのエントリ
 //! (docs/spec/core-ir.mdの「handle と `prompt$`」「再開と状態」
 //! 「`perform` と節の3つの形」「`mask` の包み」)。エントリを先にすべて決めてから、関数ごとに命令を置き換える。handleの場所は
 //! エントリの関数を`evidence`の命令に書くので、どの節がどの形になるかを先に知る必要があるためである。
@@ -8,7 +8,7 @@ use std::mem;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::builder::FnBuilder;
-use crate::tail::tail_position_call;
+use crate::tail::{resumes_at_every_return, tail_position_call, tail_resumption};
 use crate::{Call, CoreFn, Program, Rhs, Stmt, StmtKind, TermKind};
 use eml_extern::CFunction;
 use eml_lir::{
@@ -29,23 +29,23 @@ pub(super) fn entries(
     let mut clauses = Vec::new();
     for function in &program.functions[..count] {
         for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
-            if let Some((effect, values)) = handled(stmt) {
+            if let Some((effect, stateful, values)) = handled(stmt) {
                 for (op, &value) in values.iter().enumerate() {
-                    clauses.push((clause_target(function, value), effect, op as u32));
+                    clauses.push((clause_target(function, value), effect, stateful, op as u32));
                 }
             }
         }
     }
     let mut entries = FxHashMap::default();
-    for (clause, effect, op) in clauses {
+    for (clause, effect, stateful, op) in clauses {
         // 同じ g を2回書き換えると、エントリの引数と状態の取り出しが重なる。translate は節ごとに別の g を作る
         debug_assert!(
             !entries.contains_key(&clause),
             "a clause function is handled once"
         );
         let operation = operation(&program.effects, effect, op);
-        let entry = if runs_in_place(program, program.function(clause), operation) {
-            into_entry(program, clause, effect, op);
+        let entry = if runs_in_place(program, program.function(clause), operation, stateful) {
+            into_entry(program, clause, effect, stateful, op);
             clause
         } else {
             let entry = yielding_entry(program, helpers, clause, effect, op);
@@ -57,7 +57,7 @@ pub(super) fn entries(
     entries
 }
 
-/// 関数の handle、`perform`、`resume`、`mask` を置き換え、yield の地点の扱いを変える所を返す。ブロックは分けずに
+/// 関数のhandle、`perform`、`mask`を置き換え、yieldの地点の扱いを変える所を返す。ブロックは分けずに
 /// 文を足すだけなので、ブロックの番号は変わらない。
 pub(super) fn lower(
     program: &mut Program,
@@ -75,13 +75,7 @@ pub(super) fn lower(
     {
         return annotations;
     }
-    let handles = source
-        .blocks
-        .iter()
-        .flat_map(|block| &block.stmts)
-        .any(|stmt| handled(stmt).is_some());
     let mut function = source.clone();
-    let prompt = handles.then(|| helpers.prompt(program));
     // 節の値のクロージャはhandleのためだけに作られるので、その文を消し、関数と捕獲をevidenceのエントリにする。
     // handleのほかに使いのある節の変数は内部の誤りである。translateは節の`closure`とhandleの間に、ほかの節と
     // `return`の節の`closure`しか置かないので、捕獲は呼び出しもyieldの地点もまたがない
@@ -90,7 +84,7 @@ pub(super) fn lower(
         .iter()
         .flat_map(|block| &block.stmts)
         .filter_map(handled)
-        .flat_map(|(_, values)| values)
+        .flat_map(|(_, _, values)| values)
         .filter_map(|value| match value {
             Atom::Var(var) => Some(*var),
             _ => None,
@@ -116,7 +110,7 @@ pub(super) fn lower(
         .iter()
         .flat_map(|block| &block.stmts)
         .filter_map(handled)
-        .flat_map(|(_, values)| values)
+        .flat_map(|(_, _, values)| values)
         .filter(|value| matches!(value, Atom::Var(_)))
         .count();
     assert!(
@@ -163,7 +157,7 @@ pub(super) fn lower(
                         },
                     mask: _,
                 } => {
-                    let prompt = prompt.expect("`prompt$` is made for a function with a handle");
+                    let prompt = helpers.prompt(program, init.is_some());
                     let entries = clauses
                         .iter()
                         .map(|value| {
@@ -202,19 +196,6 @@ pub(super) fn lower(
                         },
                     mask: _,
                 } => out.perform(var, effect, op, args),
-                Rhs::Call {
-                    call: Call::Resume { k, arg, state },
-                    mask,
-                } => {
-                    // 再開した計算の yield は、`k` の外側の row、つまりこの関数の row を通る
-                    let apply = Call::Apply {
-                        callee: k,
-                        args: vec![arg, state],
-                        yields,
-                        prompt: None,
-                    };
-                    out.masked_call(&mut annotations, id, var, apply, mask, yields);
-                }
                 Rhs::Call { call, mask } if mask.is_some() => {
                     out.masked_call(&mut annotations, id, var, call, mask, yields);
                 }
@@ -235,7 +216,7 @@ fn lowered(stmt: &Stmt) -> bool {
             var: _,
             rhs:
                 Rhs::Call {
-                    call: Call::Handle { .. } | Call::Perform { .. } | Call::Resume { .. },
+                    call: Call::Handle { .. } | Call::Perform { .. },
                     mask: _,
                 },
         } => true,
@@ -247,8 +228,8 @@ fn lowered(stmt: &Stmt) -> bool {
     }
 }
 
-/// handle の文なら、そのエフェクトと節の値。
-fn handled(stmt: &Stmt) -> Option<(u32, &Vec<Atom>)> {
+/// handleの文なら、そのエフェクト、状態つきか、節の値。
+fn handled(stmt: &Stmt) -> Option<(u32, bool, &Vec<Atom>)> {
     match &stmt.kind {
         StmtKind::Let {
             var: _,
@@ -257,14 +238,14 @@ fn handled(stmt: &Stmt) -> Option<(u32, &Vec<Atom>)> {
                     call:
                         Call::Handle {
                             effect,
-                            init: _,
+                            init,
                             body: _,
                             clauses,
                             ret: _,
                         },
                     mask: _,
                 },
-        } => Some((*effect, clauses)),
+        } => Some((*effect, init.is_some(), clauses)),
         _ => None,
     }
 }
@@ -294,103 +275,69 @@ fn clause_target(function: &CoreFn, value: Atom) -> FnIdx {
     })
 }
 
-/// すぐに再開し、本体に yield の地点がない節か (docs/spec/core-ir.md の
-/// 「`perform` と節の3つの形」)。EP の前の命令で、yield の地点になるものがないことを確かめる。`k` の使いが末尾の
-/// `resume` の呼ばれる値だけなら、どの道でも `k` を1回だけ、最後に再開する。IO の extern と `never` の操作は、
-/// 巻き戻しで κ を作らずに中断するので、yield の地点に数えない。その場で動く節の本体は under の形で handler の
-/// 外側の `evv` で動くので、中断は handle の外の handler に届く。
-fn runs_in_place(program: &Program, clause: &CoreFn, operation: &OperationInfo) -> bool {
-    if !operation.resumable {
+/// すぐに再開し、本体にyieldの地点がない節か(docs/spec/core-ir.mdの「`perform` と節の3つの形」)。どの`return`も`k`の
+/// 末尾の再開で終わり、`k`をほかで使わなければ、どの道でも`k`を1回だけ、最後に再開する。IOのexternと`never`の操作は、
+/// 巻き戻しでκを作らずに中断するので、yieldの地点に数えない。その場で動く節の本体はunderの形でhandlerの外側の`evv`で
+/// 動くので、中断はhandleの外のhandlerに届く。
+fn runs_in_place(
+    program: &Program,
+    clause: &CoreFn,
+    operation: &OperationInfo,
+    stateful: bool,
+) -> bool {
+    if !operation.resumable || !resumes_at_every_return(clause, stateful, &program.c_functions) {
         return false;
     }
-    let params = clause.params();
-    let k = params[params.len() - 2];
-    let mut returns = 0;
-    for block in &clause.blocks {
-        let tail = tail_position_call(block, &program.c_functions);
-        match block.term.kind {
-            TermKind::Return(_) => {
-                let resumed = matches!(
-                    tail,
-                    Some((_, Call::Resume { k: Atom::Var(var), .. })) if *var == k
-                );
-                if !resumed {
-                    return false;
-                }
-                returns += 1;
-            }
-            TermKind::Jump { .. } | TermKind::Switch { .. } => {}
-        }
-        let tail = tail.map(|(at, _)| at);
-        for (at, stmt) in block.stmts.iter().enumerate() {
-            let yield_point = match &stmt.kind {
-                StmtKind::Let {
-                    var: _,
-                    rhs: Rhs::Call { call, mask },
-                } => {
-                    mask.is_some()
-                        || match call {
-                            // 末尾の位置の `resume` は、上で `k` の再開だと確かめた
-                            Call::Resume { .. } => tail != Some(at),
-                            Call::Perform {
-                                effect: _,
-                                op: _,
-                                resumable,
-                                args: _,
-                            } => *resumable,
-                            Call::Clause { .. } => true,
-                            Call::Handle { .. } => clause.yields,
-                            Call::Direct(target, _) => program.function(*target).yields,
-                            Call::Apply {
-                                callee: _,
-                                args: _,
-                                yields,
-                                prompt: _,
-                            } => *yields,
-                            Call::Par { .. } => false,
-                        }
-                }
-                _ => continue,
+    clause.blocks.iter().all(|block| {
+        // 末尾の位置の呼び出しは、上で`k`の再開だと確かめた
+        let tail = tail_position_call(block, &program.c_functions).map(|(at, _)| at);
+        block.stmts.iter().enumerate().all(|(at, stmt)| {
+            let StmtKind::Let {
+                var: _,
+                rhs: Rhs::Call { call, mask },
+            } = &stmt.kind
+            else {
+                return true;
             };
-            if yield_point {
-                return false;
-            }
-        }
-    }
-    let mut uses = 0;
-    let mut count = |atom: Atom| uses += usize::from(atom == Atom::Var(k));
-    for block in &clause.blocks {
-        block
-            .stmts
-            .iter()
-            .for_each(|stmt| stmt.kind.for_each_atom(&mut count));
-        block.term.kind.for_each_atom(&mut count);
-    }
-    uses == returns
+            let yields = match call {
+                Call::Perform { resumable, .. } => *resumable,
+                Call::Clause { .. } => true,
+                Call::Handle { .. } => clause.yields,
+                Call::Direct(target, _) => program.function(*target).yields,
+                Call::Apply { yields, .. } => *yields,
+                Call::Par { .. } => false,
+            };
+            tail == Some(at) || (mask.is_none() && !yields)
+        })
+    })
 }
 
-/// すぐに再開する節の関数 g を、その場でエントリにする。引数を「捕獲、evidence、操作の引数」にし、状態はエントリの先頭で
-/// evidence の欄から取り出す。末尾の `resume k(v, s)` は、状態を欄に戻して v を返す形にする。本体が何かを呼ぶなら
-/// under の形にし、エントリの先頭で `evv` を evidence の外側に替え、`return` の前に戻す。節の本体は handler の外側で
-/// 動くので、本体の中の中断と `perform` が handle の本体の中の handler に届かないようにするためである。何も呼ばず、
-/// `faults` でない extern だけを使う節では `evv` を読む命令がないので、替えない (docs/spec/core-ir.md の
+/// すぐに再開する節の関数gを、その場でエントリにする。引数を「捕獲、evidence、操作の引数」にし、状態はエントリの先頭で
+/// evidenceの欄から取り出す。末尾の再開は、状態を欄に戻してvを返す形にする。本体が何かを呼ぶなら
+/// underの形にし、エントリの先頭で`evv`をevidenceの外側に替え、`return`の前に戻す。節の本体はhandlerの外側で
+/// 動くので、本体の中の中断と`perform`がhandleの本体の中のhandlerに届かないようにするためである。何も呼ばず、
+/// `faults`でないexternだけを使う節では`evv`を読む命令がないので、替えない (docs/spec/core-ir.mdの
 /// 「`perform` と節の3つの形」)。
-fn into_entry(program: &mut Program, clause: FnIdx, effect: u32, op: u32) {
+fn into_entry(program: &mut Program, clause: FnIdx, effect: u32, stateful: bool, op: u32) {
     let operation = operation(&program.effects, effect, op);
     let operation_params = operation.params.len();
     let ret_mark = operation.ret_mark;
-    let resumes: Vec<(usize, usize)> = program
+    let params = program.function(clause).params().to_vec();
+    let k = params[params.len() - 2];
+    let resumes: Vec<(usize, (usize, Atom, Atom))> = program
         .function(clause)
         .blocks
         .iter()
         .enumerate()
         .filter_map(|(index, block)| {
-            tail_position_call(block, &program.c_functions).map(|(at, _)| (index, at))
+            Some((
+                index,
+                tail_resumption(block, k, stateful, &program.c_functions)?,
+            ))
         })
         .collect();
     let function = &mut program.functions[clause.0 as usize];
     let under = calls_anything(function, &resumes, &program.c_functions);
-    let params = function.params().to_vec();
     let captures = params.len() - operation_params - 2;
     let state = params[params.len() - 1];
     let evidence = fresh(&mut function.vars, "e", Repr::Cev, Mark::Unr);
@@ -410,7 +357,7 @@ fn into_entry(program: &mut Program, clause: FnIdx, effect: u32, op: u32) {
         (w, o)
     });
     let mut values = Vec::new();
-    for (index, at) in resumes {
+    for (index, (at, arg, resumed)) in resumes {
         let unit = fresh(
             &mut function.vars,
             "u",
@@ -427,34 +374,9 @@ fn into_entry(program: &mut Program, clause: FnIdx, effect: u32, op: u32) {
             (unit, w)
         });
         let block = &mut function.blocks[index];
-        let StmtKind::Let {
-            var: result,
-            rhs:
-                Rhs::Call {
-                    call:
-                        Call::Resume {
-                            k: _,
-                            arg,
-                            state: resumed,
-                        },
-                    mask: _,
-                },
-        } = block.stmts[at].kind
-        else {
-            unreachable!("every return of a clause run in place returns a tail resume");
-        };
-        // 末尾の位置の呼び出しの後には、結果を読まない純粋な `let` だけが残りうる。結果の変数は下で消えるので、
-        // 後ろの文が読んでいれば変換の誤りである
-        debug_assert!(
-            block.stmts[at + 1..].iter().all(|stmt| {
-                let mut reads = false;
-                stmt.kind
-                    .for_each_atom(|atom| reads |= atom == Atom::Var(result));
-                !reads
-            }),
-            "no statement after the tail resume reads its result"
-        );
-        // `resume`に代わる文は`resume`の出どころを保ち、足す`evv`の戻しはそれを受ける
+        // 後ろに残るのは、`return`の使わない純粋な`let`だけである(`tail_position_call`)。再開の結果を読むものもある
+        block.stmts.truncate(at + 1);
+        // 末尾の再開に代わる文はその再開の出どころを保ち、足す`evv`の戻しはそれを受ける
         // (docs/spec/core-ir.mdの「`perform` と節の3つの形」)
         let stmt = &mut block.stmts[at];
         stmt.kind = StmtKind::Let {
@@ -535,10 +457,14 @@ fn into_entry(program: &mut Program, clause: FnIdx, effect: u32, op: u32) {
     function.split = None;
 }
 
-/// 節の本体が、末尾の `resume` のほかに呼び出しか、中断を始めうる (`faults` の) extern を持つか。`resumes` は末尾の
-/// `resume` の位置である。IO の失敗と `Panic` は handle の外の `try_io` と `try_panic` が捕まえるので、そうした extern
-/// を持つ節も under の形にする (docs/spec/core-ir.md の「`perform` と節の3つの形」)。
-fn calls_anything(clause: &CoreFn, resumes: &[(usize, usize)], c_functions: &[CFunction]) -> bool {
+/// 節の本体が、末尾の再開のほかに呼び出しか、中断を始めうる(`faults`の) externを持つか。`resumes`は末尾の
+/// 再開の位置である。IOの失敗と`Panic`はhandleの外の`try_io`と`try_panic`が捕まえるので、そうしたextern
+/// を持つ節もunderの形にする (docs/spec/core-ir.mdの「`perform` と節の3つの形」)。
+fn calls_anything(
+    clause: &CoreFn,
+    resumes: &[(usize, (usize, Atom, Atom))],
+    c_functions: &[CFunction],
+) -> bool {
     clause.blocks.iter().enumerate().any(|(index, block)| {
         block
             .stmts
@@ -548,7 +474,9 @@ fn calls_anything(clause: &CoreFn, resumes: &[(usize, usize)], c_functions: &[CF
                 StmtKind::Let {
                     var: _,
                     rhs: Rhs::Call { .. },
-                } => !resumes.contains(&(index, at)),
+                } => !resumes
+                    .iter()
+                    .any(|&(block, (stmt, ..))| (block, stmt) == (index, at)),
                 StmtKind::Let {
                     var: _,
                     rhs: Rhs::Extern { ext, args: _ },
@@ -680,7 +608,7 @@ impl Out<'_> {
         block: BlockId,
         result: VarId,
         effect: u32,
-        init: Atom,
+        init: Option<Atom>,
         body: Atom,
         entries: Vec<(FnIdx, Vec<Atom>)>,
         ret: Atom,
@@ -693,7 +621,7 @@ impl Out<'_> {
             Mark::Lin,
             Rhs::Evidence {
                 effect,
-                state: init,
+                state: init.unwrap_or(Atom::Unit),
                 outer: Atom::Var(outer),
                 entries,
             },

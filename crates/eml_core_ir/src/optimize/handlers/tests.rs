@@ -36,7 +36,7 @@ internal yields uniform from 0 fn body(p.0: unit) -> int {
 }
 internal uniform from 1 fn ask(t.0: (,){int, int}, p.1: unit, $k.2: tobj lin, p.3: (,){int, int}) -> int {
   scope s0: clause \"Ask.ask\" \"main\" @\"main.em\":8:5..8:28
-  let t.4: int = resume $k.2(1, t.0) @\"main.em\":8:22
+  let t.4: int = yields apply $k.2(1, t.0) @\"main.em\":8:22
   return t.4 @\"main.em\":8:22
 }
 internal uniform from 0 fn ret($r.0: int, p.1: (,){int, int}) -> int {
@@ -150,7 +150,7 @@ fn layers(n: usize) -> Program {
         };
         text.push_str(&format!(
             "{mark}fn {name}(p.0: unit) -> int {{
-  let t.1: int = handle E{k}((), &b{k}) {{ op{k}: &c{k} }} return &r{k}
+  let t.1: int = handle E{k}(&b{k}) {{ op{k}: &c{k} }} return &r{k}
   return t.1
 }}
 yields fn b{k}(p.0: unit) -> int {{
@@ -165,7 +165,7 @@ fn r{k}(r.0: int, p.1: unit) -> int {{
         ));
         text.push_str(&match k {
             0 => "fn c0(x.0: int, $k.1: tobj lin, p.2: unit) -> int {
-  let t.3: int = resume $k.1(x.0, ())
+  let t.3: int = yields apply $k.1(x.0)
   return t.3
 }
 "
@@ -173,7 +173,7 @@ fn r{k}(r.0: int, p.1: unit) -> int {{
             _ => format!(
                 "yields fn c{k}(x.0: int, $k.1: tobj lin, p.2: unit) -> int {{
   let t.3: int = perform E{outer}.op{outer}(x.0)
-  let t.4: int = resume $k.1(t.3, ())
+  let t.4: int = yields apply $k.1(t.3)
   return t.4
 }}
 ",
@@ -222,7 +222,7 @@ fn a_copy_cut_at_a_perform_carries_no_dead_scope() {
 effect E { a(int) -> int, b(int) -> int }
 entry main
 fn main(p.0: unit) -> int {
-  let t.1: int = handle E((), &f) { a: &ca, b: &cb } return &ret
+  let t.1: int = handle E(&f) { a: &ca, b: &cb } return &ret
   return t.1
 }
 yields fn f(p.0: unit) -> int {
@@ -231,11 +231,11 @@ yields fn f(p.0: unit) -> int {
   return t.2
 }
 fn ca(x.0: int, $k.1: tobj lin, p.2: unit) -> int {
-  let t.3: int = resume $k.1(x.0, ())
+  let t.3: int = yields apply $k.1(x.0)
   return t.3
 }
 fn cb(x.0: int, $k.1: tobj lin, p.2: unit) -> int {
-  let t.3: int = resume $k.1(x.0, ())
+  let t.3: int = yields apply $k.1(x.0)
   return x.0
 }
 fn ret(r.0: int, p.1: unit) -> int {

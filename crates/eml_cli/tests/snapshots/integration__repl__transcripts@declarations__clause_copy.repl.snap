@@ -1,0 +1,31 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/declarations/clause_copy.repl
+---
+> effect Pick where
+.   multi pick : Int -> Int
+.
+> plain : Int -> <Panic> Int
+. plain n =
+.   handle pick n * 10 with
+.     | ctl pick x k -> k x + k (x + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)
+.
+> counted : Int -> <Panic> Int
+. counted n =
+.   handle pick n * 10 from 1 with
+.     | ctl pick x k s -> k x (s + 1) - k (x + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1) s
+.     | return x s -> x * 100 + s
+.
+> plain 1
+470
+> counted 1
+-44999
+> plain 2 + plain 3
+1000
+> counted 2 + plain 1
+-44529
+> plain 1
+470
+--- close ---
+no leaks

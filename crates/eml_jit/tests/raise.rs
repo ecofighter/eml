@@ -284,7 +284,7 @@ fn try_panic(f.0: tobj, c.1: tobj) -> tobj {
   let w.5: evv = prim evv_enter(w.2, ev.3)
   let u.6: unit = prim evv_set(w.5)
   let x.7: tobj poly = yields apply f.0(()) prompt ev.3
-  tail call prompt$(ev.3, &return$, x.7)
+  tail call prompt$state(ev.3, &return$, x.7)
 }
 clause core.Prelude.Panic.panicked fn panicked$entry(e.0: cev, m.1: obj) -> obj poly {
   decref m.1
@@ -295,7 +295,7 @@ clause core.Prelude.Panic.panicked fn panicked$entry(e.0: cev, m.1: obj) -> obj 
 fn panicked$clause(c.0: tobj) -> tobj {
   return c.0
 }
-yields fn prompt$(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
+yields fn prompt$state(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
   let w.3: evv = prim ev_take_evv(ev.0)
   let u.4: unit = prim evv_set(w.3)
   let s.5: int = prim yield_status(ev.0)
@@ -310,7 +310,7 @@ b2:
   let c.10: tobj poly = prim yield_finish()
   let st.11: tobj poly = prim ev_last_state(ev.0)
   let h.26: rev = prim ev_retire(ev.0)
-  let k.12: tobj poly = closure resume$(h.26, ret.1, k.9)
+  let k.12: tobj poly = closure resume$state(h.26, ret.1, k.9)
   tail yields apply c.10(k.12, st.11)
 b3:
   let u.14: unit = drop ret.1
@@ -324,22 +324,22 @@ b4:
   let st.20: tobj poly = prim ev_last_state(ev.0)
   let k.21: tobj poly = prim yield_cont_take()
   let h.28: rev = prim ev_retire(ev.0)
-  let k.22: tobj poly = closure rewind$(h.28, ret.1, st.20, k.21)
+  let k.22: tobj poly = closure rewind$state(h.28, ret.1, st.20, k.21)
   let u.23: unit = prim yield_cont_set(k.22)
   let d.24: obj poly = prim dummy()
   return d.24
 }
-yields fn resume$(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
+yields fn resume$state(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
   let e.5: ev lin = prim ev_renew(h.0, s.4)
   decref h.0
   let w.6: evv = prim evv_get()
   let w.7: evv = prim evv_enter(w.6, e.5)
   let u.8: unit = prim evv_set(w.7)
   let x.9: tobj poly = yields apply k.2(v.3) prompt e.5
-  tail call prompt$(e.5, ret.1, x.9)
+  tail call prompt$state(e.5, ret.1, x.9)
 }
-yields fn rewind$(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
-  tail call resume$(h.0, ret.1, k.3, v.4, s.2)
+yields fn rewind$state(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
+  tail call resume$state(h.0, ret.1, k.3, v.4, s.2)
 }
 fn return$(r.0: tobj, s.1: unit) -> tobj {
   return r.0

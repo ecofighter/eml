@@ -3675,7 +3675,7 @@ fn root_primitives_move_tobj_values() {
 
 /// いちばん小さい`prompt$`。印の変数と、印の付いた`apply`の結果を受け取る。verifierは`apply`の直後にその呼び出しを
 /// 求める (docs/spec/lir.mdの「着地の印」)。
-const PROMPT: &str = "yields fn prompt$(ev.0: ev lin, x.1: tobj poly) -> tobj poly {\n  let u.2: unit = drop ev.0\n  return x.1\n}\n";
+const PROMPT: &str = "yields fn prompt$state(ev.0: ev lin, x.1: tobj poly) -> tobj poly {\n  let u.2: unit = drop ev.0\n  return x.1\n}\n";
 
 /// `Land`と、そのエントリの関数。着地の印のevidenceを`evidence`で作るテストが、エントリに使う。
 const LAND: &str = "\
@@ -3712,7 +3712,7 @@ fn prompt_marker_is_accepted() {
         "{LAND}fn f(b.0: tobj, w.1: evv) -> tobj {{
   let ev.2: ev lin = evidence Land((), w.1) [&land$entry]
   let x.3: tobj = yields apply b.0(()) prompt ev.2
-  let r.4: tobj = call prompt$(ev.2, x.3)
+  let r.4: tobj = call prompt$state(ev.2, x.3)
   return r.4
 }}
 {PROMPT}"
@@ -3765,7 +3765,7 @@ fn prompt_marker_on_a_non_ev_variable_is_rejected() {
 fn prompt_marker_on_an_unowned_variable_is_rejected() {
     let text = made(
         LAND,
-        "  let u.3: unit = drop ev.2\n  let x.4: tobj = yields apply b.0(()) prompt ev.2\n  let r.5: tobj = call prompt$(ev.2, x.4)\n  return r.5\n",
+        "  let u.3: unit = drop ev.2\n  let x.4: tobj = yields apply b.0(()) prompt ev.2\n  let r.5: tobj = call prompt$state(ev.2, x.4)\n  return r.5\n",
         "tobj",
     ) + PROMPT;
     assert_eq!(
@@ -3848,7 +3848,7 @@ fn try_panic(f.0: tobj, c.1: tobj) -> tobj {
   let w.5: evv = prim evv_enter(w.2, ev.3)
   let u.6: unit = prim evv_set(w.5)
   let x.7: tobj poly = yields apply f.0(()) prompt ev.3
-  tail call prompt$(ev.3, &return$, x.7)
+  tail call prompt$state(ev.3, &return$, x.7)
 }
 clause core.Prelude.Panic.panicked fn panicked$entry(e.0: cev, m.1: obj) -> obj poly {
   decref m.1
@@ -3859,7 +3859,7 @@ clause core.Prelude.Panic.panicked fn panicked$entry(e.0: cev, m.1: obj) -> obj 
 fn panicked$clause(c.0: tobj) -> tobj {
   return c.0
 }
-yields fn prompt$(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
+yields fn prompt$state(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
   let w.3: evv = prim ev_take_evv(ev.0)
   let u.4: unit = prim evv_set(w.3)
   let s.5: int = prim yield_status(ev.0)
@@ -3874,7 +3874,7 @@ b2:
   let c.10: tobj poly = prim yield_finish()
   let st.11: tobj poly = prim ev_last_state(ev.0)
   let h.13: rev = prim ev_retire(ev.0)
-  let k.12: tobj poly = closure resume$(h.13, ret.1, k.9)
+  let k.12: tobj poly = closure resume$state(h.13, ret.1, k.9)
   tail yields apply c.10(k.12, st.11)
 b3:
   let u.14: unit = drop ret.1
@@ -3888,22 +3888,22 @@ b4:
   let st.20: tobj poly = prim ev_last_state(ev.0)
   let k.21: tobj poly = prim yield_cont_take()
   let h.25: rev = prim ev_retire(ev.0)
-  let k.22: tobj poly = closure rewind$(h.25, ret.1, st.20, k.21)
+  let k.22: tobj poly = closure rewind$state(h.25, ret.1, st.20, k.21)
   let u.23: unit = prim yield_cont_set(k.22)
   let d.24: obj poly = prim dummy()
   return d.24
 }
-yields fn resume$(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
+yields fn resume$state(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
   let e.5: ev lin = prim ev_renew(h.0, s.4)
   decref h.0
   let w.6: evv = prim evv_get()
   let w.7: evv = prim evv_enter(w.6, e.5)
   let u.8: unit = prim evv_set(w.7)
   let x.9: tobj poly = yields apply k.2(v.3) prompt e.5
-  tail call prompt$(e.5, ret.1, x.9)
+  tail call prompt$state(e.5, ret.1, x.9)
 }
-yields fn rewind$(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
-  tail call resume$(h.0, ret.1, k.3, v.4, s.2)
+yields fn rewind$state(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
+  tail call resume$state(h.0, ret.1, k.3, v.4, s.2)
 }
 fn return$(r.0: tobj, s.1: unit) -> tobj {
   return r.0
@@ -4236,10 +4236,10 @@ fn landing_on(params: &str, args: &str, body: &str) -> String {
         "{LAND}fn f(b.0: tobj, w.1: evv{params}) -> tobj {{
   let ev.{ev}: ev lin = evidence Land((), w.1) [&land$entry]
   let x.{x}: tobj = yields apply b.0(()) prompt ev.{ev}
-  let r.{r}: tobj = call prompt$(ev.{ev}, x.{x}{args})
+  let r.{r}: tobj = call prompt$state(ev.{ev}, x.{x}{args})
   return r.{r}
 }}
-yields fn prompt$(ev.0: ev lin, x.1: tobj poly{params}) -> tobj poly {{
+yields fn prompt$state(ev.0: ev lin, x.1: tobj poly{params}) -> tobj poly {{
 {body}}}
 fn g() -> unit {{
   return ()
@@ -4270,13 +4270,13 @@ fn a_landing_enters_a_function_that_finishes_first() {
 
 #[test]
 fn a_landing_enters_a_function_that_returns_in_flight_only_when_it_is_marked_yields() {
-    let call = "  tail call prompt$(ev.3, &return$, x.7)\n";
+    let call = "  tail call prompt$state(ev.3, &return$, x.7)\n";
     assert!(TRY_PANIC.contains(call));
     let probe = TRY_PANIC
         .replace("fn try_panic", "yields fn try_panic")
         .replace(
             call,
-            "  let r.8: tobj poly = call prompt$(ev.3, &return$, x.7)
+            "  let r.8: tobj poly = call prompt$state(ev.3, &return$, x.7)
   let m.9: obj = const \"boom\"
   let z.10: tobj = extern core.Prelude.panic(m.9)
   decref z.10
@@ -4286,7 +4286,7 @@ fn a_landing_enters_a_function_that_returns_in_flight_only_when_it_is_marked_yie
     // 印があれば、`prompt$`の呼び出しはyieldしうる呼び出しで、窓の規則がその後の行を拒む
     assert_eq!(
         check(&probe),
-        Err("`prompt$` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `try_panic`".to_string())
+        Err("`prompt$state` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `try_panic`".to_string())
     );
     let unmarked = probe.replace("yields fn prompt$", "fn prompt$");
     assert_eq!(
@@ -5715,17 +5715,17 @@ fn the_owner_of_an_evidence_is_linear() {
 {PROMPT}"
         )
     };
-    let once = owner("  let r.5: tobj poly = call prompt$(ev.2, x.4)\n  return r.5\n");
+    let once = owner("  let r.5: tobj poly = call prompt$state(ev.2, x.4)\n  return r.5\n");
     assert_eq!(check(&once), Ok(()));
     let shared = owner(
-        "  dup ev.2\n  let r.5: tobj poly = call prompt$(ev.2, x.4)\n  let u.6: unit = drop ev.2\n  return r.5\n",
+        "  dup ev.2\n  let r.5: tobj poly = call prompt$state(ev.2, x.4)\n  let u.6: unit = drop ev.2\n  return r.5\n",
     );
     assert_eq!(
         check(&shared),
         Err("`ev.2` (lin) is duplicated, but only unr can be in `f`".to_string())
     );
     let twice = owner(
-        "  let r.5: tobj poly = call prompt$(ev.2, x.4)\n  let r.6: tobj poly = call prompt$(ev.2, r.5)\n  return r.6\n",
+        "  let r.5: tobj poly = call prompt$state(ev.2, x.4)\n  let r.6: tobj poly = call prompt$state(ev.2, r.5)\n  return r.6\n",
     );
     assert_eq!(
         check(&twice),
@@ -5734,7 +5734,7 @@ fn the_owner_of_an_evidence_is_linear() {
     let clause_marker = format!(
         "{ENTRY}fn f(b.0: tobj, e.1: cev) -> tobj poly {{
   let x.2: tobj poly = yields apply b.0(()) prompt e.1
-  let r.3: tobj poly = call prompt$(e.1, x.2)
+  let r.3: tobj poly = call prompt$state(e.1, x.2)
   return r.3
 }}
 {PROMPT}"
@@ -5745,18 +5745,21 @@ fn the_owner_of_an_evidence_is_linear() {
     );
     let clause_owner = format!(
         "{ENTRY}fn f(e.0: cev, x.1: tobj poly) -> tobj poly {{
-  let r.2: tobj poly = call prompt$(e.0, x.1)
+  let r.2: tobj poly = call prompt$state(e.0, x.1)
   return r.2
 }}
 {PROMPT}"
     );
     assert_eq!(
         check(&clause_owner),
-        Err("argument 0 of `prompt$` is `e.0` (cev), but the function takes ev in `f`".to_string())
+        Err(
+            "argument 0 of `prompt$state` is `e.0` (cev), but the function takes ev in `f`"
+                .to_string()
+        )
     );
     let unr = format!(
         "{ENTRY}fn f(ev.0: ev, x.1: tobj poly) -> tobj poly {{
-  let r.2: tobj poly = call prompt$(ev.0, x.1)
+  let r.2: tobj poly = call prompt$state(ev.0, x.1)
   return r.2
 }}
 {PROMPT}"

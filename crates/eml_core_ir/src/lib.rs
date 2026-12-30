@@ -25,7 +25,7 @@ mod verify;
 pub use evidence::evidence;
 pub use lowering::to_lir;
 pub use optimize::optimize;
-pub use pipeline::{Input, Pass, core_until, lower, lower_until};
+pub use pipeline::{Input, Pass, core_until, lower, lower_from, lower_until};
 pub use translate::boxed_repr;
 pub use verify::{verify_evidence, verify_placed, verify_translated};
 
@@ -91,11 +91,11 @@ impl Program {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoreFn {
     pub name: String,
-    /// 内部の関数。値として生まれる関数である。translate のラムダ、handle の本体、節と `return` の節、包む関数
-    /// (`$op$`、`$con$`、`$externN`、`$cont$`、`$cont$state`) と、optimize と EP が値として作る関数 (値として生まれた関数の
-    /// 複製、`k` として渡す継続の関数、`f$kN`) が当たる。ABI は決めない。ABI は型と一様な位置 (`split`) で決まる
-    /// (docs/spec/lir.md の「関数の ABI」)。optimize の複製の名前などが
-    /// この印を読む。テキストの形では `internal fn` と書く (docs/spec/core-ir.md)。
+    /// 内部の関数。値として生まれる関数である。translateのラムダ、handleの本体、節と`return`の節、包む関数
+    /// (`$op$`、`$con$`、`$externN`)と、optimizeとEPが値として作る関数(値として生まれた関数の
+    /// 複製、`k`として渡す継続の関数、`f$kN`) が当たる。ABIは決めない。ABIは型と一様な位置 (`split`) で決まる
+    /// (docs/spec/lir.mdの「関数の ABI」)。optimizeの複製の名前などが
+    /// この印を読む。テキストの形では`internal fn`と書く (docs/spec/core-ir.md)。
     pub internal: bool,
     /// 一様な位置の始まり (`eml_lir::LirFn::split`)。テキストの形では `fn` の直前に `uniform from N` と書く。
     pub split: Option<u32>,
@@ -590,13 +590,14 @@ pub enum Call {
         /// 見せず、呼び出しの後も生きている`ev`の変数である (docs/spec/lir.mdの「着地の印」)。
         prompt: Option<VarId>,
     },
-    /// handler を設け、本体の関数に `()` を適用する。translate だけが出し、EP が基本操作と `prompt$` の呼び出しに
-    /// 置き換える (docs/spec/core-ir.md の「handle と `prompt$`」)。本体と節と `return` の節は、捕まえた変数を先頭の
+    /// handlerを設け、本体の関数に`()`を適用する。translateだけが出し、EPが基本操作と`prompt$`の呼び出しに
+    /// 置き換える (docs/spec/core-ir.mdの「handle と `prompt$`」)。本体と節と`return`の節は、捕まえた変数を先頭の
     /// 引数に持つ関数の値である (docs/spec/core-ir.md)。節はエフェクトの操作の順に並ぶ。節は最後の引数で状態を、
-    /// `ret` は本体の値と状態を受ける。状態のない handler では `init` が `()` である (docs/spec/core-ir.md)。
+    /// `ret`は本体の値と状態を受ける。状態のないhandlerには`init`がなく、節と`ret`は状態に`()`を受ける
+    /// (docs/spec/core-ir.mdの「変換の規則」)。
     Handle {
         effect: u32,
-        init: Atom,
+        init: Option<Atom>,
         body: Atom,
         clauses: Vec<Atom>,
         ret: Atom,
@@ -610,9 +611,6 @@ pub enum Call {
         resumable: bool,
         args: Vec<Atom>,
     },
-    /// 継続を再開する。`state` は再開した handler の次の状態で、値は handle 式の値である。translate だけが出し、EP が
-    /// `apply` に置き換える (docs/spec/core-ir.md の「再開と状態」)。
-    Resume { k: Atom, arg: Atom, state: Atom },
     /// `effect`の操作`op`をする。`evv`から`effect`の最初のevidenceを探し、その操作のエントリを読み、evidenceと`args`で
     /// 呼ぶ。`args`は操作の引数で、引数と結果のReprは操作の表の`params`と`ret`から取る。`mask`は持たない
     /// (docs/spec/lir.mdの「節の呼び出し」)。
@@ -666,15 +664,10 @@ impl Call {
                 clauses,
                 ret,
             } => {
-                f(*init);
+                init.iter().for_each(|&atom| f(atom));
                 f(*body);
                 clauses.iter().for_each(|&atom| f(atom));
                 f(*ret);
-            }
-            Call::Resume { k, arg, state } => {
-                f(*k);
-                f(*arg);
-                f(*state);
             }
             Call::Par {
                 left,
@@ -717,15 +710,10 @@ impl Call {
                 clauses,
                 ret,
             } => {
-                f(init);
+                init.iter_mut().for_each(&mut f);
                 f(body);
                 clauses.iter_mut().for_each(&mut f);
                 f(ret);
-            }
-            Call::Resume { k, arg, state } => {
-                f(k);
-                f(arg);
-                f(state);
             }
             Call::Par {
                 left,

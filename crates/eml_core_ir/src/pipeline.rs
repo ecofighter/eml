@@ -65,7 +65,12 @@ pub fn core_until(input: Input, last: Pass) -> Program {
 /// reuseまでのすべてのパスをかけ、最後に正規形にしたLIR。エンジンに渡すプログラムはどれもここを通るので、
 /// 正規形にし忘れることがない(docs/spec/lir.mdの「パスの順番」、docs/spec/lir.mdの「正規形」)。
 pub fn lower(input: Input) -> eml_lir::Program {
-    let mut program = lower_until(input, eml_lir::Pass::Reuse);
+    lower_from(core_until(input, Pass::Optimize))
+}
+
+/// `lower`の、`optimize`より後の部分。`optimize`を飛ばした`Pass::Translate`の出力も受け取る。
+pub fn lower_from(core: Program) -> eml_lir::Program {
+    let mut program = passes_from(core, eml_lir::Pass::Reuse);
     eml_lir::canonical(&mut program);
     // 正規形にする段もパスと同じく、debugビルドでは後に所有の段のverifierをかける
     if cfg!(debug_assertions)
@@ -79,7 +84,13 @@ pub fn lower(input: Input) -> eml_lir::Program {
 
 /// EPの後のCore IRをLIRに写し、`last`までのLIRのパスをかける。正規形にはせず、パスの生の出力を返す。
 pub fn lower_until(input: Input, last: eml_lir::Pass) -> eml_lir::Program {
-    let mut program = to_lir(core_until(input, Pass::Evidence));
+    passes_from(core_until(input, Pass::Optimize), last)
+}
+
+fn passes_from(mut core: Program, last: eml_lir::Pass) -> eml_lir::Program {
+    evidence(&mut core);
+    check(&core, Pass::Evidence);
+    let mut program = to_lir(core);
     eml_lir::passes_until(&mut program, last);
     program
 }

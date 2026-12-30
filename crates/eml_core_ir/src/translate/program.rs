@@ -103,7 +103,7 @@ pub(super) struct ProgramBuilder {
     layout_ids: FxHashMap<LayoutKey, LayoutId>,
     /// コンストラクタのスキームの型。data の型の配置のフィールドの Repr を決める。
     constructor_types: FxHashMap<ConstructorId, TypeId>,
-    /// 型ごとの包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`、`$list$reverse`) を鍵で引く表。
+    /// 型ごとの包む関数 (`$op$`、`$con$`、`$list$reverse`) を鍵で引く表。
     wrappers: FxHashMap<WrapperKey, FnIdx>,
     pub(super) struct_types: StructTypes,
     /// IR が名指す構造体の形 (`Program.structs`)。
@@ -543,50 +543,6 @@ impl ProgramBuilder {
         let mut core = builder.finish(name, true, yields, ret, ret_mark, root);
         core.split = Some(0);
         self.finish(function, core);
-        function
-    }
-
-    /// 節の `k` を関数の値として使うときに、生の継続を捕まえて包む関数を作る。状態のない handler 用の `$cont$` は
-    /// `(k, v)` を、状態のある handler 用の `$cont$state` は `(k, v, s)` を受け、`resume` を末尾呼び出しする
-    /// (docs/spec/core-ir.md)。`k` の型ごとに1つ作る。`params` は `k` の型の、再開の値と状態の型で、`result` は結果の
-    /// 型である。`key`はそれらの型を型引数に持つ。
-    pub(super) fn continuation_wrapper(
-        &mut self,
-        hir: &HirProgram,
-        types: &TypeStore,
-        key: WrapperKey,
-        params: &[TypeId],
-        result: TypeId,
-    ) -> FnIdx {
-        if let Some(&function) = self.wrappers.get(&key) {
-            return function;
-        }
-        // 生の継続は `once` の操作なら `Lin`、`multi` なら `Unr` で、`k` の値の型からは決まらないので `poly` にする
-        let mut infos = vec![VarInfo::new("k", Repr::TObj, Mark::Poly)];
-        infos.extend(
-            params
-                .iter()
-                .zip(["v", "s"])
-                .map(|(&ty, name)| self.var_info(name, hir, types, ty)),
-        );
-        let result = self.var_info("t", hir, types, result);
-        // どの文脈からも呼ばれるので、yield しうるとみなす
-        let function = self.simple(
-            key.name.clone(),
-            true,
-            false,
-            infos,
-            |args| {
-                let mut args = args.into_iter();
-                let k = args.next().expect("k");
-                let arg = args.next().expect("v");
-                // 状態のない handler の状態は `()` である
-                let state = args.next().unwrap_or(Atom::Unit);
-                Rhs::call(Call::Resume { k, arg, state })
-            },
-            result,
-        );
-        self.wrappers.insert(key, function);
         function
     }
 

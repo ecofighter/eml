@@ -38,7 +38,7 @@ use eml_lir::{
 use crate::bound::listable;
 use crate::builder::{FnBuilder, Label};
 use expr::{ExternTarget, SplitPath, extern_target};
-use instances::{InstanceKind, Part, Target, WrapperKey, function_base};
+use instances::{InstanceKind, Part, Target, function_base};
 use names::NameTable;
 use pattern::{Known, MatchCtx, OccId, Occs, Path, Scrutinee, destructures};
 use program::{
@@ -52,19 +52,10 @@ use types::{StructTypes, split_arrows};
 pub use types::boxed_repr;
 pub(crate) use types::tuple_struct;
 
-/// 節の `k` の変換の形 (docs/spec/core-ir.md)。
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ContinuationForm {
-    /// `k` を生の継続のまま持ち、呼び出しを `Call::Resume` にする。`k` を捕まえた入れ子の関数でも生の継続のままである。
-    Direct,
-    /// 節のエントリで、生の継続を `$cont$` か `$cont$state` のクロージャに包み、それを `k` とする。
-    Wrapped,
-}
-
-/// 本体の中の局所変数ごとの参照の数。`continuation_forms` と同じく arena の式を全部見て数えるので、入れ子のラムダや
-/// handle の中の参照も、別の制御の道の参照も同じ数に入る。戻らない呼び出しの前の暗黙の `drop`
-/// (`BodyTypes::implicit_drops`) も1つの参照に数える。数えないと、別の枝の `match` だけが参照する `con` の変数を
-/// 決定木が開き、`drop` が残す `con` とフィールドを二重に持つためである (docs/spec/core-ir.md の「translate が決める印」と「戻らない呼び出しの前の `drop`」)。
+/// 本体の中の局所変数ごとの参照の数。arenaの式を全部見て数えるので、入れ子のラムダや
+/// handleの中の参照も、別の制御の道の参照も同じ数に入る。戻らない呼び出しの前の暗黙の`drop`
+/// (`BodyTypes::implicit_drops`) も1つの参照に数える。数えないと、別の枝の`match`だけが参照する`con`の変数を
+/// 決定木が開き、`drop`が残す`con`とフィールドを二重に持つためである (docs/spec/core-ir.mdの「translate が決める印」と「戻らない呼び出しの前の `drop`」)。
 fn references(
     body: &Body,
     implicit_drops: &FxHashMap<ExprId, Vec<LocalId>>,
@@ -83,57 +74,6 @@ fn references(
         *counts.entry(local).or_insert(0) += 1;
     }
     counts
-}
-
-/// 本体の中の節の継続の名前ごとの変換の形。名前の出現がすべて、引数をそろえた呼び出しの呼ばれる式か`drop`の値なら
-/// 直接の形にする。`as`やorパターンで1つの継続に名前がいくつも付いても、形は名前ごとに決める。式の種類ごとに子を
-/// たどらず、arenaの式を全部見て出現を数える。式の種類が増えて直接の呼び出しとして数え漏らした出現があっても、
-/// 包む形になるだけで、生の継続を関数の値として`apply`することはない。ただしこれは、生の継続に結ぶ局所変数がどれも
-/// `Body::continuations`にあることを前提にする。handleの変換が、節ごとにこれを`assert!`で確かめる。継続の局所変数は
-/// 本体の中で一意なので、入れ子のラムダやhandleの中の出現も同じ数に入る。
-fn continuation_forms(body: &Body) -> ArenaMap<LocalId, ContinuationForm> {
-    // 出現の数と、そのうち直接の形で扱える出現の数
-    let mut counts: ArenaMap<LocalId, (usize, usize)> = body
-        .continuations
-        .iter()
-        .map(|(local, _)| (local, (0, 0)))
-        .collect();
-    let continuation = |expr: ExprId| match body.exprs[expr].kind {
-        ExprKind::Path(Res::Local(local)) => {
-            body.continuations.get(local).map(|&arity| (local, arity))
-        }
-        _ => None,
-    };
-    for (_, expr) in body.exprs.iter() {
-        // `k` を置いた位置と、そこで渡す引数の数。`drop` は引数の数によらない
-        let (operand, args) = match &expr.kind {
-            ExprKind::Path(Res::Local(local)) => {
-                if let Some((uses, _)) = counts.get_mut(*local) {
-                    *uses += 1;
-                }
-                continue;
-            }
-            ExprKind::Call { callee, args } => (*callee, Some(args.len())),
-            ExprKind::Drop(value) => (*value, None),
-            _ => continue,
-        };
-        if let Some((local, arity)) = continuation(operand)
-            && args.is_none_or(|args| args >= arity)
-        {
-            counts[local].1 += 1;
-        }
-    }
-    counts
-        .iter()
-        .map(|(local, &(uses, direct))| {
-            let form = if uses == direct {
-                ContinuationForm::Direct
-            } else {
-                ContinuationForm::Wrapped
-            };
-            (local, form)
-        })
-        .collect()
 }
 
 /// 本体の中で関数を作る式の番号。`$lambdaN`、`$handleN`、`$externN`、`$guardN`のNである。`var`の範囲の`$varN`のNは、
@@ -465,7 +405,6 @@ pub(crate) fn translate(
                 )
             })
             .collect();
-        let forms = continuation_forms(body);
         let numbers = numbering(hir, body, &function.targets);
         let types = function
             .types
@@ -495,7 +434,6 @@ pub(crate) fn translate(
             root_name: &instance.name,
             names: &instances.names,
             numbering: &numbers,
-            continuation_forms: &forms,
             references: &references,
             lifted: &lifted,
             c_shapes: &typed.c_shapes,
@@ -722,8 +660,6 @@ struct BodyCtx<'a> {
     /// 型ごとの包む関数の名前に使う表 (`instances::WrapperKey`)。
     names: &'a NameTable,
     numbering: &'a Numbering,
-    /// 本体の中の節の `k` の変換の形。持ち上げた入れ子の関数も同じ表を見て、捕まえた `k` を同じ形で扱う。
-    continuation_forms: &'a ArenaMap<LocalId, ContinuationForm>,
     /// 局所変数ごとの参照の数 (`references`)。
     references: &'a ArenaMap<LocalId, u32>,
     /// 本体のローカル関数ごとの持ち上げた関数 (`lifted_functions`)。
@@ -984,7 +920,7 @@ impl<'a> FnLowering<'a> {
         source: SourceId,
     ) -> CoreFn {
         let body = self.ctx.body;
-        // 本体より前の文 (`k`を包む閉包) は本体の式の位置を持つ。分解する引数の決定木は、そのパターンの位置に移る
+        // 本体より前の文は本体の式の位置を持つ。分解する引数の決定木は、そのパターンの位置に移る
         self.enter(body.exprs[root].range.start());
         for &(local, repr, mark) in captured {
             let var = self
@@ -992,7 +928,6 @@ impl<'a> FnLowering<'a> {
                 .param(VarInfo::new(&body.locals[local].name, repr, mark));
             self.locals.insert(local, Atom::Var(var));
         }
-        let mut wrapped = Vec::new();
         let mut destructured = Vec::new();
         for &(pat, repr, mark) in params {
             // 値を調べるか分解するパターンは名前のない引数で受け、本体の前で分解する
@@ -1008,23 +943,10 @@ impl<'a> FnLowering<'a> {
             let var = self.builder.param(VarInfo::new(name, repr, mark));
             for local in locals {
                 self.locals.insert(local, Atom::Var(var));
-                if self.ctx.continuation_forms.get(local) == Some(&ContinuationForm::Wrapped) {
-                    wrapped.push((local, var));
-                }
             }
             if let Some(pattern) = pattern {
                 destructured.push((pattern, var, repr, mark));
             }
-        }
-        // 引数の変数をすべて作ってから包み、分解する。関数の引数の番号を、ほかの変数より前にそろえるため
-        for (local, var) in wrapped {
-            let wrapper = self.continuation_wrapper(local);
-            // 包んだ `k` は生の継続と同じ値なので、`k` の型の矢印の線形性で決める
-            let k_mark =
-                self.program
-                    .mark(self.ctx.hir, self.ctx.store, self.ctx.types.locals[local]);
-            let closure = self.closure(wrapper, vec![Atom::Var(var)], k_mark);
-            self.locals.insert(local, closure);
         }
         self.open_environment();
         for (pat, var, repr, mark) in destructured {
@@ -1041,20 +963,6 @@ impl<'a> FnLowering<'a> {
             ret_mark,
             source,
         )
-    }
-
-    /// 節の `k` (局所変数 `local`) を包む、`k` の型ごとの関数。名前の型引数は、再開の値と状態 (状態のある handler
-    /// だけ) と結果の型である (docs/spec/lir.md の「関数の ABI」)。
-    fn continuation_wrapper(&mut self, local: LocalId) -> FnIdx {
-        let (hir, store) = (self.ctx.hir, self.ctx.store);
-        let arity = self.ctx.body.continuations[local];
-        let (params, result) = split_arrows(store, self.ctx.types.locals[local], arity);
-        let base = if arity == 2 { "$cont$state" } else { "$cont$" };
-        let mut args = params.clone();
-        args.push(result);
-        let key = WrapperKey::new(store, self.ctx.names, base, args);
-        self.program
-            .continuation_wrapper(hir, store, key, &params, result)
     }
 
     /// `root` を、捕まえた変数を先頭の引数に持つ関数に持ち上げ、そのクロージャを作る (docs/spec/core-ir.md)。ラムダと、

@@ -1,0 +1,22 @@
+# 継続の関数について複製した節の関数`<g>{…}`を、後の入力から使う。節の本体は大きいので、複製は展開されずに残る。後の入力も
+# 同じ複製を下ろし直すので、名前が同じ関数のコードは変わらない (docs/spec/core-ir.mdの「節の関数の、継続についての複製」、
+# docs/spec/lir.mdの「追記」)
+> effect Pick where
+.   multi pick : Int -> Int
+.
+> plain : Int -> <Panic> Int
+. plain n =
+.   handle pick n * 10 with
+.     | ctl pick x k -> k x + k (x + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)
+.
+> counted : Int -> <Panic> Int
+. counted n =
+.   handle pick n * 10 from 1 with
+.     | ctl pick x k s -> k x (s + 1) - k (x + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1) s
+.     | return x s -> x * 100 + s
+.
+> plain 1
+> counted 1
+> plain 2 + plain 3
+> counted 2 + plain 1
+> plain 1

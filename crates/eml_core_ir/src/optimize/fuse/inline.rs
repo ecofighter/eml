@@ -13,7 +13,7 @@ use eml_lir::{At, Atom, BlockId, FnIdx, Mark, Repr, ScopeId, Structs, VarId, Var
 use crate::optimize::blocks::Renamer;
 
 /// 書き換えた後の`function`を、ほかの関数に展開してよいか。大きさが上限以下で、スコープの鎖が予算より浅く
-/// (`shallow`)、handle、`resume`、`clause`を持たない関数である。再帰しないことは呼ぶ側が確かめる。handleを
+/// (`shallow`)、handleと`clause`を持たない関数である。再帰しないことは呼ぶ側が確かめる。handleを
 /// 持つ関数を展開しないのは、EPが節の関数がちょうど1つのhandleに属することを前提にするためである
 /// (`crates/eml_core_ir/src/evidence/handlers.rs`の`entries`)。
 pub(super) fn inlinable(function: &CoreFn) -> bool {
@@ -29,7 +29,7 @@ pub(super) fn inlinable(function: &CoreFn) -> bool {
                     StmtKind::Let {
                         var: _,
                         rhs: Rhs::Call {
-                            call: Call::Handle { .. } | Call::Resume { .. } | Call::Clause { .. },
+                            call: Call::Handle { .. } | Call::Clause { .. },
                             mask: _,
                         },
                     }

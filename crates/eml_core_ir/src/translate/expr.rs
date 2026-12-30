@@ -19,10 +19,10 @@ use eml_lir::origins::SourceKind;
 use eml_lir::{Atom, Ctor, Fields, FnIdx, Mark, MaskRef, Prim, Repr, TUPLE, VarId, VarInfo};
 
 use super::instances::WrapperKey;
-use super::pattern::{Known, destructures};
+use super::pattern::Known;
 use super::program::{ProgramBuilder, VarOp, perform_call, var_perform_call, wrapper_base};
 use super::types::{skip_arrows, split_arrows};
-use super::{ContinuationForm, Exit, FnLowering, Param};
+use super::{Exit, FnLowering, Param};
 
 /// リストのリテラルが、要素を変数に持ったまま組む、数える要素の数の上限 (docs/spec/core-ir.mdの「変換の規則」)。
 const COUNTED_ABOVE: usize = 8;
@@ -92,11 +92,6 @@ enum Callee {
     Constructor {
         ctor: ConstructorId,
         callee: ExprId,
-    },
-    /// 直接の形の節の `k`。`k` は生の継続で、`arity` は状態のない handler で1、状態のある handler で2である。
-    Continuation {
-        k: Atom,
-        arity: usize,
     },
     /// 持ち上げたローカル関数 `local`。`arity` は宣言した引数の数で、持ち上げの捕まえる変数は呼ぶ位置で先に足す
     /// (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)。
@@ -439,9 +434,7 @@ impl FnLowering<'_> {
                         self.ctx
                             .check_captures(closure_ty, rest, &captured, "partial application");
                     }
-                    Callee::Extern { .. }
-                    | Callee::Operation { .. }
-                    | Callee::Continuation { .. } => {}
+                    Callee::Extern { .. } | Callee::Operation { .. } => {}
                 }
             }
             let wrapper = self.callee_wrapper(callee);
@@ -527,7 +520,6 @@ impl FnLowering<'_> {
             Callee::Extern { row, callee: _ } => self.program.row(row).params.len(),
             Callee::Operation { op, .. } => self.ctx.hir[op].arity,
             Callee::Constructor { ctor, .. } => self.ctx.hir[ctor].fields.len(),
-            Callee::Continuation { arity, .. } => arity,
             Callee::Local { arity, .. } => arity,
         }
     }
@@ -551,10 +543,6 @@ impl FnLowering<'_> {
             Callee::Constructor { ctor, callee } => {
                 self.item_wrapper(ValueItem::Constructor(ctor), callee)
             }
-            // 引数の足りない `k` の呼び出しは `k` を関数の値として使うことになり、節を包む形にする (`continuation_forms`)
-            Callee::Continuation { .. } => {
-                unreachable!("a continuation in the direct form is always saturated")
-            }
             Callee::Local { target, .. } => target,
         }
     }
@@ -568,10 +556,7 @@ impl FnLowering<'_> {
         debug_assert!(
             matches!(
                 callee,
-                Callee::Function(_)
-                    | Callee::Continuation { .. }
-                    | Callee::Local { .. }
-                    | Callee::Extern { .. }
+                Callee::Function(_) | Callee::Local { .. } | Callee::Extern { .. }
             ) || (0..args.len()).all(|arrow| self.mask(id, arrow).is_none()),
             "an operation or constructor call has no recorded mask"
         );
@@ -615,16 +600,6 @@ impl FnLowering<'_> {
                 "t",
                 Rhs::call(perform_call(self.ctx.hir, self.ctx.effects, op, args)),
             ),
-            // 状態ありの最初の矢印は row が空の部分適用なので、関数と同じく最後の矢印の `mask` を使う
-            Callee::Continuation { k, arity: _ } => {
-                let mask = self.mask(id, args.len() - 1);
-                // 状態のない handler の状態は `()` である
-                let mut args = args.into_iter();
-                let arg = args.next().expect("a continuation takes a value");
-                let state = args.next().unwrap_or(Atom::Unit);
-                let call = Call::Resume { k, arg, state };
-                ("t", Rhs::Call { call, mask })
-            }
             Callee::Constructor { ctor, .. } => (
                 "d",
                 Rhs::Con {
@@ -780,21 +755,45 @@ impl FnLowering<'_> {
                 }
             }
             ExprKind::Path(Res::Local(local)) => {
-                let k = self.locals[local];
-                match self.ctx.continuation_forms[*local] {
-                    ContinuationForm::Direct => Callee::Continuation {
-                        k,
-                        arity: self.ctx.body.continuations[*local],
-                    },
-                    // 包んだ `k` はクロージャなので、ほかの関数値と同じく矢印ごとの `mask` で `apply` する
-                    ContinuationForm::Wrapped => {
-                        return self.apply(id, callee_ty, k, 0, args, ty);
-                    }
-                }
+                return self.resumption(id, *local, callee_ty, args, ty);
             }
             _ => unreachable!("only a known callee is called without evaluating it"),
         };
         self.saturate(id, head, callee_ty, args, ty)
+    }
+
+    /// 節の`k`の呼び出し。`k`は関数の値だが、引数の数が分かっているので、状態の矢印と再開の矢印を1つの`apply`で渡す。
+    /// 状態のある`k`の最初の矢印は何も起こさない部分適用なので、関数の呼び出しと同じく最後の矢印の`mask`だけを使う。
+    #[inline(never)]
+    fn resumption(
+        &mut self,
+        id: ExprId,
+        k: LocalId,
+        callee_ty: TypeId,
+        mut args: Vec<Atom>,
+        ty: TypeId,
+    ) -> Atom {
+        let arity = self.ctx.body.continuations[k];
+        let callee = self.locals[&k];
+        if args.len() < arity {
+            return self.apply(id, callee_ty, callee, 0, args, ty);
+        }
+        let rest = args.split_off(arity);
+        let function_ty = skip_arrows(self.ctx.store, callee_ty, arity);
+        let rhs = Rhs::Call {
+            call: Call::Apply {
+                callee,
+                args,
+                yields: self.arrow_yields(id, arity - 1),
+                prompt: None,
+            },
+            mask: self.mask(id, arity - 1),
+        };
+        if rest.is_empty() {
+            return self.bind_typed("t", ty, rhs);
+        }
+        let function = self.bind_typed("t", function_ty, rhs);
+        self.apply(id, function_ty, function, arity, rest, ty)
     }
 
     /// 値の `if` と `match` の値。続きをラベルにして、枝からそこへ向かう。続きに向かうブロックが1本なら、そのブロック
@@ -978,10 +977,7 @@ impl FnLowering<'_> {
         let effect = effect.expect("a program without errors handles a known effect");
         let ty = self.ty(id);
         // 初期値は本体と節を持ち上げる前に評価する(docs/spec/expressions.mdのパラメータ付きhandler)
-        let init_atom = match init {
-            Some(init) => self.atom(init),
-            None => Atom::Unit,
-        };
+        let init_atom = init.map(|init| self.atom(init));
         let prefix = format!(
             "{}$handle{}",
             self.ctx.root_name, self.ctx.numbering.handlers[id]
@@ -1020,21 +1016,15 @@ impl FnLowering<'_> {
             let clause = *written
                 .get(&op)
                 .expect("a program without errors has a clause for every operation");
-            // 生の継続に結ぶ名前が`continuations`から漏れると、その名前を閉包として`apply`してしまう。
-            // 記憶の安全を守るため、debugでないビルドでも節ごとに確かめる(docs/spec/core-ir.mdの「変換の規則」)
-            if let Some(k) = clause.k() {
-                let body = self.ctx.body;
-                assert!(
-                    !destructures(body, self.ctx.hir, k),
-                    "the continuation pattern of a clause does not destructure"
-                );
-                assert!(
-                    body.pat_bindings(k)
-                        .into_iter()
-                        .all(|local| body.continuations.contains_idx(local)),
-                    "every name of a continuation is in the continuation table"
-                );
-            }
+            // `k`として渡す関数の値の引数の数を、EPと`optimize`は`init`の有無から決める。型の矢印の数と違えば、
+            // `apply`が部分適用か適用のしすぎになり、verifierは見つけられない(docs/spec/core-ir.mdの「変換の規則」)
+            debug_assert!(
+                clause.k().is_none_or(|k| {
+                    let arity = 1 + usize::from(!stateless);
+                    skip_arrows(self.ctx.store, self.pat_type(k), arity) == ty
+                }),
+                "`k` takes a state exactly when its handler has one"
+            );
             let name = format!("{prefix}${}", self.ctx.hir[op].name);
             let kind = SourceKind::Clause(format!(
                 "{}.{}",
@@ -1404,7 +1394,7 @@ impl FnLowering<'_> {
         let ret = self.var_return(format!("{prefix}$return"), class, scope_ret, state, result);
         let call = Call::Handle {
             effect: self.ctx.effects.of(self.ctx.body.vars[var].effect),
-            init: init_atom,
+            init: Some(init_atom),
             body,
             clauses,
             ret,
@@ -1438,9 +1428,9 @@ impl FnLowering<'_> {
         Atom::Fn(function)
     }
 
-    /// 変数の操作 `op` の節。引数は操作の引数、`k`、状態の順で、本体は `mask` のない末尾の `resume k(v, s)` で
-    /// 終わる。状態を渡す形の特殊化が「すぐに再開する節」として受け付ける形である。節は `Panic` を起こさない。
-    /// 添字の範囲は使う所の `check_index` が確かめてある (docs/spec/core-ir.md の「`var` の変換」)。
+    /// 変数の操作`op`の節。引数は操作の引数、`k`、状態の順で、本体は末尾の再開`apply k(v, s)`で
+    /// 終わる。状態を渡す形の特殊化が「すぐに再開する節」として受け付ける形である。節は`Panic`を起こさない。
+    /// 添字の範囲は使う所の`check_index`が確かめてある (docs/spec/core-ir.mdの「`var` の変換」)。
     fn var_clause(
         &mut self,
         name: String,
@@ -1460,6 +1450,7 @@ impl FnLowering<'_> {
         // 変数の操作はどれも1回だけ再開する
         params.push(("k", (Repr::TObj, Mark::Lin)));
         params.push(("st", state));
+        let yields = self.yields;
         self.synthesized(name, &params, result, |builder, program, args| {
             let (k, st) = (args[args.len() - 2], args[args.len() - 1]);
             let (value, next) = match op {
@@ -1514,10 +1505,11 @@ impl FnLowering<'_> {
                     (Atom::Unit, written)
                 }
             };
-            let call = Call::Resume {
-                k,
-                arg: value,
-                state: next,
+            let call = Call::Apply {
+                callee: k,
+                args: vec![value, next],
+                yields,
+                prompt: None,
             };
             Atom::Var(builder.bind(VarInfo::new("t", result.0, result.1), Rhs::call(call)))
         })

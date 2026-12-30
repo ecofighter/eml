@@ -522,7 +522,7 @@ pub struct Body {
     pub has_errors: bool,
     /// handlerの節の継続のパターンが結ぶ局所変数のすべて (`as`の名前とorの選択肢の名前を含む) と、その継続の引数の数
     /// (状態なしは1、状態ありは2)。評価の手順はこれらを引数の数の分かる呼び出し先として扱い、`k v st`を1回の再開にする
-    /// (docs/spec/effects.md)。translateは、生の継続に結ぶ名前がすべてここにあることを確かめる (docs/spec/core-ir.md)。
+    /// (docs/spec/effects.md)。translateは、この引数の数で再開を1つの`apply`にする(docs/spec/core-ir.mdの「変換の規則」)。
     pub continuations: ArenaMap<LocalId, usize>,
     /// レコードのパターンに書かなかったフィールドを受ける `Wildcard` と、そのコンストラクタとフィールドの番号。線形性の
     /// 診断が、書き手の `_` と区別してフィールドの名前で報告するため

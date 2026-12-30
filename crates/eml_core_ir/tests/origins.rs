@@ -85,7 +85,7 @@ main () =
     fn main(p.0: unit) -> unit {
       scope s0: function "main" @"test.em":15:6..22:19
       let c.1: tobj = closure main$handle0(&main$lambda0) @"test.em":19:5
-      let t.2: int = handle Ask((), c.1) { ask: &main$handle0$ask } return &main$handle0$return @"test.em":19:5
+      let t.2: int = handle Ask(c.1) { ask: &main$handle0$ask } return &main$handle0$return @"test.em":19:5
       let t.3: obj = extern "core.Prelude.Show Int.show"(t.2) @"test.em":22:12
       let t.4: unit = extern std.Prelude.println(t.3) @"test.em":22:3
       return t.4 @"test.em":22:3
@@ -110,7 +110,7 @@ main () =
       scope s0: clause "Ask.ask" "main" @"test.em":20:7..20:44
       let d.3: obj = con Shape #0(2) @"test.em":20:34
       let t.4: int = call area(d.3) @"test.em":20:28
-      let t.5: int = resume k.1(t.4, ()) @"test.em":20:25
+      let t.5: int = apply k.1(t.4) @"test.em":20:25
       return t.5 @"test.em":20:25
     }
     internal uniform from 0 fn main$handle0$return(x.0: int, p.1: unit) -> int {
@@ -703,7 +703,7 @@ main () = println (show (outer 4))";
     "#);
 }
 
-/// 状態を渡す形の複製で、展開した節の`resume`から作る`jump`は、その`resume`の出どころを節のスコープで持つ
+/// 状態を渡す形の複製で、展開した節の末尾の再開から作る`jump`は、その再開の出どころを節のスコープで持つ
 /// (docs/spec/core-ir.mdの「handler の複製」)。
 #[test]
 fn the_jump_that_replaces_a_resume_keeps_its_origin() {
@@ -936,7 +936,7 @@ main () =
 
 const ASK: &str = "effect Ask where\n  ask : Unit -> Int\n\n";
 
-/// 関数の値をデータに通して隠す。取り出した値の呼び出しは特殊化されないので、handle、`perform`、`resume`はEPまで
+/// 関数の値をデータに通して隠す。取り出した値の呼び出しは特殊化されないので、handleと`perform`はEPまで
 /// 残る (docs/spec/core-ir.mdの「既知の閉包」)。
 const HIDE: &str = "data Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\n";
 
@@ -1033,7 +1033,7 @@ fn a_lowered_perform_keeps_its_origin() {
 }
 
 /// yieldを始めるエントリ`g$entry`は、節のソースを根に持ち、文は位置を持たない。その場で書き換えるunderの形の
-/// エントリは節の表を保ち、先頭に足す文は最初の文の出どころを、`evv`の戻しは`resume`の出どころを受ける
+/// エントリは節の表を保ち、先頭に足す文は最初の文の出どころを、`evv`の戻しは末尾の再開の出どころを受ける
 /// (docs/spec/core-ir.mdの「`perform` と節の3つの形」)。
 #[test]
 fn an_entry_function_is_unplaced_under_its_clauses_source() {
@@ -1064,7 +1064,7 @@ fn an_entry_function_is_unplaced_under_its_clauses_source() {
 
     internal uniform from 0 fn main$handle0$ask(p.0: unit, k.1: tobj lin, p.2: unit) -> int {
       scope s0: clause "Ask.ask" "main" @"test.em":14:7..16:14
-      let t.3: int = apply k.1(10, ()) @"test.em":15:17
+      let t.3: int = apply k.1(10) @"test.em":15:17
       let t.4: int = extern "core.Prelude.Num Int.*"(t.3, 2) @"test.em":16:11
       return t.4 @"test.em":16:9
     }
@@ -1118,21 +1118,6 @@ fn helpers_are_generated() {
             "`{name}` is unplaced"
         );
     }
-}
-
-/// `resume`に代わる`apply`は、`resume`の出どころを保つ (docs/spec/core-ir.mdの「再開と状態」)。
-#[test]
-fn a_resume_becomes_an_apply_with_its_origin() {
-    let text = asking("\n        let v = k 10\n        v * 2");
-    let line = |last: Pass, needle: &str| {
-        let shown = core_text_with_origins_until(&text, &[], last);
-        let clause = function(&shown, "main$handle0$ask");
-        let line = clause.lines().find(|line| line.contains(needle)).unwrap();
-        line[line.rfind(" @").unwrap()..].to_string()
-    };
-    let resumed = line(Pass::Optimize, "resume k.1");
-    assert!(resumed.starts_with(" @\"test.em\""), "{resumed}");
-    assert_eq!(resumed, line(Pass::Evidence, "apply k.1"));
 }
 
 /// `mask`の包みの文は`mask`付きの呼び出しの出どころを持つ。継続の関数の中の地点で次の継続の関数を呼ぶ文と

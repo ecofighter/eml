@@ -6,7 +6,7 @@ use crate::{Call, CoreFn, FnRef, Program, Rhs, StmtKind};
 use eml_lir::FnIdx;
 
 /// 関数が、どのエフェクトのhandlerに触れるか。Hに触れるとは、その関数か、直接の呼び出しでたどれる関数が、H宛ての
-/// `perform`、`mask`の付いた呼び出し、`handle`、`resume`、`clause`、`yields`の`apply`のどれかを持つことである。
+/// `perform`、`mask`の付いた呼び出し、`handle`、`clause`、`yields`の`apply`のどれかを持つことである。
 /// 触れない関数はHのevidenceを引かないので、Hのhandleを特殊化してevidenceがなくなっても、そのまま動く。最小の
 /// 固定点で、触れる関数の呼び手は触れる。値は成分ごとに求める(`super::settle::settle`)。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,7 +151,7 @@ pub(super) fn local(function: &CoreFn) -> (bool, Vec<u32>) {
                 performs.push(*effect);
                 false
             }
-            Call::Handle { .. } | Call::Resume { .. } | Call::Clause { .. } => true,
+            Call::Handle { .. } | Call::Clause { .. } => true,
             Call::Apply { yields, .. } => *yields,
             // 子の`evv`は空で、子の`Panic`の中断はyieldでないので、Hに触れない(docs/spec/core-ir.mdの「yield の地点」)
             Call::Direct(..) | Call::Par { .. } => false,

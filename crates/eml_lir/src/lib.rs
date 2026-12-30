@@ -1493,14 +1493,32 @@ pub const EP_ID: &str = "id$";
 pub const EP_COMPOSE: &str = "compose$";
 pub const EP_PROMPT: &str = "prompt$";
 pub const EP_RESUME: &str = "resume$";
-pub const EP_REWIND: &str = "rewind$";
+/// 状態つきのhandlerの形。
+pub const EP_PROMPT_STATE: &str = "prompt$state";
+pub const EP_RESUME_STATE: &str = "resume$state";
+pub const EP_REWIND_STATE: &str = "rewind$state";
 pub const EP_MASK: &str = "mask$";
 
 /// `name`がEPの補助の関数か。そのエントリの`evv`は利用者のプログラムのどの地点の`evv`でもないので、実行系は
 /// タスクの上限をそこでは起こさない (docs/spec/native.mdの「タスクの上限」)。名前は`$`を含み利用者が書けないので、
 /// 名前だけで決まる。
 pub fn ep_helper(name: &str) -> bool {
-    [EP_ID, EP_COMPOSE, EP_PROMPT, EP_RESUME, EP_REWIND, EP_MASK].contains(&name)
+    [
+        EP_ID,
+        EP_COMPOSE,
+        EP_PROMPT,
+        EP_RESUME,
+        EP_PROMPT_STATE,
+        EP_RESUME_STATE,
+        EP_REWIND_STATE,
+        EP_MASK,
+    ]
+    .contains(&name)
+}
+
+/// `name`が、着地の印を持つ`apply`の結果を受ける関数か (docs/spec/lir.mdの「着地の印」)。
+pub fn ep_prompt(name: &str) -> bool {
+    [EP_PROMPT, EP_PROMPT_STATE].contains(&name)
 }
 
 /// translateが作るエントリの関数の名前の頭 (docs/spec/core-ir.mdの「変換の規則」)。

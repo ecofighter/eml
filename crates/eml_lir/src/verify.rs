@@ -2358,7 +2358,7 @@ impl<'a> Checker<'a> {
                 self.cx
                     .function(*target)
                     .ok()
-                    .filter(|callee| callee.name == EP_PROMPT)
+                    .filter(|callee| crate::ep_prompt(callee.name))
                     .map(|callee| (callee, self.program.function(*target).yields))
             }
             _ => None,

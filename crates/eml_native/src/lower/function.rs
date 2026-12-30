@@ -11,7 +11,7 @@ use eml_extern::ExternRef;
 use eml_lir::unwind::Unwinds;
 use eml_lir::{
     At, Atom, BlockId, Call, EP_PROMPT, LirFn, Prim, Repr, Rhs, ScopeId, Stmt, StmtKind, Term,
-    TermKind, VarId,
+    TermKind, VarId, ep_prompt,
 };
 
 use super::apply::ClosureEntries;
@@ -516,7 +516,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
         };
         match step {
             Step::Call(Call::Direct(callee, args))
-                if self.callees.program.function(*callee).name == EP_PROMPT
+                if ep_prompt(&self.callees.program.function(*callee).name)
                     && args.first() == Some(&Atom::Var(marker)) =>
             {
                 None

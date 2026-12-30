@@ -146,7 +146,7 @@ fn main() -> unit {{
   decref c.9
   let f.10: int = prim yield_status(e.1)
   let u.16: tobj = apply &abort(()) prompt e.1
-  let g.17: int = call prompt$(e.1, u.16)
+  let g.17: int = call prompt$state(e.1, u.16)
   let u.33: unit = prim evv_set(w.0)
   let p.11: unit = call show(a.3)
   let p.12: unit = call show(b.6)
@@ -158,7 +158,7 @@ fn abort(p.0: unit) -> tobj {{
   let r.1: tobj = clause Ask.quit(())
   return r.1
 }}
-fn prompt$(ev.0: ev lin, x.1: tobj) -> int {{
+fn prompt$state(ev.0: ev lin, x.1: tobj) -> int {{
   decref x.1
   let s.2: int = prim yield_status(ev.0)
   let u.4: unit = drop ev.0
@@ -1166,9 +1166,9 @@ fn agree_landing(source: &str) {
     agree_source(source);
 }
 
-/// EPの`prompt$`、`resume$`、`rewind$`。EPが出すものを写したもので、手で書くhandleはこれを呼ぶ。
+/// EPの`prompt$state`、`resume$state`、`rewind$state`。EPが出すものを写したもので、手で書くhandleはこれを呼ぶ。
 const PROMPT: &str = "\
-yields fn prompt$(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
+yields fn prompt$state(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
   let w.3: evv = prim ev_take_evv(ev.0)
   let u.4: unit = prim evv_set(w.3)
   let s.5: int = prim yield_status(ev.0)
@@ -1183,7 +1183,7 @@ b2:
   let c.10: tobj poly = prim yield_finish()
   let st.11: tobj poly = prim ev_last_state(ev.0)
   let h.26: rev = prim ev_retire(ev.0)
-  let k.12: tobj poly = closure resume$(h.26, ret.1, k.9)
+  let k.12: tobj poly = closure resume$state(h.26, ret.1, k.9)
   tail yields apply c.10(k.12, st.11)
 b3:
   let u.14: unit = drop ret.1
@@ -1197,22 +1197,22 @@ b4:
   let st.20: tobj poly = prim ev_last_state(ev.0)
   let k.21: tobj poly = prim yield_cont_take()
   let h.28: rev = prim ev_retire(ev.0)
-  let k.22: tobj poly = closure rewind$(h.28, ret.1, st.20, k.21)
+  let k.22: tobj poly = closure rewind$state(h.28, ret.1, st.20, k.21)
   let u.23: unit = prim yield_cont_set(k.22)
   let d.24: obj poly = prim dummy()
   return d.24
 }
-yields fn resume$(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
+yields fn resume$state(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
   let e.5: ev lin = prim ev_renew(h.0, s.4)
   decref h.0
   let w.6: evv = prim evv_get()
   let w.7: evv = prim evv_enter(w.6, e.5)
   let u.8: unit = prim evv_set(w.7)
   let x.9: tobj poly = yields apply k.2(v.3) prompt e.5
-  tail call prompt$(e.5, ret.1, x.9)
+  tail call prompt$state(e.5, ret.1, x.9)
 }
-yields fn rewind$(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
-  tail call resume$(h.0, ret.1, k.3, v.4, s.2)
+yields fn rewind$state(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
+  tail call resume$state(h.0, ret.1, k.3, v.4, s.2)
 }
 ";
 
@@ -1287,7 +1287,7 @@ fn main() -> unit {{
   let w.4: evv = prim evv_enter(w.1, ev.2)
   let u.5: unit = prim evv_set(w.4)
   let x.6: tobj = yields apply &body(()) prompt ev.2
-  let r.7: obj = call prompt$(ev.2, &ret, x.6)
+  let r.7: obj = call prompt$state(ev.2, &ret, x.6)
   let u.8: unit = extern std.Prelude.println(s.0)
   let u.9: unit = extern std.Prelude.println(r.7)
   return u.9
@@ -1517,7 +1517,7 @@ fn probe(s.0: obj) -> unit {
   let w.4: evv = prim evv_enter(w.1, ev.2)
   let u.5: unit = prim evv_set(w.4)
   let x.6: tobj = yields apply &inner(s.0) prompt ev.2
-  let r.7: tobj = call prompt$(ev.2, x.6)
+  let r.7: tobj = call prompt$state(ev.2, x.6)
   decref r.7
   return ()
 }
@@ -1528,7 +1528,7 @@ yields fn inner(s.0: tobj) -> tobj {
   let w.4: evv = prim evv_enter(w.1, ev.2)
   let u.5: unit = prim evv_set(w.4)
   let x.6: tobj = yields apply &fail(()) prompt ev.2
-  tail call prompt$(ev.2, x.6)
+  tail call prompt$state(ev.2, x.6)
 }
 yields fn fail(u.0: tobj) -> tobj {
   decref u.0
@@ -1543,7 +1543,7 @@ internal clause Inner.op fn op$entry(e.0: cev, u.1: unit) -> tobj {
   decref e.0
   return ()
 }
-fn prompt$(ev.0: ev lin, x.1: tobj) -> tobj {
+fn prompt$state(ev.0: ev lin, x.1: tobj) -> tobj {
   let u.2: unit = drop x.1
   let c.3: tobj = prim yield_finish()
   decref c.3
@@ -1619,7 +1619,7 @@ fn run(b.0: tobj) -> obj {{
   let w.4: evv = prim evv_enter(w.1, ev.2)
   let u.5: unit = prim evv_set(w.4)
   let x.6: tobj = yields apply b.0(()) prompt ev.2
-  tail call prompt$(ev.2, &ret, x.6)
+  tail call prompt$state(ev.2, &ret, x.6)
 }}
 yields fn in_place(u.0: tobj) -> tobj {{
   decref u.0
