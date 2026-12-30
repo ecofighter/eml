@@ -564,7 +564,7 @@ fn every_extern_function_row_has_the_marks_of_its_std_signature() {
             let TypeKind::Fn { param, ret, .. } = types.kind(ty) else {
                 panic!("`{}` has an arrow per parameter", row.name);
             };
-            params.push(declared_mark(types, *param, &checked.program));
+            params.push(mark_of(types.resource(*param)));
             param_types.push(*param);
             ty = *ret;
         }
@@ -577,7 +577,7 @@ fn every_extern_function_row_has_the_marks_of_its_std_signature() {
         }
         if let OpRet::Repr(_) = row.ret {
             let result = row_result(types, row.name, row.with_args, &param_types, ty);
-            let declared = declared_mark(types, result, &checked.program);
+            let declared = mark_of(types.resource(result));
             assert!(
                 mark_fits(declared, row.ret_mark),
                 "{} result: declared {declared:?}, row {:?}",
@@ -588,19 +588,10 @@ fn every_extern_function_row_has_the_marks_of_its_std_signature() {
     }
 }
 
-/// 宣言の型`ty`から読む印。ReprがRCの対象でない値は、型のKindによらず`Unr`である(`std.Async.OpId`の
-/// 番号。docs/spec/core-ir.mdの「translateが決める印」)。
-fn declared_mark(types: &TypeStore, ty: TypeId, program: &eml_hir::Program) -> Mark {
-    if !boxed_repr(types, ty, program).is_rc() {
-        return Mark::Unr;
-    }
-    mark_of(types.linearity_or_poly(ty))
-}
-
-/// 型の Kind を行の印に写す。関数でない引数の型変数は、extern のスキームが `Unr` に固定する。関数型の引数
+/// 型の資源を行の印に写す (docs/spec/core-ir.mdの「translate が決める印」)。関数でない引数の型変数は、externのスキームが`Unr`に固定する。関数型の引数
 /// (`std.Par.par`の子) の矢印のKindは固定しないので、どの印の閉包も渡せる。結果だけに現れる型変数は固定しないが、
-/// 結果がその型変数に依存する行 (`MutArray.empty` の `MutArray a`) は `Lin` である。固定しない位置は `Poly` の行と
-/// 比べる (docs/spec/core-ir.md の「表の印の列」)。
+/// 結果がその型変数に依存する行 (`MutArray.empty`の`MutArray a`) は`Lin`である。固定しない位置は`Poly`の行と
+/// 比べる (docs/spec/core-ir.mdの「表の印の列」)。
 fn mark_of(lin: Lin) -> Mark {
     match lin {
         Lin::Unr => Mark::Unr,

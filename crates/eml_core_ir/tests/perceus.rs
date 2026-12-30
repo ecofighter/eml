@@ -752,11 +752,11 @@ fn a_projected_linear_field_moves_out_with_a_release() {
     // ともに手放す。値は`decref`しない(docs/spec/lir.mdの「Perceus」)
     let ir = lir_text(PROJECTIONS, eml_lir::Pass::Perceus);
     insta::assert_snapshot!(function(&ir, "take"), @r#"
-    fn take(n.0: int, j.1: obj lin) -> tobj lin {
+    fn take(n.0: int, j.1: obj) -> tobj {
       let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
-      unpack j.1 Job #0[1](f.3: tobj lin)
+      unpack j.1 Job #0[1](f.3: tobj)
       release j.1 Job #0(_, f.3, _, _, _, _, _)
       return f.3
     b2:
@@ -767,22 +767,22 @@ fn a_projected_linear_field_moves_out_with_a_release() {
 }
 
 #[test]
-fn a_field_projected_from_a_linear_value_is_dupped_before_the_drop() {
-    // `Lin`の値から`unr`のフィールドだけを取り出すので、translateが値を`drop`し、Perceusはその前にフィールドを`dup`する
+fn a_field_projected_from_a_lin_value_without_a_resource_moves_out() {
+    // `Ledger`は`Lin`と宣言した型だが、資源を持たないので印は`unr`で、ふつうの値と同じく`release`でフィールドを受け取る
+    // (docs/spec/core-ir.mdの「translate が決める印」)
     let ir = lir_text(PROJECTIONS, eml_lir::Pass::Perceus);
     insta::assert_snapshot!(function(&ir, "items"), @r#"
-    fn items(n.0: int, l.1: obj lin) -> (tobj, tobj) {
+    fn items(n.0: int, l.1: obj) -> (tobj, tobj) {
       let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       unpack l.1 Ledger #0[0](f.3: tobj)
-      dup f.3
-      let u.4: unit = drop l.1
+      release l.1 Ledger #0(f.3, _, _, _, _, _, _)
       dup f.3
       return (f.3, f.3)
     b2:
-      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
-      tail call items(t.5, l.1)
+      let t.4: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call items(t.4, l.1)
     }
     "#);
 }

@@ -181,6 +181,8 @@ struct LiftedTable {
 /// (docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。
 struct Environment {
     ctor: Ctor,
+    /// フィールドの印の結び。
+    mark: Mark,
     /// フィールドに入れる変数。フィールドの順に並ぶ。
     fields: Vec<LocalId>,
     slots: FxHashMap<LocalId, u32>,
@@ -247,20 +249,25 @@ fn lifted_functions(
             let mut key = None;
             // 呼び出しごとに並べると、多くの変数を捕まえる関数を何度も呼ぶコードが、捕獲と呼び出しの数の積で育つ
             if !listable(captured.len()) {
+                let mut mark = Mark::Unr;
                 let reprs = captured
                     .into_iter()
                     .map(|local| {
-                        let repr = match lifted.environments.contains_idx(local) {
-                            true => Repr::Obj,
-                            false => program.repr(hir, store, types.locals[local]),
+                        let (repr, own) = match lifted.environments.get(local) {
+                            Some(environment) => (Repr::Obj, environment.mark),
+                            None => {
+                                let ty = types.locals[local];
+                                (program.repr(hir, store, ty), types::mark(store, ty))
+                            }
                         };
+                        mark = mark.join(own);
                         (local, repr)
                     })
                     .collect();
                 let first = members[0];
                 lifted
                     .environments
-                    .insert(first, program.environment(reprs));
+                    .insert(first, program.environment(reprs, mark));
                 captured = vec![first];
                 key = Some(first);
             }
@@ -401,7 +408,7 @@ pub(crate) fn translate(
                 (
                     Some(pat),
                     builder.repr(hir, store, ty),
-                    builder.mark(hir, store, ty),
+                    types::mark(store, ty),
                 )
             })
             .collect();
@@ -416,7 +423,7 @@ pub(crate) fn translate(
             .clone();
         let lifted = lifted_functions(hir, store, types, body, &mut builder);
         let references = references(body, &types.implicit_drops);
-        let ret = (builder.repr(hir, store, ret), builder.mark(hir, store, ret));
+        let ret = (builder.repr(hir, store, ret), types::mark(store, ret));
         let file_id = hir.modules[id.module].file;
         let file = builder.files.intern(files.path(file_id));
         let line = Cell::new(None);
@@ -515,7 +522,7 @@ pub(crate) fn translate(
         layouts: builder.layouts,
         structs: builder.structs,
         masks: builder.masks,
-        effects: effect_table(hir, store, typed, &builder.struct_types),
+        effects: effect_table(hir, store, typed),
         files: builder.files.values,
         sources: builder.sources,
         c_functions: builder.c_functions,
@@ -804,7 +811,7 @@ impl BodyCtx<'_> {
     fn typed(&self, program: &mut ProgramBuilder, ty: TypeId) -> (Repr, Mark) {
         (
             program.repr(self.hir, self.store, ty),
-            program.mark(self.hir, self.store, ty),
+            types::mark(self.store, ty),
         )
     }
 
@@ -842,14 +849,13 @@ impl BodyCtx<'_> {
             .collect()
     }
 
-    /// 捕まえる変数`local`の値のReprと印。環境の鍵が指すのは関数でなく環境で、印は関数の型の印と同じである。
+    /// 捕まえる変数`local`の値のReprと印。環境の鍵が指すのは、関数でなく環境である。
     fn typed_capture(&self, program: &mut ProgramBuilder, local: LocalId) -> (Repr, Mark) {
-        let ty = *self.types.locals.get(local).expect("every local is typed");
-        let (repr, mark) = self.typed(program, ty);
-        match self.lifted.environments.contains_idx(local) {
-            true => (Repr::Obj, mark),
-            false => (repr, mark),
+        if let Some(environment) = self.lifted.environments.get(local) {
+            return (Repr::Obj, environment.mark);
         }
+        let ty = *self.types.locals.get(local).expect("every local is typed");
+        self.typed(program, ty)
     }
 }
 
@@ -1282,21 +1288,6 @@ impl<'a> FnLowering<'a> {
             .map(|field| self.locals[field])
             .collect();
         let (repr, mark) = ctx.typed_capture(self.program, local);
-        if cfg!(debug_assertions) {
-            // `unr`の環境は複製してよいので、`unr`でない値を入れると2重に所有する
-            for (&field, &arg) in environment.fields.iter().zip(&args) {
-                let Atom::Var(var) = arg else { continue };
-                assert!(
-                    mark.at_least(self.builder.mark(var)),
-                    "internal error: in `{}`, the environment of `{}` is {} but holds `{}`, which is {}",
-                    ctx.root_name,
-                    ctx.body.locals[local].name,
-                    mark.name(),
-                    ctx.body.locals[field].name,
-                    self.builder.mark(var).name(),
-                );
-            }
-        }
         let value = self.bind(
             &ctx.body.locals[local].name,
             repr,
@@ -1342,7 +1333,6 @@ impl<'a> FnLowering<'a> {
                 ctor,
                 fields: Fields::every(fields.clone()),
             });
-            self.drop_unbound(value, &fields);
         } else {
             for (local, field) in used.iter().zip(fields) {
                 self.builder.emit(StmtKind::Unpack {

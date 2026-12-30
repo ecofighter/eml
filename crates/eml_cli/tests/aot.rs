@@ -1854,7 +1854,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("http", 10, 0, 0),
     ("io", 20, 20, 0),
     ("kinds", 20, 20, 0),
-    ("linearity", 35, 35, 0),
+    ("linearity", 41, 41, 0),
     ("lists", 7, 7, 0),
     ("modules", 15, 15, 0),
     ("panic", 16, 16, 0),
@@ -1870,7 +1870,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("unboxed", 7, 7, 0),
     ("unwind", 25, 25, 0),
     ("var", 19, 19, 0),
-    ("run-fail", 87, 50, 0),
+    ("run-fail", 88, 51, 0),
 ];
 
 /// ファイルを層から外す理由。

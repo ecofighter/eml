@@ -1,0 +1,17 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
+input_file: tests/ui/run-fail/panic/lin_data_without_a_resource_in_polymorphic_recursion.em
+---
+--- stdout ---
+--- stderr ---
+--- runtime error ---
+panicked: 
+  at run-fail/panic/lin_data_without_a_resource_in_polymorphic_recursion.em:10:26
+--- backtrace ---
+  at f3 (run-fail/panic/lin_data_without_a_resource_in_polymorphic_recursion.em:10:26)
+  at main.<fn> (run-fail/panic/lin_data_without_a_resource_in_polymorphic_recursion.em:16:26)
+  at main.<handle> (run-fail/panic/lin_data_without_a_resource_in_polymorphic_recursion.em:15:16)
+  at main.<fn> (run-fail/panic/lin_data_without_a_resource_in_polymorphic_recursion.em:15:9)
+  at main.<handle> (run-fail/panic/lin_data_without_a_resource_in_polymorphic_recursion.em:14:10)
+  at main (run-fail/panic/lin_data_without_a_resource_in_polymorphic_recursion.em:14:3)

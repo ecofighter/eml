@@ -21,7 +21,7 @@ use eml_lir::{Atom, Ctor, Fields, FnIdx, Mark, MaskRef, Prim, Repr, TUPLE, VarId
 use super::instances::WrapperKey;
 use super::pattern::Known;
 use super::program::{ProgramBuilder, VarOp, perform_call, var_perform_call, wrapper_base};
-use super::types::{skip_arrows, split_arrows};
+use super::types::{mark, skip_arrows, split_arrows};
 use super::{Exit, FnLowering, Param};
 
 /// リストのリテラルが、要素を変数に持ったまま組む、数える要素の数の上限 (docs/spec/core-ir.mdの「変換の規則」)。
@@ -188,21 +188,7 @@ impl FnLowering<'_> {
             ctor,
             fields: Fields::every(fields.clone()),
         });
-        self.drop_unbound(value, &fields);
         fields
-    }
-
-    /// `unr`でない値から、`unpack`が束縛したフィールドのうち`unr`でないものを1つも取り出さないと、Perceusは
-    /// フィールドの消費でこの値を`release`で解かず、残る`decref`はV1に反する。`Lin`と宣言した型のフィールドが
-    /// `unr`だけの値である。決定木の葉の`drop`と同じく、分解した直後に手放す(docs/spec/core-ir.mdの「変換の規則」)。
-    pub(super) fn drop_unbound(&mut self, value: VarId, fields: &[VarId]) {
-        let linear = |var: VarId| self.builder.mark(var) != Mark::Unr;
-        if linear(value)
-            && self.program.rc_target(self.builder.repr(value))
-            && !fields.iter().any(|&field| linear(field))
-        {
-            self.bind("u", Repr::Unit, Mark::Unr, Rhs::Drop(Atom::Var(value)));
-        }
     }
 
     /// 式`id`が道なら、その道。持ち上げたローカル関数は使う所で閉包を作るので、道の根にならない
@@ -315,7 +301,7 @@ impl FnLowering<'_> {
     /// 型 `ty` の値を束縛する `bind`。
     fn bind_typed(&mut self, name: &str, ty: TypeId, rhs: Rhs) -> Atom {
         let repr = self.type_repr(ty);
-        let mark = self.program.mark(self.ctx.hir, self.ctx.store, ty);
+        let mark = mark(self.ctx.store, ty);
         self.bind(name, repr, mark, rhs)
     }
 
@@ -442,7 +428,7 @@ impl FnLowering<'_> {
                 Callee::Local { local, .. } => self.lifted_args(local, args),
                 _ => args,
             };
-            let closure_mark = self.program.mark(self.ctx.hir, self.ctx.store, closure_ty);
+            let closure_mark = mark(self.ctx.store, closure_ty);
             return self.closure(wrapper, args, closure_mark);
         }
         let rest = args.split_off(arity);
@@ -909,9 +895,7 @@ impl FnLowering<'_> {
     fn lifted_value(&mut self, local: LocalId) -> Atom {
         let target = self.ctx.lifted.functions[local].target;
         let args = self.lifted_args(local, Vec::new());
-        let local_mark =
-            self.program
-                .mark(self.ctx.hir, self.ctx.store, self.ctx.types.locals[local]);
+        let local_mark = mark(self.ctx.store, self.ctx.types.locals[local]);
         self.closure(target, args, local_mark)
     }
 
@@ -984,10 +968,7 @@ impl FnLowering<'_> {
         );
         let unit = [(None, Repr::Unit, Mark::Unr)];
         let handled_ty = self.ty(handled.body);
-        let handled_ret = (
-            self.type_repr(handled_ty),
-            self.program.mark(self.ctx.hir, self.ctx.store, handled_ty),
-        );
+        let handled_ret = (self.type_repr(handled_ty), mark(self.ctx.store, handled_ty));
         let source = self.ctx.nested_source(
             self.program,
             SourceKind::Handle,
@@ -1147,18 +1128,13 @@ impl FnLowering<'_> {
             unreachable!("a value with fields is a variable")
         };
         let ty = self.ty(id);
-        let info = VarInfo::new(
-            "f",
-            self.type_repr(ty),
-            self.program.mark(self.ctx.hir, self.ctx.store, ty),
-        );
+        let info = VarInfo::new("f", self.type_repr(ty), mark(self.ctx.store, ty));
         let field = self.builder.var(info);
         self.builder.emit(StmtKind::Unpack {
             value,
             ctor,
             fields: Fields::at(index, field),
         });
-        self.drop_unbound(value, &[field]);
         Atom::Var(field)
     }
 
@@ -1177,7 +1153,7 @@ impl FnLowering<'_> {
         let marks: Vec<Mark> = update
             .fields
             .iter()
-            .map(|&ty| self.program.mark(self.ctx.hir, self.ctx.store, ty))
+            .map(|&ty| mark(self.ctx.store, ty))
             .collect();
         let written = update.written.clone();
         let mut values = Vec::with_capacity(fields.len());
@@ -1238,10 +1214,7 @@ impl FnLowering<'_> {
             VarClass::Array => VarOp::Take,
         };
         let ty = self.ty(id);
-        let result = (
-            self.type_repr(ty),
-            self.program.mark(self.ctx.hir, self.ctx.store, ty),
-        );
+        let result = (self.type_repr(ty), mark(self.ctx.store, ty));
         self.var_perform(id, var, op, vec![Atom::Unit], result)
     }
 
@@ -1275,7 +1248,7 @@ impl FnLowering<'_> {
                 .get(id)
                 .expect("every lambda has its row classified"),
         );
-        let lambda_mark = self.program.mark(self.ctx.hir, self.ctx.store, lambda_ty);
+        let lambda_mark = mark(self.ctx.store, lambda_ty);
         let source = self
             .ctx
             .nested_source(self.program, SourceKind::Lambda, body.exprs[id].range);
@@ -1319,11 +1292,7 @@ impl FnLowering<'_> {
             .iter()
             .map(|&pat| {
                 let ty = self.pat_type(pat);
-                (
-                    Some(pat),
-                    self.type_repr(ty),
-                    self.program.mark(self.ctx.hir, self.ctx.store, ty),
-                )
+                (Some(pat), self.type_repr(ty), mark(self.ctx.store, ty))
             })
             .collect();
         if stateless {
@@ -1333,10 +1302,7 @@ impl FnLowering<'_> {
         let ret_ty = self.ty(closure.body);
         let (kind, range) = source;
         let source = self.ctx.nested_source(self.program, kind, range);
-        let ret = (
-            self.type_repr(ret_ty),
-            self.program.mark(self.ctx.hir, self.ctx.store, ret_ty),
-        );
+        let ret = (self.type_repr(ret_ty), mark(self.ctx.store, ret_ty));
         self.lift(
             name,
             self.yields,
@@ -1576,10 +1542,7 @@ impl FnLowering<'_> {
     #[inline(never)]
     fn index(&mut self, id: ExprId, base: IndexBase, index: ExprId) -> Atom {
         let ty = self.ty(id);
-        let element = (
-            self.type_repr(ty),
-            self.program.mark(self.ctx.hir, self.ctx.store, ty),
-        );
+        let element = (self.type_repr(ty), mark(self.ctx.store, ty));
         match (self.ctx.types.indexes[id], base) {
             (IndexTarget::ArrayVar, IndexBase::Var(var)) => {
                 let index = self.atom(index);

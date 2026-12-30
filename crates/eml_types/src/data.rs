@@ -23,6 +23,9 @@ pub(crate) struct DataKind {
     pub params: Vec<bool>,
     /// 定数の `Lin` の型を、関数型の外のフィールドに含む。extern の型は表の行の Kind が決める (`FileIn` が `Lin`)。
     pub lin: bool,
+    /// 数える参照を持つ定数の`Lin`の型を、関数型の外のフィールドに含む。`lin`と違い、`data`の注記`: Lin`では真にならない
+    /// (docs/spec/types.mdの「資源」)。
+    pub resource: bool,
     /// 型引数の位置ごとの変位。操作の結果の型の矢印が、節から見てどちら向きの位置にあるかを決めるのに使う
     /// (docs/spec/effects.md の「handler の意味」)。
     pub variance: Vec<Variance>,
@@ -76,6 +79,13 @@ pub(crate) fn data_kinds(program: &Program) -> ItemMap<TypeDef, DataKind> {
                     TypeDefKind::Extern(None) => false,
                     TypeDefKind::Data { constructors: _ } => def.lin,
                     // Cのハンドルは型引数のない`Lin`の型である (docs/spec/unsafe.mdの「ハンドルの型」)
+                    TypeDefKind::CHandle { .. } => true,
+                },
+                resource: match def.kind {
+                    TypeDefKind::Extern(Some(ty)) => {
+                        ty.row().linearity == Linearity::Lin && ty.row().repr.is_rc()
+                    }
+                    TypeDefKind::Extern(None) | TypeDefKind::Data { constructors: _ } => false,
                     TypeDefKind::CHandle { .. } => true,
                 },
                 // 行のないexternの型の型引数は誤り(E1033)の跡で、使われ方が分からないので、安全な側の両方向にする。
@@ -201,6 +211,10 @@ fn update(program: &Program, id: TypeDefId, kinds: &mut ItemMap<TypeDef, DataKin
         kinds[id].lin = true;
         changed = true;
     }
+    if found.resource && !kinds[id].resource {
+        kinds[id].resource = true;
+        changed = true;
+    }
     changed
 }
 
@@ -208,6 +222,7 @@ fn update(program: &Program, id: TypeDefId, kinds: &mut ItemMap<TypeDef, DataKin
 struct Found {
     vars: Vec<TypeVarId>,
     lin: bool,
+    resource: bool,
 }
 
 /// フィールドの型のうち、Kind に効く位置にある型変数と、定数の `Lin` の型。関数型の Kind はその矢印の線形性で決まり、
@@ -222,9 +237,8 @@ fn collect(
         TypeRefKind::Var(var) => out.vars.push(*var),
         // row の型引数は値を持たないので Kind に効かない (docs/spec/types.md の「row の型引数」)
         TypeRefKind::Con(con, args, _) => {
-            if kinds[*con].lin {
-                out.lin = true;
-            }
+            out.lin |= kinds[*con].lin;
+            out.resource |= kinds[*con].resource;
             for (index, &arg) in args.iter().enumerate() {
                 if kinds[*con].params.get(index).copied().unwrap_or(false) {
                     collect(types, arg, kinds, out);
@@ -239,7 +253,10 @@ fn collect(
         }
         // `once` の矢印は定数の `Lin` の型として数える。中の型は、関数型の中の型引数が効かない規則と同じく見ない
         // (docs/spec/types.md の「1回だけ呼べる関数の型」)
-        TypeRefKind::Fn { once, .. } => out.lin |= *once,
+        TypeRefKind::Fn { once, .. } => {
+            out.lin |= *once;
+            out.resource |= *once;
+        }
         TypeRefKind::Error => {}
     }
 }

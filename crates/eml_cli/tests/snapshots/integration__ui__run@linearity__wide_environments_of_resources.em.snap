@@ -1,0 +1,31 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/linearity/wide_environments_of_resources.em
+---
+--- stdout ---
+1691
+panic
+-7
+1701
+panic
+-7
+1661
+panic
+-7
+1671
+panic
+-7
+3331
+panic
+-8
+3321
+panic
+-8
+3340
+12940
+11300
+1641
+panic
+-569
+--- stderr ---

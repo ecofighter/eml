@@ -22,6 +22,7 @@ use eml_lir::{
 };
 use eml_types::TypeId;
 
+use super::types::mark;
 use super::{Ctx, CtxId, Exit, FnLowering, lifted_captures};
 use crate::builder::Label;
 
@@ -1112,7 +1113,7 @@ impl<'a> FnLowering<'a> {
                 self.ctx.hir[ctor].tag,
                 &fields,
                 ConValue::Data(ctor, ty),
-                self.program.mark(self.ctx.hir, self.ctx.store, ty),
+                mark(self.ctx.store, ty),
             );
         }
         match &body.exprs[id].kind {
@@ -1127,7 +1128,7 @@ impl<'a> FnLowering<'a> {
                     TUPLE,
                     &fields,
                     ConValue::Tuple(ty),
-                    self.program.mark(self.ctx.hir, self.ctx.store, ty),
+                    mark(self.ctx.store, ty),
                 )
             }
             _ => {
@@ -1827,11 +1828,8 @@ impl<'a> FnLowering<'a> {
                     .unwrap_or("x");
                 let ty = self.pat_type(pat);
                 let repr = self.type_repr(ty);
-                self.builder.var(VarInfo::new(
-                    name,
-                    repr,
-                    self.program.mark(self.ctx.hir, self.ctx.store, ty),
-                ))
+                self.builder
+                    .var(VarInfo::new(name, repr, mark(self.ctx.store, ty)))
             })
             .collect()
     }

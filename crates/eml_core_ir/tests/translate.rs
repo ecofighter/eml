@@ -4126,9 +4126,9 @@ fn a_lin_environment_is_opened_once_and_dropped_whole() {
 }
 
 #[test]
-fn a_lin_environment_of_unr_fields_is_dropped_after_it_is_opened() {
-    // `Token`は`Lin`と宣言した型だが、フィールドを持たないので印は`unr`である。環境から`unr`でないフィールドを
-    // 取り出さないので、開いた直後に手放す。所有の段の検査まで通す(docs/spec/core-ir.mdの「変換の規則」)
+fn an_environment_takes_the_marks_of_its_fields() {
+    // `finish`は`Lin`の`Token`を捕まえるので、型は`once`の関数である。環境はその捕まえた値を並べた`con`で、資源を
+    // 持たないので印は`unr`になる(docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。所有の段の検査まで通す
     let head = "data Token : Lin =\n  | Token\n\nspend : Token -> Int\nspend t =\n  match t with\n    | Token -> 1\n\n";
     let rest = format!(
         "  let t = Token\n  let finish () = spend t + {}\n  finish ()\n",
@@ -4137,11 +4137,10 @@ fn a_lin_environment_of_unr_fields_is_dropped_after_it_is_opened() {
     let text = wide_program(head, "<Panic> Int", 160, &rest);
     let shown = core_text(&text, Pass::Translate);
     insta::assert_snapshot!(condensed(&function(&shown, "f$let$finish")), @"
-    fn f$let$finish(finish.0: obj lin, p.1: unit) -> int {
+    fn f$let$finish(finish.0: obj, p.1: unit) -> int {
       unpack finish.0 $env.enum1.int160 #0(t.2: enum, ... 161 items, c159.162: int)
-      let u.163: unit = drop finish.0
-      let t.164: int = call spend(t.2)
-      return t.324
+      let t.163: int = call spend(t.2)
+      return t.323
     }
     ");
     lir_text(&text, eml_lir::Pass::Perceus);
@@ -4228,15 +4227,13 @@ fn a_lin_enum_variable_is_unr() {
     // (docs/spec/core-ir.md の「インライン化」)
     let text = "import std.List\ndata Token : Lin =\n  | Token\n\ndata Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\neffect Ask where\n  ask : Unit -> Int\n\nspend : Token -> <Panic> Int\nspend t = spend_after 0 t\n\nspend_after : Int -> Token -> <Panic> Int\nspend_after n t =\n  if n > 0 then spend_after (n - 1) t\n  else\n    match t with\n      | Token -> 1\n\nhold : Token -> <Ask, Panic> Int\nhold t =\n  let n = ask ()\n  spend t + n\n\nopen_it : Option Token -> <Panic> Int\nopen_it o =\n  match o with\n    | None -> 0\n    | Some t -> spend t\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box h = hide 0 hold\n  println (show (handle h Token with | ctl ask () k -> k 1))\n  println (show (open_it (Some Token)))\n  println (show (List.length (List.map spend [Token])))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "open_it"), @"
-    fn open_it(o.0: tobj lin) -> int {
+    fn open_it(o.0: tobj) -> int {
       switch o.0 core.Prelude.Option { #0 -> b1, #1(t.1: enum) -> b2 }
     b1:
-      let u.2: unit = drop o.0
       return 0
     b2:
-      let u.3: unit = drop o.0
-      let t.4: int = call spend(t.1)
-      return t.4
+      let t.2: int = call spend(t.1)
+      return t.2
     }
     ");
     let lir = lir_text(text, eml_lir::Pass::Perceus);
@@ -4253,17 +4250,15 @@ fn a_lin_enum_variable_is_unr() {
 }
 
 #[test]
-fn taking_only_unr_fields_out_of_a_lin_value_drops_it() {
-    // `Lin` と宣言した型のフィールドが `unr` だけなら、射影も更新も `unr` でないフィールドを取り出さないので、分解した
-    // 直後に値を `drop` する。しないと、Perceus は値を `release` で解かず、`decref` が V1 に反する
-    // (docs/spec/core-ir.md の「変換の規則」)。所有の段の検査まで通す。フィールドが7語あるので `Ledger` は構造体に
-    // ならず、箱を持つ (docs/spec/core-ir.md の「構造体にする型」)
+fn projecting_from_a_lin_value_without_a_resource_drops_nothing() {
+    // `Lin`と宣言した型でも、フィールドに資源がなければ印は`unr`なので、ふつうの値と同じくPerceusが手放す
+    // (docs/spec/core-ir.mdの「translate が決める印」)。所有の段の検査まで通す。フィールドが7語あるので`Ledger`は
+    // 構造体にならず、箱を持つ (docs/spec/core-ir.mdの「構造体にする型」)
     let text = "data Ledger : Lin =\n  | Ledger { entries : List Int, owner : String, a : Int, b : Int, c : Int, d : Int, e : Int }\n\nempty : Ledger -> Bool\nempty l =\n  match l.entries with\n    | [] -> True\n    | _ -> False\n\nmain : Unit -> <IO> Unit\nmain () = println (show (empty (Ledger { entries = [1], owner = \"a\", a = 0, b = 0, c = 0, d = 0, e = 0 })))";
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "empty"), @"
-    fn empty(l.0: obj lin) -> enum {
+    fn empty(l.0: obj) -> enum {
       unpack l.0 Ledger #0[0](f.1: tobj)
-      let u.2: unit = drop l.0
       switch f.1 core.Prelude.List { #0 -> b1, _ -> b2 }
     b1:
       return #1
@@ -4277,8 +4272,7 @@ fn taking_only_unr_fields_out_of_a_lin_value_drops_it() {
 #[test]
 fn taking_only_unr_fields_out_of_a_lin_struct_drops_nothing() {
     // 構造体になる`Lin`の値は箱を持たず、`unr`のフィールドはPerceusが1つずつ手放すので、分解した値を`drop`しない
-    // (docs/spec/lir.mdの「構造体の形」)。`unr`の葉だけを持つ構造体は資源を持たないので、型が`Lin`でも印は`unr`で
-    // ある(docs/spec/core-ir.mdの「translate が決める印」)。所有の段の検査まで通す
+    // (docs/spec/lir.mdの「構造体の形」)。所有の段の検査まで通す
     let text = "data Ledger : Lin =\n  | Ledger { entries : List Int, owner : String }\n\nempty : Ledger -> Bool\nempty l =\n  match l.entries with\n    | [] -> True\n    | _ -> False\n\nrename : Ledger -> Ledger\nrename l = { l | owner = \"b\" }\n\nmain : Unit -> <IO> Unit\nmain () = println (show (empty (rename (Ledger { entries = [1], owner = \"a\" }))))";
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "empty"), @"
@@ -4303,10 +4297,9 @@ fn taking_only_unr_fields_out_of_a_lin_struct_drops_nothing() {
 }
 
 #[test]
-fn a_lin_struct_without_rc_leaves_is_unr_and_its_owner_is_dropped() {
-    // `unr`でないRCの葉を持たない構造体は、型が`Lin`でも印が`unr`である。ヒープの物体の持ち主から取り出す枝は
-    // `unr`の変数しか束縛しないので、translateが持ち主を`drop`し、後で使う葉か箱をPerceusが`dup`する。`FileIn`を
-    // 持つ`Held`は`lin`のままで、持ち主を`release`する(docs/spec/core-ir.mdの「translate が決める印」)。
+fn a_lin_type_without_a_resource_is_unr() {
+    // 資源を持たない型の印は、`Lin`と宣言した構造体でも、それを持つ箱でも`unr`である。`FileIn`を持つ`Held`は`lin`で、
+    // 持ち主を`release`する(docs/spec/core-ir.mdの「translate が決める印」)。
     // `lir_text`がverifierと所有の段の検査を流す
     let text = "import std.FileIn (FileIn)
 
@@ -4348,62 +4341,59 @@ main () =
 ";
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "take"), @r#"
-    fn take(n.0: int, j.1: obj lin) -> Res{int} {
+    fn take(n.0: int, j.1: obj) -> Res{int} {
       let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       unpack j.1 (,,,,,,) #0[1](f.3: Res{int})
-      let u.4: unit = drop j.1
       return f.3
     b2:
-      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
-      let t.6: Res{int} = call take(t.5, j.1)
-      return t.6
+      let t.4: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      let t.5: Res{int} = call take(t.4, j.1)
+      return t.5
     }
     "#);
     let lir = lir_text(text, eml_lir::Pass::Reuse);
     insta::assert_snapshot!(function(&lir, "take"), @r#"
-    fn take(n.0: int, j.1: obj lin) -> int {
+    fn take(n.0: int, borrowed j.1: obj) -> int {
       let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       unpack j.1 (,,,,,,) #0[1](f.3: tobj)
       let (f.0.4: int) = unbox f.3 Res
-      let u.5: unit = drop j.1
       return f.0.4
     b2:
-      let t.6: int = extern "core.Prelude.Num Int.-"(n.0, 1)
-      tail call take(t.6, j.1)
+      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call take(t.5, j.1)
     }
     "#);
     insta::assert_snapshot!(function(&lir, "take_name"), @r#"
-    fn take_name(n.0: int, j.1: obj lin) -> obj {
+    fn take_name(n.0: int, j.1: obj) -> obj {
       let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       unpack j.1 (,,,,,,) #0[1](f.3: tobj)
       let (f.0.4: obj) = unbox f.3 Name
-      dup f.0.4
-      let u.5: unit = drop j.1
+      release j.1 (,,,,,,) #0(_, f.3, _, _, _, _, _)
+      release unboxed f.3 Name #0(f.0.4)
       return f.0.4
     b2:
-      let t.6: int = extern "core.Prelude.Num Int.-"(n.0, 1)
-      tail call take_name(t.6, j.1)
+      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call take_name(t.5, j.1)
     }
     "#);
     insta::assert_snapshot!(function(&lir, "rewrap"), @r#"
-    fn rewrap(n.0: int, j.1: obj lin) -> tobj lin {
+    fn rewrap(n.0: int, j.1: obj) -> tobj {
       let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       unpack j.1 Job #0(x.3: obj, res.4: tobj, x.5: int, x.6: int, x.7: int, x.8: int, x.9: int)
-      dup res.4
-      let u.10: unit = drop j.1
-      let d.11: tobj lin = con core.Prelude.Option #1(res.4)
-      return d.11
+      release j.1 Job #0(_, res.4, _, _, _, _, _)
+      let d.10: tobj = con core.Prelude.Option #1(res.4)
+      return d.10
     b2:
-      let t.12: int = extern "core.Prelude.Num Int.-"(n.0, 1)
-      tail call rewrap(t.12, j.1)
+      let t.11: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call rewrap(t.11, j.1)
     }
     "#);
     insta::assert_snapshot!(function(&lir, "held"), @r#"
@@ -5121,7 +5111,7 @@ fn a_leaf_below_a_guard_drops_a_value_without_linear_fields() {
     // `drop`する(docs/spec/core-ir.mdの「決定木の葉の`drop`」)
     let text = "data D : Lin = | A Int | B Int\n\neat : Int -> D -> <Panic> Int\neat n d = if n > 0 then eat (n - 1) d else match d with\n  | A k -> k\n  | B k -> k\n\nf : D -> <Panic> Int\nf d = match d with\n  | A k when k > 1 -> k\n  | A k when k > 0 -> 0\n  | y -> eat 1 y\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (A 3)))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
-    fn f(d.0: obj lin) -> int {
+    fn f(d.0: obj) -> int {
       switch d.0 D { #0(k.1: int) -> b1, _ -> b2 }
     b1:
       let c.2: enum = call f$guard0(k.1)
@@ -5132,18 +5122,14 @@ fn a_leaf_below_a_guard_drops_a_value_without_linear_fields() {
       let c.3: enum = call f$guard1(k.1)
       switch c.3 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
     b4:
-      let u.4: unit = drop d.0
       return k.1
     b5:
-      let d.5: obj lin = con D #0(k.1)
-      let u.6: unit = drop d.0
-      jump b7(d.5)
+      jump b7(d.0)
     b6:
-      let u.7: unit = drop d.0
       return 0
-    b7(y.8: obj lin):
-      let t.9: int = call eat(1, y.8)
-      return t.9
+    b7(y.4: obj):
+      let t.5: int = call eat(1, y.4)
+      return t.5
     }
     ");
 }
