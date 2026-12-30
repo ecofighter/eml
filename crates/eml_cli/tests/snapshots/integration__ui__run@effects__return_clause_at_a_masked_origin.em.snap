@@ -1,0 +1,9 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{stderr}\")"
+input_file: tests/ui/run/effects/return_clause_at_a_masked_origin.em
+---
+--- stdout ---
+put 5
+24
+--- stderr ---

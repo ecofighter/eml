@@ -6,6 +6,7 @@ use eml_hir::{FunctionId, Program as HirProgram};
 use eml_types::TypedProgram;
 
 use crate::optimize::verify_masks;
+use crate::reads::{Written, verify_reads};
 use crate::{
     Program, evidence, optimize, to_lir, translate, verify_evidence, verify_placed,
     verify_translated,
@@ -52,8 +53,15 @@ pub fn core_until(input: Input, last: Pass) -> Program {
     if last == Pass::Translate {
         return program;
     }
+    // 読むevidenceの検査はtranslateの出力とも比べるので、`check`に入らない (docs/spec/core-ir.mdの「読むevidenceの検査」)
+    let written = cfg!(debug_assertions).then(|| Written::of(&program));
     optimize(&mut program);
     check(&program, Pass::Optimize);
+    if let Some(written) = written
+        && let Err(error) = verify_reads(&program, &written)
+    {
+        fail(Pass::Optimize, error);
+    }
     if last == Pass::Optimize {
         return program;
     }

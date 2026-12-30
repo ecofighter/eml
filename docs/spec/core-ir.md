@@ -606,6 +606,9 @@ V2 は、`lin` の値を `unr` の受け手に渡すことだけを拒む。`unr
 - `Program.files`には、translateが本体を変換した関数のファイルのパスが入る
 - `Loc`は、ファイル、行、列を持つ。ファイルは`Program.files` (表示用のパスの表)の添字で、行と列は1から数える。列は行の中の文字の位置である
 - 最適化とevidence passingは、残す文と終端の出どころを保つ。ほかの関数の写しの関数と、ほかの関数から切り出した関数は、元の関数の表を写す。ほかの関数の本体を写す展開は、その関数の表を継ぐ (下の「インライン化」と「handler の複製」)。EPが再開する節と`never`の節から作る`g$entry`は、gの根のソースだけを持つ表を持つ。すぐに再開する節のエントリはgをその場で書き換えるので、gの表を保つ (下の「`perform` と節の3つの形」)。それ以外にパスが新しく作る関数は、既定の表を持つ
+- 読むevidenceの検査は、`optimize`の前後の呼び出しを出どころで結ぶ (下の「読むevidenceの検査」)。そのため、`optimize`のパスは次の2つを守る。破れば、検査が誤りを見落とすか、正しいプログラムを断る
+  - ソースの呼び出しを書き換えた文は、その呼び出しの出どころを保つ
+  - ほかの文の出どころに新しく作る呼び出しは、操作の節、`return`の節、handleの本体、ガードの関数、`generated`のソースの関数、同じ関数から切り出した関数のどれかを呼ぶ
 - 出どころの位置は、実行時エラーの表示に使う ([LIR](lir.md)の「実行時エラー」)。どちらの段のverifierも、出どころの不変条件を確かめる (下の「verifier」)
 
 ### REPL の入力
@@ -655,7 +658,7 @@ Core IRのテキストは`eml_core_ir::text::write`が書き、`eml_core_ir::tex
 
 - `eml_core_ir::Pass` は `Translate`、`Optimize`、`Evidence` の3つである。`core_until(input, Pass)` は、指定したパスの直後の Core IR で止める。`input` は `Input { hir, typed, entry, files }` で、どのエントリも同じものを受け取る。テストは各パスの直後の IR を見られる
 - 全体のエントリは`lower(input)`と`lower_until(input, eml_lir::Pass)`で、どちらもLIRを返す。translate、`optimize`、EP、`to_lir`、`eml_lir::passes_until`の順に呼ぶ。`lower`はreuseまで進んでから、最後にプログラムを正規形にする(`eml_lir::canonical`、[LIR](lir.md)の「正規形」)。`lower_until`は止めたパスの生の出力を返す。`lower_from(core)`は、`core_until`が返すtranslateか`optimize`の出力から`lower`の残りを進める。`optimize`を通さないプログラムを動かして、通したものと比べるためである。2つの層をつなぐ順番を知るのは、この3つの関数だけである
-- verifierはデバッグビルドだけでかけ、誤りはパスの名前を付けて報告する。translateと`optimize`の後は変換の段を、EPの後はEPの段をかけ(下の「verifier」)、誤りを`internal error: invalid Core IR after {pass}: {error}`と報告する。`optimize`の後は、`mask`の項目の検査も続けてかける(下の「最適化」の「検査」)。`to_lir`の直後には別の検査を置かない。`to_lir`の出力はEPの段の検査を通ったIRを写しただけで、`passes_until`のエントリの検査がすぐに同じことを確かめるためである
+- verifierはデバッグビルドだけでかけ、誤りはパスの名前を付けて報告する。translateと`optimize`の後は変換の段を、EPの後はEPの段をかけ(下の「verifier」)、誤りを`internal error: invalid Core IR after {pass}: {error}`と報告する。`optimize`の後は、`mask`の項目の検査と、読むevidenceの検査も続けてかける(下の「最適化」の「検査」と「読むevidenceの検査」)。`to_lir`の直後には別の検査を置かない。`to_lir`の出力はEPの段の検査を通ったIRを写しただけで、`passes_until`のエントリの検査がすぐに同じことを確かめるためである
 - どのパスの後でも、ブロックの列は構造の規則を満たす。パスの間で古くなる索引やキャッシュは IR に持たせない
 - 後のパスの置き場所: 呼び出しを作るか行き先を変えるパス (インライン化、evidence passing など) は、Core IR の上で translate と box の挿入の間に置く。Core IR は `tail`、`box`、`unbox` を持たないので、こうしたパスはそれらを出さない。box の挿入がプログラム全体の ABI と変換を1か所で決め、縮約が末尾呼び出しを作るためである
 - 再帰の深さ: 2つのIRのパス、verifier、テキストの表示と読み込み、`Drop`、`Clone`、`Debug`のどれも、プログラムの大きさに比例してRustのスタックを使わない。変換が再帰するのは、HIRの入れ子(E0013が抑える)と構造体の深さ(`MAX_STRUCT_DEPTH`)だけである。型の深さはどちらにも抑えられないので、instanceの名前のハッシュのように型を歩く変換は、明示のスタックで歩く。規則は[コンパイラの構成](../implementation/architecture.md)の「再帰してよいデータ」にある
@@ -970,6 +973,51 @@ evidenceを読むのは、そのエフェクトの`perform`と、`mask`のその
 #### 検査
 
 debugビルドでは、`optimize`の後に変換の段のverifier (`verify_translated`)をかけ、誤りを`internal error: invalid Core IR after optimize: …`と報告する(上の「パス」)。続けて、「`mask`の項目の除去」が除くはずの項目が残っていないことを確かめる(`verify_masks`)。残っていれば、その誤りは``a call that does not yield masks `State` ``である。translateの線形性の検査(上の「食い違いがないことの検査」)はtranslateの中で動き、`optimize`の出力にはかけない。
+
+#### 読むevidenceの検査
+
+debugビルドでは、「検査」の後に`verify_reads`もかける。`optimize`が`yields`の印か`mask`を誤って落とすか変えた出力を、`internal error: invalid Core IR after optimize: …`で断る。見つけるのは誤りの一部だけで、検査を通っても、どの操作も正しいhandlerに届くとは言えない。
+
+検査は、`optimize`の出力のほかに、translateが書いた呼び出しの記録(`Written`)だけを読む。記録は`optimize`の前に作る。`optimize`の下の関数は使わず、`yields`の印を「evidenceを読む」ことの根拠にもしない。印は保守的なので、根拠にすると正しいプログラムを断る。パスと判断を分け合えば、その判断の誤りに気づけない。誤って断ったときは規則を直し、プログラムごとの例外は作らない。
+
+関数が「読むevidence」は、関数を呼ぶときに`evv`になければならないevidenceの数である。エフェクトごとに数え、再開する操作の`perform`が読む数は別に持つ。次の規則の最小の固定点で求める。
+
+- `perform E.op`は、Eを1つ読む
+- 呼び出しの`mask`の項目(E、残す数n、飛ばす数m)は、Eをn + m個読む
+- 直接の呼び出しは、呼ばれる関数が読むものを読む。ただし、`mask`にEの項目があって、呼ばれる関数がEをn個より多く読むなら、数にmを足す
+- `handle E`は、本体が読むものからEを1つ減らしたものと、節と`return`の節が読むものを読む。本体や節の関数が分かるとき(`&f`か、同じ関数の中で`closure f(..)`に束縛した変数のとき)だけ数える
+- `apply`の相手が読むものは数えない。そのため、数は下限である
+- `par`の子が読むものは、`par`を呼ぶ関数には数えない。子は空の`evv`で始まるので、分かる子のうち、残りの引数が子の受ける`()`の1つだけのものは、下の「始まり」の規則で確かめる。引数をほかにも待つ関数は、子の中では部分適用になるだけで、本体は、`par`の後に残りの引数を受けた所で動く
+
+次のものを断る。どの規則も、プログラムにある`perform`か、translateが書いた呼び出しを証拠にする。
+
+| 規則 | 断るもの | 文言 |
+|---|---|---|
+| 始まり | 空の`evv`で始まる関数(エントリ、始めの関数、`RuntimeEntry`の`StartTask`、`ResumeTask`、`ResumeIo`、残りの引数が1つの、分かる`par`の子)がevidenceを読む | ``a function that starts with no evidence reads `E` `` |
+| 印 | `yields`の印のない関数が、再開する`perform`のためにevidenceを読む | ``a function without the `yields` mark performs `E` `` |
+| 呼び出し | ソースの呼び出しが、同じ出どころの記録のどれからも作れない | ``a call lost or changed its `mask` or its `yields` mark`` |
+| 展開 | `mask`の外へ展開したコードの直接の呼び出しか`perform`が、`mask`の飛ばすevidenceを読む | ``a call inlined out of its mask reads `E` `` |
+| 展開 | `never`の操作を持つエフェクトの項目がある`mask`の外へ、呼び出しを展開した | ``a call that masks `E` is inlined`` |
+
+- 記録は、直接の呼び出しと`apply`を、出どころ(スコープのソースと位置)で引く。1つの記録は、`apply`か、その`yields`の印、`mask`、書いてある関数の`yields`の印を持つ。同じ出どころに違う呼び出しがあれば、すべて持つ
+- 「ソースの呼び出し」は、`apply`、`mask`の付いた直接の呼び出し、次の「写した呼び出し」にあたる直接の呼び出しである
+- 「写した呼び出し」は、呼ばれる関数のソースが`function`、`local`、`lambda`のどれかで、呼び出しのあるスコープのソースと違うものをいう。展開したスコープも、親のスコープと同じように比べる。handlerへの特殊化は、`return`、`jump`、`perform`の出どころに、節、`return`の節、handleの本体、同じ関数から切り出した関数の呼び出しを作る。この区別がないと、同じ出どころの記録の`mask`を、作った呼び出しに求めてしまう
+- 呼び出しcは、次をすべて満たす記録wから作れる
+  - `yields`の印のある関数の根のスコープにcがあるなら、wも印のある関数にある。`optimize`は関数の印を下げるだけなので、印のある関数は印のある関数の写しである
+  - cが`apply`なら、wも同じ印の`apply`である。cが直接の呼び出しなら、wは何でもよい
+  - cの`mask`のどの項目も、同じ数でwの`mask`にある
+  - wの`mask`の項目がcにないなら、そのエフェクトの操作はどれも再開し、呼ばれる関数はそのエフェクトを残す数より多く読まず、cはyieldしないか、wが印のない`apply`である。印のない`apply`の相手が、印の保守的な関数と分かることがある
+- 展開で外れた項目は、スコープの表を親から子へたどって求める。写した呼び出しのスコープは、親の外れた項目に、親の出どころの記録のどの`mask`にもある項目を足して受ける
+
+次の誤りは見えないので、断らない。
+
+- handlerへの特殊化が、検査の前に答えた操作。`mask`を失った操作を誤ったhandlerの節がその場で答えると、証拠の`perform`が残らない
+- 分からない閉包の先の呼び出し。分からない`par`の子もこれにあたる。関数の`yields`の印が欠けても、印を要る`perform`が`apply`の先にあれば断らない
+- 再帰する関数が自分か自分の複製を呼ぶ所の、`mask`のなくなった呼び出し。呼ばれる関数のソースが呼ぶ側と同じなので、写した呼び出しにあたらない
+- 出どころに記録のない呼び出し。照らすものがないので、「呼び出し」の規則をあてない
+- 1つの出どころを違うrowでコンパイルした呼び出しの取り違え。書いてある関数の印で分けられなければ、どの記録から作れてもよい
+
+`mask`についての規則が要るのは、操作がほかのhandlerに届く誤りを、実行時の見張りが止めないためである。handlerの型が違えば、未定義の動作になりうる([LIR](lir.md)の「実行の前提」)。
 
 ### evidence passing
 

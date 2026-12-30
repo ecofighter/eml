@@ -16,6 +16,7 @@ mod lowering;
 mod name_hash;
 mod optimize;
 mod pipeline;
+mod reads;
 mod scc;
 mod tail;
 pub mod text;
@@ -26,6 +27,7 @@ pub use evidence::evidence;
 pub use lowering::to_lir;
 pub use optimize::optimize;
 pub use pipeline::{Input, Pass, core_until, lower, lower_from, lower_until};
+pub use reads::{Written, verify_reads};
 pub use translate::boxed_repr;
 pub use verify::{verify_evidence, verify_placed, verify_translated};
 
