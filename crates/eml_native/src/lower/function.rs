@@ -396,14 +396,8 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             } => self.par(block, position, *var, *left, *right, *pair),
             StmtKind::Let {
                 var,
-                rhs:
-                    Rhs::Call(Call::Apply {
-                        callee,
-                        args,
-                        yields: _,
-                        prompt: _,
-                    }),
-            } => self.apply(block, position, *var, *callee, args),
+                rhs: Rhs::Call(call @ Call::Apply { .. }),
+            } => self.apply(block, position, *var, call),
             StmtKind::Let {
                 var,
                 rhs: Rhs::Call(call @ Call::Clause { .. }),
@@ -504,9 +498,9 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
 
     /// `step`の前に着地の印`landed`が待っていたときの、`step`の後に待っている着地の印。着地の印を持つ`apply`から、
     /// 最初の引数が印である`prompt$`の直接の呼び出しまで、ブロックは呼び出しもexternの行も`yield_to`も`yield_abort`も
-    /// 下ろさず、印を待ったまま終わらない。呼び出しの後の確かめは`abort`のバイトしか読まないので、着地から`yield_finish`
-    /// までの間に呼び出しの巻き戻しの地点を通ってはならないからである。LIRのverifierの規則だが、コードがそれに頼るので、
-    /// ここでどのビルドでも確かめる (docs/spec/native.mdの「巻き戻しの地点」)。
+    /// 下ろさず、印を待ったまま終わらない。呼び出しの後の確かめは、その呼び出しが始めたyieldや中断かを
+    /// 見分けないので、着地から`yield_finish`までの間に呼び出しの巻き戻しの地点を通ってはならないからである。LIRの
+    /// verifierの規則だが、コードがそれに頼るので、ここでどのビルドでも確かめる (docs/spec/native.mdの「巻き戻しの地点」)。
     fn landing_after(&self, landed: Option<VarId>, step: Step) -> Option<VarId> {
         let Some(marker) = landed else {
             return match step {

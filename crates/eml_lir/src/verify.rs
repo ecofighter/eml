@@ -2321,9 +2321,9 @@ impl<'a> Checker<'a> {
     }
 
     /// 着地の印`v`を持つ`apply`の後、ブロックの次の呼び出しは、最初の引数が`v`である`prompt$`の直接の呼び出しで、
-    /// その間にexternの行もほかの巻き戻しの地点も`yield_to`もない。ネイティブのコードは呼び出しの後で`abort`のバイトだけを
-    /// 確かめるので、着地から`yield_finish`までの間に呼び出しの巻き戻しの地点を通ってはならない。呼ぶ相手の側の
-    /// 半分は、相手の要約の`landed`と`yields`の印で確かめる (docs/spec/lir.mdの「着地の印」)。
+    /// その間にexternの行もほかの巻き戻しの地点も`yield_to`もない。ネイティブのコードの呼び出しの後の確かめは、その呼び出しが
+    /// 始めたyieldや中断かを見分けないので、着地から`yield_finish`までの間に呼び出しの巻き戻しの地点を通ってはならない。
+    /// 呼ぶ相手の側の半分は、相手の要約の`landed`と`yields`の印で確かめる (docs/spec/lir.mdの「着地の印」)。
     fn check_landing(&self, block: &Block, at: usize, marker: VarId) -> Result<(), String> {
         let refused = || {
             format!(

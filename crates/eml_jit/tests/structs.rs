@@ -288,18 +288,26 @@ fn stop(c.0: int) -> tobj {
 #[test]
 fn a_struct_unbox_on_a_dummy_gives_leaf_dummies() {
     let text = |yielding: bool| {
-        let (op, leave, after) = if yielding {
+        let (op, leave, before, after, rest) = if yielding {
             (
                 "  let u.2: unit = prim yield_to(e.0, (), ())
   return ()",
                 "  let d.2: obj = prim dummy()
   return d.2",
-                "  decref n.3
+                "b1:
+  let u.14: unit = drop ev.0
+  decref r.2
+  return ()
+b2:
+  let u.15: unit = drop ev.0
   let k.5: tobj = prim yield_cont_take()
   decref k.5
   let c.6: tobj = prim yield_finish()
   decref c.6
 ",
+                "  decref n.3
+",
+                "",
             )
         } else {
             (
@@ -308,7 +316,19 @@ fn a_struct_unbox_on_a_dummy_gives_leaf_dummies() {
                 "  let s.1: obj = const \"named\"
   let n.2: obj = con Named #0(s.1, 2.5)
   return n.2",
-                "  let v.5: unit = extern std.Prelude.println(n.3)
+                "b1:
+  let u.14: unit = drop ev.0
+",
+                "  let v.25: unit = extern std.Prelude.println(n.3)
+",
+                "b2:
+  let u.15: unit = drop ev.0
+  let k.5: tobj = prim yield_cont_take()
+  decref k.5
+  let c.6: tobj = prim yield_finish()
+  decref c.6
+  decref r.2
+  return ()
 ",
             )
         };
@@ -324,16 +344,21 @@ fn main() -> unit {{
   let w.10: evv = prim evv_get()
   let w.11: evv = prim evv_enter(w.10, e.1)
   let u.12: unit = prim evv_set(w.11)
-  let r.2: tobj = apply &leave(())
-  let (n.3: obj, x.4: float) = unbox r.2 Named
+  let r.2: tobj = yields apply &leave(()) prompt e.1
+  let u.8: unit = call prompt$(e.1, r.2)
+  let u.13: unit = prim evv_set(w.0)
+  return u.8
+}}
+fn prompt$(ev.0: ev lin, r.2: tobj) -> unit {{
+  let s.1: int = prim yield_status(ev.0)
+  switch s.1 {{ 0 -> b1, _ -> b2 }}
+{before}  let (n.3: obj, x.4: float) = unbox r.2 Named
   release unboxed r.2 Named #0(n.3, _)
 {after}  let s.7: obj = extern \"core.Prelude.Show Float.show\"(x.4)
   let u.8: unit = extern std.Prelude.println(s.7)
-  let u.13: unit = prim evv_set(w.0)
-  let u.14: unit = drop e.1
   return u.8
-}}
-fn leave(p.0: unit) -> obj {{
+{rest}}}
+yields fn leave(p.0: unit) -> obj {{
   let u.5: unit = clause E.op(())
 {leave}
 }}
@@ -453,7 +478,24 @@ fn main() -> unit {{
   let w.10: evv = prim evv_get()
   let w.11: evv = prim evv_enter(w.10, e.1)
   let u.12: unit = prim evv_set(w.11)
-  let r.2: tobj = apply &leave(())
+  let r.2: tobj = yields apply &leave(()) prompt e.1
+  let u.15: unit = call prompt$(e.1, r.2)
+  let u.13: unit = prim evv_set(w.0)
+  return u.15
+}}
+fn prompt$(ev.0: ev lin, r.2: tobj) -> unit {{
+  let s.1: int = prim yield_status(ev.0)
+  switch s.1 {{ 0 -> b1, _ -> b2 }}
+b1:
+  let u.14: unit = drop ev.0
+  decref r.2
+  return ()
+b2:
+  let u.16: unit = drop ev.0
+  let k.5: tobj = prim yield_cont_take()
+  decref k.5
+  let c.6: tobj = prim yield_finish()
+  decref c.6
 {leaf}
   let bi.24: tobj = box i.22
   decref bi.24
@@ -463,19 +505,13 @@ fn main() -> unit {{
   decref t.26
   release unboxed r.2 Named #0(n.3, _, _, _, _, _)
   decref n.3
-  let k.5: tobj = prim yield_cont_take()
-  decref k.5
-  let c.6: tobj = prim yield_finish()
-  decref c.6
   let s.7: obj = extern \"core.Prelude.Show Float.show\"(x.4)
   let u.8: unit = extern std.Prelude.println(s.7)
   let s.9: obj = extern \"core.Prelude.Show Int.show\"(i.22)
   let u.15: unit = extern std.Prelude.println(s.9)
-  let u.13: unit = prim evv_set(w.0)
-  let u.14: unit = drop e.1
   return u.15
 }}
-fn leave(p.0: unit) -> obj {{
+yields fn leave(p.0: unit) -> obj {{
   let u.5: unit = clause E.op(())
   let d.2: obj = prim dummy()
   return d.2
@@ -491,8 +527,8 @@ internal clause E.op fn op$entry(e.0: cev, u.1: unit) -> unit {{
   dup a.20
   decref a.20";
     let named_unit = "  let (n.3: obj, x.4: float, a.20: unit, i.22: int, g.23: enum, t.26: tobj) = unbox r.2 Named
-  jump b1(a.20)
-b1(a.21: tobj):
+  jump b3(a.20)
+b3(a.21: tobj):
   decref a.21";
     for leaf in [named_tobj, named_unit] {
         let (out, stats) = run_lir_stats(&text(leaf));

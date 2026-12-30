@@ -422,29 +422,31 @@ pub(super) fn define_apply<M: Module>(
         let call = b.ins().call(inner, &call_args);
         let result = b.inst_results(call)[0];
         // 内の適用の中で中断が始まったら、最後の引数を1回手放し、仮の値を返す。中断しうるのは1つの`apply`の最後の
-        // 矢印だけだが、その矢印がどの部分に来るかは実行時に決まる。残りの引数は、内の段がそれぞれ1回ずつ手放す
-        // (docs/spec/native.md の「関数の値」)
-        let (cleanup, hot) = unwind::if_aborting(&mut b, ctx, &[]);
+        // 矢印だけだが、その矢印がどの部分に来るかは実行時に決まる。残りの引数は、内の段がそれぞれ1回ずつ手放す。
+        // yieldしうるのも最後の矢印だけなので、最後でない部分からyieldが戻ることはない (docs/spec/native.mdの「関数の値」)
+        let cleanup = b.create_block();
+        b.set_cold_block(cleanup);
+        let hot = unwind::if_busy(&mut b, ctx, cleanup);
         b.switch_to_block(cleanup);
-        glue.count(&mut b, module, COUNT_UNWOUND_FRAMES);
         let decref = imports.entry(module, "eml_rt_decref");
         let decref = module.declare_func_in_func(decref, b.func);
         b.ins().call(decref, &[ctx, last]);
+        let aborting = mem::yield_abort(&mut b, ctx);
+        let abort = b.create_block();
+        b.set_cold_block(abort);
+        let misplaced = b.create_block();
+        b.set_cold_block(misplaced);
+        b.ins().brif(aborting, abort, &[], misplaced, &[]);
+        b.switch_to_block(misplaced);
+        let ends = imports.entry(module, "eml_rt_misplaced_yield");
+        let ends = module.declare_func_in_func(ends, b.func);
+        b.ins().call(ends, &[ctx]);
+        b.ins().trap(TrapCode::unwrap_user(1));
+        b.switch_to_block(abort);
+        glue.count(&mut b, module, COUNT_UNWOUND_FRAMES);
         let placeholder = b.ins().iconst(types::I64, mem::UNIT);
         b.ins().return_(&[placeholder]);
         b.switch_to_block(hot);
-        // 1つの`apply`のうちyieldしうるのは最後の矢印だけなので、最後でない部分からyieldが戻ることはない。ここで
-        // `target`がUnitでなければそういうyieldなので、そのダミーを関数の値として渡す代わりにtrapする
-        // (docs/spec/native.mdの「関数の値」)
-        let target = mem::yield_target(&mut b, ctx);
-        let yielding = b.ins().icmp_imm_u(IntCC::NotEqual, target, mem::UNIT);
-        let misplaced = b.create_block();
-        b.set_cold_block(misplaced);
-        let apply = b.create_block();
-        b.ins().brif(yielding, misplaced, &[], apply, &[]);
-        b.switch_to_block(misplaced);
-        b.ins().trap(TrapCode::unwrap_user(1));
-        b.switch_to_block(apply);
         let next = module.declare_func_in_func(imports.apply(1), b.func);
         b.ins().return_call(next, &[ctx, result, last]);
     }
@@ -509,14 +511,11 @@ impl<M: Module> FnLower<'_, '_, M> {
     /// `eml$apply$<m>`を呼ぶ。引数が`MAX_APPLY`より多ければ、補助の関数の代わりに`wide`の道を通り、`MAX_PARAMS`より
     /// 多ければ、タグを比べずに区切りに分ける。その後に中断を確かめる。着地の印を持つ地点では、その確かめが、印を
     /// 宛先とする中断をここに着地させる。
-    pub(super) fn apply(
-        &mut self,
-        block: BlockId,
-        position: usize,
-        var: VarId,
-        callee: Atom,
-        args: &[Atom],
-    ) {
+    pub(super) fn apply(&mut self, block: BlockId, position: usize, var: VarId, call: &Call) {
+        let Call::Apply { callee, args, .. } = call else {
+            unreachable!("`{call:?}` is not an `apply`")
+        };
+        let callee = *callee;
         // どの関数の値も高々`MAX_PARAMS`個の引数を待つので、それより多い引数の所では、数がちょうどの道もPAPの道も
         // 通らない。ちょうどの道の署名はx64の`tail`の引数の上限を超えうるので、作らない(docs/spec/native.mdの「関数の値」)
         let (join, result) = if args.len() > MAX_PARAMS {
@@ -539,7 +538,7 @@ impl<M: Module> FnLower<'_, '_, M> {
             },
             None => {
                 self.bind(var, result);
-                After::Call
+                self.after_call(call)
             }
         };
         self.after_unwind_point(&Point::from(point), after);
@@ -608,7 +607,7 @@ impl<M: Module> FnLower<'_, '_, M> {
 
     /// 節の呼び出し`call`。`bound`は、`block`の`position`番目の文で束縛する変数で、`None`なら末尾の位置である。
     /// `ev_lookup`と`ev_clause`のエントリでevidenceと節のクロージャを読み、クロージャのコードを操作のシグネチャで呼ぶ。
-    /// 戻る操作の呼び出しの後には`Call`の確かめが続き、末尾の位置では末尾呼び出しで、その結果は呼ぶ側の結果と等しく
+    /// 戻る操作の呼び出しの後には`Call`か`Quiet`の確かめが続き、末尾の位置では末尾呼び出しで、その結果は呼ぶ側の結果と等しく
     /// なければならない。`never`の操作の節は束縛のReprの値を返さないので、どちらの位置でも末尾でなく呼び、その後に
     /// `abort`のバイトを確かめる。冷たい側は地点の後始末で、熱い側はtrapする。節が中断を始めずに戻ったからである。
     /// ブロックの残りは前のブロックのないブロックで続け、変数を仮の値に束縛する (docs/spec/native.mdの「関数の値」)。
@@ -684,7 +683,8 @@ impl<M: Module> FnLower<'_, '_, M> {
                     self.bind(var, value);
                 }
                 let point = self.point(block, position);
-                self.after_unwind_point(&Point::from(point), After::Call);
+                let after = self.after_call(call);
+                self.after_unwind_point(&Point::from(point), after);
             }
             None => {
                 // Craneliftのverifierも結果の違う末尾呼び出しを断るが、そのフラグには頼らず、どのビルドでも確かめる
@@ -778,8 +778,8 @@ impl<M: Module> FnLower<'_, '_, M> {
 
     /// `values` (`ctx`、呼ぶ値、引数) の引数を`MAX_APPLY`個ずつの区切りに分け、区切りごとに補助の関数を呼んで、
     /// その結果を次の区切りの呼ぶ値にする。最後の区切りは、末尾の所では末尾呼び出しである。最後でない区切りの後は、
-    /// 中断を確かめ、置き違えたyieldを見張る。中断が始まっていれば、手放しの鎖がまだ渡していない区切りの引数を
-    /// 1回ずつ手放す (docs/spec/native.mdの「関数の値」)。
+    /// 中断と置き違えたyieldを1回で確かめる。どちらかなら、手放しの鎖がまだ渡していない区切りの引数を1回ずつ手放し、
+    /// 終わりで2つを分ける (docs/spec/native.mdの「関数の値」)。
     fn chunks(&mut self, values: &[Value], join: Option<Block>) {
         let ctx = values[0];
         let parts: Vec<&[Value]> = values[2..].chunks(MAX_APPLY).collect();
@@ -795,21 +795,10 @@ impl<M: Module> FnLower<'_, '_, M> {
             let call = self.b.ins().call(helper, &args);
             callee = self.b.inst_results(call)[0];
             self.in_role(Role::Yield, |fx| {
-                let (cold, hot) = unwind::if_aborting(&mut fx.b, fx.ctx, &[]);
-                fx.b.switch_to_block(cold);
-                fx.b.ins().jump(release, &[]);
-                fx.b.switch_to_block(hot);
-                // 1つの`apply`のうちyieldしうるのは最後の矢印だけなので、最後でない区切りからyieldが戻ることはない。
-                // `target`がUnitでなければそういうyieldなので、そのダミーを関数の値として渡す代わりにtrapする
+                // 1つの`apply`のうちyieldしうるのは最後の矢印だけなので、最後でない区切りからyieldが戻ることはない
                 // (docs/spec/native.mdの「関数の値」)
-                let target = mem::yield_target(&mut fx.b, fx.ctx);
-                let yielding = fx.b.ins().icmp_imm_u(IntCC::NotEqual, target, mem::UNIT);
-                let misplaced = fx.cold_block();
-                let next = fx.b.create_block();
-                fx.b.ins().brif(yielding, misplaced, &[], next, &[]);
-                fx.b.switch_to_block(misplaced);
-                fx.b.ins().trap(TrapCode::unwrap_user(1));
-                fx.b.switch_to_block(next);
+                let hot = unwind::if_busy(&mut fx.b, fx.ctx, release);
+                fx.b.switch_to_block(hot);
             });
         }
         let helper = self.func_ref(self.imports.apply(last.len()));
@@ -836,10 +825,13 @@ impl<M: Module> FnLower<'_, '_, M> {
                     continue;
                 }
                 match join {
-                    // 所の結果の仮の値を持って合流へ進み、そこの地点の確かめが中断を見て後始末へ進む
+                    // 中断なら、所の結果の仮の値を持って合流へ進み、そこの地点の確かめが中断を見て後始末へ進む
                     Some(join) => {
                         let placeholder = unwind::placeholder(&mut fx.b, Repr::TObj);
-                        fx.b.ins().jump(join, &[placeholder.into()]);
+                        let aborting = mem::yield_abort(&mut fx.b, fx.ctx);
+                        let misplaced = fx.misplaced_block();
+                        fx.b.ins()
+                            .brif(aborting, join, &[placeholder.into()], misplaced, &[]);
                     }
                     // 最後でない区切りの間は所のフレームがスタックにあり、中断はそれを外すので、1回数える。フレームは
                     // 引数のほかに何も持たない

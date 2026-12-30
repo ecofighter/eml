@@ -118,7 +118,7 @@ fn show_boxed(s.0: tobj) -> unit {
 
 /// `yield_status`は次のように読める。yieldの前と後は0、宛先のevidenceでは1 (中断なら2)、ほかのevidenceでは3である。
 /// `yield_to`と`yield_abort`は節が呼ばれるときに受けるevidenceを取るので、`Ask.ask`の節がyieldを、`Ask.quit`の節が中断
-/// を始める。中断の状態は、中断が着地する、着地の印の付いた`apply`の直後に呼ぶ小さな`prompt$`で読む (docs/spec/lir.mdの
+/// を始める。yieldと中断の状態は、それが着地する、着地の印の付いた`apply`の直後に呼ぶ小さな`prompt$`で読む (docs/spec/lir.mdの
 /// 「着地の印」)。
 #[test]
 fn yield_status_reads_as_the_runtime_does() {
@@ -129,34 +129,55 @@ fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
+  dup w.0
+  dup w.0
   let e.1: ev lin = evidence Ask((), w.0) [&ask$entry, &quit$entry]
   let e.2: ev lin = evidence Counter((), w.0) [&get$entry, &put$entry]
   let w.30: evv = prim evv_get()
   let w.31: evv = prim evv_enter(w.30, e.1)
   let u.32: unit = prim evv_set(w.31)
   let a.3: int = prim yield_status(e.1)
-  let t.5: tobj = clause Ask.ask(())
-  decref t.5
-  let b.6: int = prim yield_status(e.1)
-  let d.7: int = prim yield_status(e.2)
-  let u.94: unit = drop e.2
-  let k.8: tobj = prim yield_cont_take()
-  decref k.8
-  let c.9: tobj = prim yield_finish()
-  decref c.9
-  let f.10: int = prim yield_status(e.1)
-  let u.16: tobj = apply &abort(()) prompt e.1
-  let g.17: int = call prompt$state(e.1, u.16)
+  let p.20: unit = call show(a.3)
+  let t.5: tobj = yields apply &ask(()) prompt e.1
+  let c.13: tobj = call prompt$(e.1, t.5, e.2)
   let u.33: unit = prim evv_set(w.0)
-  let p.11: unit = call show(a.3)
-  let p.12: unit = call show(b.6)
-  let p.13: unit = call show(d.7)
-  let p.14: unit = call show(f.10)
+  let e.6: ev lin = evidence Ask((), w.0) [&ask$entry, &quit$entry]
+  let w.34: evv = prim evv_get()
+  let w.35: evv = prim evv_enter(w.34, e.6)
+  let u.36: unit = prim evv_set(w.35)
+  let u.16: tobj = apply &abort(()) prompt e.6
+  let g.17: int = call prompt$state(e.6, u.16)
+  let u.37: unit = prim evv_set(w.0)
+  decref c.13
   tail call show(g.17)
+}}
+yields fn ask(p.0: unit) -> tobj {{
+  tail clause Ask.ask(())
 }}
 fn abort(p.0: unit) -> tobj {{
   let r.1: tobj = clause Ask.quit(())
   return r.1
+}}
+fn prompt$(ev.0: ev lin, x.1: tobj, other.2: ev lin) -> tobj {{
+  let b.3: int = prim yield_status(ev.0)
+  switch b.3 {{ 0 -> b1, _ -> b2 }}
+b1:
+  let u.4: unit = drop ev.0
+  let u.5: unit = drop other.2
+  return x.1
+b2:
+  decref x.1
+  let d.7: int = prim yield_status(other.2)
+  let k.8: tobj = prim yield_cont_take()
+  decref k.8
+  let c.11: tobj = prim yield_finish()
+  let f.12: int = prim yield_status(ev.0)
+  let u.14: unit = drop ev.0
+  let u.15: unit = drop other.2
+  let p.21: unit = call show(b.3)
+  let p.23: unit = call show(d.7)
+  let p.24: unit = call show(f.12)
+  return c.11
 }}
 fn prompt$state(ev.0: ev lin, x.1: tobj) -> int {{
   decref x.1
@@ -192,29 +213,42 @@ fn yielding_is_one_while_a_yield_is_in_flight() {
 entry main
 fn main() -> unit {{
   let a.0: int = prim yielding()
+  let p.12: unit = call show(a.0)
   let w.1: evv = prim evv_get()
   dup w.1
   let e.2: ev lin = evidence Ask((), w.1) [&ask$entry, &quit$entry]
   let w.20: evv = prim evv_get()
   let w.21: evv = prim evv_enter(w.20, e.2)
   let u.22: unit = prim evv_set(w.21)
-  let t.4: tobj = clause Ask.ask(())
-  decref t.4
-  let b.5: int = prim yielding()
+  let t.4: tobj = yields apply &ask(()) prompt e.2
+  let g.5: int = call prompt$(e.2, t.4)
+  let u.23: unit = prim evv_set(w.1)
+  tail call show(g.5)
+}}
+yields fn ask(p.0: unit) -> tobj {{
+  tail clause Ask.ask(())
+}}
+fn prompt$(ev.0: ev lin, x.1: tobj) -> int {{
+  decref x.1
+  let s.2: int = prim yield_status(ev.0)
+  switch s.2 {{ 0 -> b1, _ -> b2 }}
+b1:
+  let u.3: unit = drop ev.0
+  return s.2
+b2:
+  let b.4: int = prim yielding()
   let k.6: tobj = prim yield_cont_take()
   let u.7: unit = prim yield_cont_set(k.6)
   let d.8: int = prim yielding()
   let k.9: tobj = prim yield_cont_take()
   decref k.9
-  let c.10: tobj = prim yield_finish()
-  decref c.10
-  let f.11: int = prim yielding()
-  let u.23: unit = prim evv_set(w.1)
-  let p.12: unit = call show(a.0)
-  let p.13: unit = call show(b.5)
+  let u.10: unit = drop ev.0
+  let c.11: tobj = prim yield_finish()
+  decref c.11
+  let f.12: int = prim yielding()
+  let p.13: unit = call show(b.4)
   let p.14: unit = call show(d.8)
-  let u.92: unit = drop e.2
-  tail call show(f.11)
+  return f.12
 }}
 {SHOW}{ID}{ASK_ENTRIES}"
     );
@@ -1639,4 +1673,72 @@ yields fn in_tail(u.0: tobj) -> tobj {{
     );
     agree(&text);
     assert_eq!(native(&text), ("in place\ntail\n".to_string(), Ok(None)));
+}
+
+/// 自分で置いた`Ask`のevidenceの節を、着地の印なしで呼び、yieldの途中で戻る関数。
+const ASKS: &str = "\
+yields fn asks(p.0: unit) -> tobj {
+  let w.1: evv = prim evv_get()
+  dup w.1
+  let e.2: ev lin = evidence Ask((), w.1) [&ask$entry, &quit$entry]
+  let w.3: evv = prim evv_enter(w.1, e.2)
+  let u.4: unit = prim evv_set(w.3)
+  let u.5: unit = drop e.2
+  tail clause Ask.ask(())
+}
+";
+
+/// yieldが、続きを受ける用意のない所へ戻れば、どちらのモードも内部の誤りで終わる。`yields`でない呼び出しでは呼び出しの
+/// 後の確かめが (docs/spec/native.mdの「巻き戻しの地点」)、`par`の子では子の境目の確かめが
+/// (docs/spec/native.mdの「`par`」) 見つけ、ダミーを値として読まない。
+#[test]
+fn a_misplaced_yield_ends_the_run() {
+    // `yields`の印だけを落とした`asks`と、さらに節の呼び出しを末尾から外したもの
+    let hides = ASKS.replace("yields fn asks", "fn hides");
+    let calls = hides.replace("fn hides", "fn calls").replace(
+        "  tail clause Ask.ask(())\n",
+        "  let r.6: tobj = clause Ask.ask(())\n  return r.6\n",
+    );
+    // 引数を16個受ける`asks`。17個に当てると、所の中で区切りに分かれる
+    let more: String = (10..25).map(|n| format!(", p.{n}: unit")).collect();
+    let wide = ASKS
+        .replace("fn asks", "fn wide")
+        .replace("p.0: unit", &format!("p.0: unit{more}"));
+    let units = vec!["()"; 17].join(", ");
+    let wide_call = format!("apply &wide({units})");
+    let tails = format!("fn tails(p.0: unit) -> tobj {{\n  tail {wide_call}\n}}\n");
+    let unexpected = "a yield returned to code that does not expect it";
+    let child = "an abort reached the boundary of a par child";
+    let cases = [
+        ("tobj", "call hides(())", unexpected),
+        ("tobj", "call calls(())", unexpected),
+        ("tobj", "apply &asks(())", unexpected),
+        // 1つ目の引数で`asks`がyieldし、その結果を2つ目の引数に当てる
+        ("tobj", "apply &asks((), ())", unexpected),
+        ("tobj", &wide_call, unexpected),
+        ("tobj", "call tails(())", unexpected),
+        ("obj", "par (,) #0(&asks, &one)", child),
+        ("obj", "par (,) #0(&one, &asks)", child),
+    ];
+    for (repr, call, error) in cases {
+        let text = format!(
+            "\
+layout (,) {{ (,)(tobj, tobj) }}
+{ASK}\
+entry main
+fn main() -> unit {{
+  let t.0: {repr} = {call}
+  decref t.0
+  return ()
+}}
+fn one(p.0: unit) -> tobj {{
+  let n.1: tobj = box 1
+  return n.1
+}}
+{ASKS}{hides}{calls}{wide}{tails}{ASK_ENTRIES}{ID}"
+        );
+        agree(&text);
+        let error = format!("internal error: {error} in `<native code>`");
+        assert_eq!(native(&text).1, Err(error), "{call}");
+    }
 }

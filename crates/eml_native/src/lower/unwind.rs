@@ -26,8 +26,10 @@ use crate::origins::{Called, Role};
 /// 巻き戻しの地点の命令の後に出すもの。`site`は関数自身の位置の行 (`FnRow.sites`) の添字である。
 #[derive(Debug, Clone, Copy)]
 pub(super) enum After {
-    /// 着地の印のない地点の、末尾でない呼び出し。呼ばれた側が中断を始めたかを`abort`のバイトで確かめる。
+    /// 着地の印のない地点の、末尾でない呼び出しのうち、yieldの確認が続くもの。呼ばれた側が中断を始めたかを`abort`のバイトで確かめる。
     Call,
+    /// yieldの確認が続かない呼び出し。yieldが戻れば、印の誤りとしてrunを終える。
+    Quiet,
     /// 着地の印を持つ地点の、末尾でない呼び出し。確かめは`Call`と同じである。`result`は呼び出しが束縛する変数で、
     /// `value`は呼び出しの結果である。続きは`result`を、熱いブロックの引数に1回だけ束縛する。その引数は、熱い道では
     /// `value`、中断がここに着地したときはダミーである。
@@ -73,6 +75,10 @@ pub(super) struct Chains {
     nodes: Vec<Option<Block>>,
     /// `unwound_frames`を数えて仮の値を返す、関数に1つの終わり。
     tail: Option<Block>,
+    /// `After::Quiet`の地点か、区切った末尾の`apply`があるか。あれば、関数の終わりが、飛んできたのが中断かを確かめる。
+    quiet: bool,
+    /// 置き違えたyieldを見つけた所が進む、runを終えるブロック。関数に1つである。
+    misplaced: Option<Block>,
     /// 埋め終えたか。埋めた後にブロックを作れば、それは埋まらないまま残る。
     filled: bool,
 }
@@ -82,6 +88,8 @@ impl Chains {
         Chains {
             nodes: vec![None; unwinds.nodes.len()],
             tail: None,
+            quiet: false,
+            misplaced: None,
             filled: false,
         }
     }
@@ -89,7 +97,7 @@ impl Chains {
 
 /// `abort`のバイトをロードし、立っていれば新しい冷たいブロックへ、そうでなければ`hot_args`を持って新しい熱いブロックへ
 /// 分岐する。熱いブロックは`hot_args`の型の引数を持つ。どちらのブロックも選ばずに`(cold, hot)`を返す。呼び出しの後の
-/// 巻き戻しの確かめは、どれもこの関数が出す (docs/spec/native.mdの「巻き戻しの地点」)。
+/// 巻き戻しの確かめは、どれもこの関数か`if_busy`が出す (docs/spec/native.mdの「巻き戻しの地点」)。
 pub(super) fn if_aborting(
     b: &mut FunctionBuilder,
     ctx: Value,
@@ -106,6 +114,17 @@ pub(super) fn if_aborting(
     let args: Vec<BlockArg> = hot_args.iter().copied().map(BlockArg::Value).collect();
     b.ins().brif(aborting, cold, &[], hot, &args);
     (cold, hot)
+}
+
+/// yieldの宛先をロードし、`()`でなければ`cold`へ、そうでなければ返す新しい熱いブロックへ分岐する。中断も宛先を持つので、
+/// yieldが戻るはずのない呼び出しの後では、この1つが中断も見つける。`cold`から先は、中断でなければ、置き違えたyieldとして
+/// runを終える (docs/spec/native.mdの「巻き戻しの地点」)。
+pub(super) fn if_busy(b: &mut FunctionBuilder, ctx: Value, cold: Block) -> Block {
+    let target = mem::yield_target(b, ctx);
+    let busy = b.ins().icmp_imm_u(IntCC::NotEqual, target, mem::UNIT);
+    let hot = b.create_block();
+    b.ins().brif(busy, cold, &[], hot, &[]);
+    hot
 }
 
 /// `eml$raise(ctx, function, at) -> class`のシグネチャ。
@@ -227,7 +246,7 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
     /// 出した後で前の役割に戻す (docs/spec/native.mdの「出どころの表」)。
     pub fn after_unwind_point(&mut self, point: &Point, after: After) {
         match after {
-            After::Call | After::Land { .. } => {
+            After::Call | After::Quiet | After::Land { .. } => {
                 self.in_role(Role::Yield, |fx| fx.unwind_after(point, after));
             }
             After::Faults { .. } => self.in_role(Role::Check, |fx| fx.unwind_after(point, after)),
@@ -239,6 +258,13 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         match after {
             After::Call => {
                 let (cleanup, hot) = if_aborting(&mut self.b, self.ctx, &[]);
+                self.fill_cleanup(cleanup, point);
+                self.b.switch_to_block(hot);
+            }
+            After::Quiet => {
+                let cleanup = self.cold_block();
+                let hot = if_busy(&mut self.b, self.ctx, cleanup);
+                self.chains.quiet = true;
                 self.fill_cleanup(cleanup, point);
                 self.b.switch_to_block(hot);
             }
@@ -390,9 +416,10 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
     }
 
     /// 区切った末尾の`apply`の、手放しの鎖の終わり。最後でない区切りの間はこのフレームがスタックにあり、中断はそれを
-    /// 外すので`unwound_frames`に数える。フレームは何も持たないので、関数の終わりへ飛ぶだけである
-    /// (docs/spec/native.mdの「巻き戻しの地点」)。
+    /// 外すので`unwound_frames`に数える。フレームは何も持たないので、関数の終わりへ飛ぶだけである。飛んできたのが中断かは、
+    /// 関数の終わりが確かめる (docs/spec/native.mdの「巻き戻しの地点」)。
     pub(super) fn tail_cleanup(&mut self) {
+        self.chains.quiet = true;
         let tail = self.chain_block(None);
         self.b.ins().jump(tail, &[]);
     }
@@ -408,6 +435,23 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         for &token in tokens {
             let word = self.var(token);
             self.call_entry("eml_rt_drop_token", &[word]);
+        }
+    }
+
+    /// 中断でないと分かった所の行き先。
+    pub(super) fn misplaced_block(&mut self) -> Block {
+        assert!(
+            !self.chains.filled,
+            "`{}` jumps to its misplaced block after it is filled",
+            self.function.name
+        );
+        match self.chains.misplaced {
+            Some(block) => block,
+            None => {
+                let block = self.cold_block();
+                self.chains.misplaced = Some(block);
+                block
+            }
         }
     }
 
@@ -462,8 +506,20 @@ impl<'a, M: Module> FnLower<'a, '_, M> {
         }
         if let Some(tail) = self.chains.tail {
             self.b.switch_to_block(tail);
+            if self.chains.quiet {
+                let aborting = mem::yield_abort(&mut self.b, self.ctx);
+                let abort = self.cold_block();
+                let misplaced = self.misplaced_block();
+                self.b.ins().brif(aborting, abort, &[], misplaced, &[]);
+                self.b.switch_to_block(abort);
+            }
             self.count(COUNT_UNWOUND_FRAMES);
             self.return_placeholders();
+        }
+        if let Some(misplaced) = self.chains.misplaced {
+            self.b.switch_to_block(misplaced);
+            self.call_entry("eml_rt_misplaced_yield", &[]);
+            self.b.ins().trap(TrapCode::unwrap_user(1));
         }
         self.chains.filled = true;
     }
