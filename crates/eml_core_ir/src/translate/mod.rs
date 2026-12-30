@@ -37,6 +37,7 @@ use eml_lir::{
 
 use crate::bound::listable;
 use crate::builder::{FnBuilder, Label};
+use crate::tail::drop_dead_pure_lets;
 use expr::{ExternTarget, SplitPath, extern_target};
 use instances::{InstanceKind, Part, Target, function_base};
 use names::NameTable;
@@ -510,12 +511,16 @@ pub(crate) fn translate(
         after,
         call,
     );
+    let mut functions: Vec<CoreFn> = builder
+        .functions
+        .into_iter()
+        .map(|function| function.expect("every reserved function is lowered"))
+        .collect();
+    for function in &mut functions {
+        drop_dead_pure_lets(function, &builder.c_functions);
+    }
     Program {
-        functions: builder
-            .functions
-            .into_iter()
-            .map(|function| function.expect("every reserved function is lowered"))
-            .collect(),
+        functions,
         entry: entry_fn,
         root,
         strings: builder.strings.values,

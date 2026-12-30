@@ -120,9 +120,10 @@ const TWICE: &str = "twice : String -> String\ntwice s = s ++ s\n\nmain : Unit -
 #[cfg(feature = "core")]
 #[test]
 fn core_until_stops_after_the_named_pass() {
-    // translate の直後には、contract が消す前の使われない `let` が残り、Perceus の入れる `dup` はまだない
+    // translateの直後には、optimizeが展開する前の`twice`の呼び出しが残り、Perceusの入れる`dup`はまだない
     let written = |text, last| eml_core_ir::text::write(&core_until(text, last));
-    assert!(written(UNUSED, eml_core_ir::Pass::Translate).contains("const \"unused\""));
+    assert!(written(TWICE, eml_core_ir::Pass::Translate).contains("call twice("));
+    assert!(!written(TWICE, eml_core_ir::Pass::Optimize).contains("call twice("));
     assert!(!written(TWICE, eml_core_ir::Pass::Translate).contains("dup"));
 }
 

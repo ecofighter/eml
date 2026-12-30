@@ -395,14 +395,13 @@ fn lower_until_stops_after_the_named_pass() {
     let text = "f : Int -> <Panic> Int\nf x = x + 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let unused = \"unused\"\n  let s = \"used\"\n  let n = f 1\n  println s\n  println (s ++ show n)";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "main"), @r#"
     fn main(p.0: unit) -> unit {
-      let s.1: obj = const "unused"
-      let s.2: obj = const "used"
-      let t.3: int = call f(1)
-      let t.4: unit = extern std.Prelude.println(s.2)
-      let t.5: obj = extern "core.Prelude.Show Int.show"(t.3)
-      let t.6: obj = extern core.Prelude.++(s.2, t.5)
-      let t.7: unit = extern std.Prelude.println(t.6)
-      return t.7
+      let s.1: obj = const "used"
+      let t.2: int = call f(1)
+      let t.3: unit = extern std.Prelude.println(s.1)
+      let t.4: obj = extern "core.Prelude.Show Int.show"(t.2)
+      let t.5: obj = extern core.Prelude.++(s.1, t.4)
+      let t.6: unit = extern std.Prelude.println(t.5)
+      return t.6
     }
     "#);
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Contract), "entry$main"), @r#"
@@ -638,11 +637,10 @@ fn a_constructor_bound_by_let_is_known_later() {
     );
     insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "unwrap"), @r#"
     fn unwrap(x.0: int) -> int {
-      let d.1: tobj = con Option #1(x.0)
-      let s.2: obj = const "built"
-      let t.3: unit = extern std.Prelude.println(s.2)
-      let t.4: int = extern "core.Prelude.Num Int.+"(x.0, 1)
-      return t.4
+      let s.1: obj = const "built"
+      let t.2: unit = extern std.Prelude.println(s.1)
+      let t.3: int = extern "core.Prelude.Num Int.+"(x.0, 1)
+      return t.3
     }
     "#);
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Contract), "unwrap"), @r#"
@@ -2146,7 +2144,7 @@ main () =
 #[test]
 fn externs_are_called_by_their_canonical_name() {
     // `==` と `!=` は、型検査が記録した型引数から比べ方の行を選ぶ。`(==)` は HIR がラムダに脱糖するので、包む関数を作らない
-    let text = "apply : (a -> <e> b) -> a -> <e> b\napply f x = f x\n\neq : Int -> Int -> Bool\neq = (==)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let _ = (1 + 2, \"a\" == \"b\", True != False, eq 1 2)\n  println (apply show 3)";
+    let text = "apply : (a -> <e> b) -> a -> <e> b\napply f x = f x\n\neq : Int -> Int -> Bool\neq = (==)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  println (show (1 + 2, \"a\" == \"b\", True != False, eq 1 2))\n  println (apply show 3)";
     let shown = core_text(text, Pass::Translate);
     for expected in [
         "extern \"core.Prelude.Num Int.+\"(1, 2)",
@@ -2167,20 +2165,19 @@ fn a_condition_true_on_every_path_meets_at_one_block() {
     let text = "noisy : String -> Bool -> <IO> Bool\nnoisy name b =\n  println name\n  b\n\nmain : Unit -> <IO> Unit\nmain () =\n  let other = \"other\"\n  let a = noisy \"a\" True\n  if (a || True) && True then println \"x\" else println other\n  println \"end\"";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "main"), @r#"
     fn main(p.0: unit) -> unit {
-      let s.1: obj = const "other"
-      let s.2: obj = const "a"
-      let t.3: enum = call noisy(s.2, #1)
-      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let s.1: obj = const "a"
+      let t.2: enum = call noisy(s.1, #1)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       jump b3()
     b2:
       jump b3()
     b3:
-      let s.4: obj = const "x"
-      let t.5: unit = extern std.Prelude.println(s.4)
-      let s.6: obj = const "end"
-      let t.7: unit = extern std.Prelude.println(s.6)
-      return t.7
+      let s.3: obj = const "x"
+      let t.4: unit = extern std.Prelude.println(s.3)
+      let s.5: obj = const "end"
+      let t.6: unit = extern std.Prelude.println(s.5)
+      return t.6
     }
     "#);
 }
@@ -2911,11 +2908,10 @@ fn a_generic_update_keeps_the_fields_at_their_instantiated_types() {
     fn main(p.0: unit) -> unit {
       let d.1: Box{int, int} = con Box #0(41, 1)
       unpack d.1 Box #0(f.2: int, f.3: int)
-      let d.4: Box{int, int} = con Box #0(f.2, 2)
-      let t.5: int = extern "core.Prelude.Num Int.+"(f.2, 1)
-      let t.6: obj = extern "core.Prelude.Show Int.show"(t.5)
-      let t.7: unit = extern std.Prelude.println(t.6)
-      return t.7
+      let t.4: int = extern "core.Prelude.Num Int.+"(f.2, 1)
+      let t.5: obj = extern "core.Prelude.Show Int.show"(t.4)
+      let t.6: unit = extern std.Prelude.println(t.5)
+      return t.6
     }
     "#);
 }
@@ -3531,29 +3527,27 @@ fn a_linear_constructor_variable_is_opened_when_no_arm_receives_it() {
     let ir = core_text(&text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "finish"), @r#"
     fn finish(l.0: Log{obj lin, int} lin, name.1: obj) -> int {
-      let d.2: Job{obj, Log{obj lin, int} lin} lin = con Job #0(name.1, l.0)
-      let s.3: obj = const "between"
-      let t.4: unit = extern std.Prelude.println(s.3)
-      unpack l.0 Log #0(file.5: obj lin, lines.6: int)
-      let t.7: unit = extern std.Prelude.println(name.1)
-      let t.8: unit = extern std.FileIn.close(file.5)
-      return lines.6
+      let s.2: obj = const "between"
+      let t.3: unit = extern std.Prelude.println(s.2)
+      unpack l.0 Log #0(file.4: obj lin, lines.5: int)
+      let t.6: unit = extern std.Prelude.println(name.1)
+      let t.7: unit = extern std.FileIn.close(file.4)
+      return lines.5
     }
     "#);
     insta::assert_snapshot!(function(&ir, "go"), @r#"
     fn go(xs.0: tobj lin) -> unit {
-      let d.1: tobj lin = con core.Prelude.Option #1(xs.0)
-      let s.2: obj = const "between"
-      let t.3: unit = extern std.Prelude.println(s.2)
+      let s.1: obj = const "between"
+      let t.2: unit = extern std.Prelude.println(s.1)
       switch xs.0 core.Prelude.List { #0 -> b1, _ -> b2 }
     b1:
-      let u.4: unit = drop xs.0
-      let s.5: obj = const "empty"
-      let t.6: unit = extern std.Prelude.println(s.5)
-      return t.6
+      let u.3: unit = drop xs.0
+      let s.4: obj = const "empty"
+      let t.5: unit = extern std.Prelude.println(s.4)
+      return t.5
     b2:
-      let t.7: unit = call close_all(xs.0)
-      return t.7
+      let t.6: unit = call close_all(xs.0)
+      return t.6
     }
     "#);
 }
@@ -3585,12 +3579,11 @@ fn a_linear_constructor_variable_received_by_an_arm_is_taken_apart() {
     insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "go"), @r#"
     fn go(xs.0: tobj lin, n.1: int) -> unit {
       let d.2: tobj lin = con core.Prelude.Option #1(xs.0)
-      let d.3: (,){tobj lin, int} lin = con (,) #0(d.2, n.1)
-      let s.4: obj = const "between"
-      let t.5: unit = extern std.Prelude.println(s.4)
-      switch d.2 core.Prelude.Option { #1(x.6: tobj lin) -> b1, _ -> b2 }
+      let s.3: obj = const "between"
+      let t.4: unit = extern std.Prelude.println(s.3)
+      switch d.2 core.Prelude.Option { #1(x.5: tobj lin) -> b1, _ -> b2 }
     b1:
-      switch x.6 core.Prelude.List { #0 -> b3, _ -> b4 }
+      switch x.5 core.Prelude.List { #0 -> b3, _ -> b4 }
     b2:
       jump b7(d.2)
     b3:
@@ -3598,15 +3591,15 @@ fn a_linear_constructor_variable_received_by_an_arm_is_taken_apart() {
     b4:
       jump b7(d.2)
     b5:
-      let u.7: unit = drop d.2
-      let s.8: obj = const "empty zero"
-      let t.9: unit = extern std.Prelude.println(s.8)
-      return t.9
+      let u.6: unit = drop d.2
+      let s.7: obj = const "empty zero"
+      let t.8: unit = extern std.Prelude.println(s.7)
+      return t.8
     b6:
       jump b7(d.2)
-    b7(o.10: tobj lin):
-      let t.11: unit = call close_opt(o.10)
-      return t.11
+    b7(o.9: tobj lin):
+      let t.10: unit = call close_opt(o.9)
+      return t.10
     }
     "#);
 }
@@ -4423,11 +4416,10 @@ fn a_non_returning_call_drops_the_open_file_first() {
     fn main(p.0: unit) -> unit {
       let s.1: obj = const "a"
       let t.2: obj lin = extern std.FileIn.open(s.1)
-      let s.3: obj = const "b"
-      let t.4: int = extern "core.Prelude.Num Int.+"(1, 1)
-      let u.5: unit = drop t.2
-      let t.6: unit = extern std.Prelude.exit(t.4)
-      return t.6
+      let t.3: int = extern "core.Prelude.Num Int.+"(1, 1)
+      let u.4: unit = drop t.2
+      let t.5: unit = extern std.Prelude.exit(t.3)
+      return t.5
     }
     "#);
     lir_text(text, eml_lir::Pass::Perceus);

@@ -9,7 +9,10 @@ use eml_test_support::core_until;
 use crate::common::{core_output, workspace};
 
 /// `tests/ui/run`のファイル。
-const PROGRAMS: &[&str] = &["effects/shadowed_handler_in_a_dropped_function.em"];
+const PROGRAMS: &[&str] = &[
+    "effects/shadowed_handler_in_a_dropped_function.em",
+    "linearity/con_captured_by_a_continuation.em",
+];
 
 #[test]
 fn a_program_prints_the_same_without_optimize() {

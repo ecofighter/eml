@@ -109,6 +109,17 @@ fn check(program: &Program, pass: Pass) {
     if let Err(error) = result {
         fail(pass, error);
     }
+    // EPの入力には、使われない純粋な`let`がない (docs/spec/core-ir.mdの「変換の規則」)
+    if pass != Pass::Evidence {
+        for function in &program.functions {
+            assert!(
+                !crate::tail::drop_dead_pure_lets(&mut function.clone(), &program.c_functions),
+                "internal error: invalid Core IR after {}: `{}` holds an unused pure `let`",
+                pass.name(),
+                function.name
+            );
+        }
+    }
 }
 
 fn fail(pass: Pass, error: VerifyError) -> ! {
