@@ -4775,7 +4775,7 @@ fn a_scheme_variable_is_a_tobj_leaf() {
     );
     assert_eq!(
         layout_line(&shown, "Wide"),
-        "layout Wide { Wide(obj), Gone }"
+        "layout Wide { Wide(tobj), Gone }"
     );
 }
 

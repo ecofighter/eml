@@ -289,15 +289,16 @@ impl StructTypes {
         }
     }
 
-    /// 配置のフィールドの Repr。配置はスキームから決まるので、型変数のフィールドと同じく、構造体の型のフィールドも
-    /// 一様な位置の `tobj` にする (docs/spec/core-ir.md の「translate の配置」)。
+    /// 配置のフィールドのRepr。配置はスキームから決まり、具体化した型では葉の語の数が変わるので、構造体にしうる型の
+    /// フィールドは、スキームの型が構造体になるかによらず、一様な位置の`tobj`にする
+    /// (docs/spec/core-ir.mdの「translate の配置」)。
     pub(super) fn layout_field_repr(
         &self,
         hir: &HirProgram,
         types: &TypeStore,
         ty: TypeId,
     ) -> Repr {
-        if self.sizes.contains_key(&ty) {
+        if self.composite(hir, types, ty).is_some() {
             Repr::TObj
         } else {
             boxed_repr(types, ty, hir)
