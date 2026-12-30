@@ -419,6 +419,13 @@ jobs:
           readelf -d result/bin/.eml-wrapped | grep -q 'libQt6Widgets.so.6'
           test "$(find -L result result-prof \( -name 'libQt6*' -o -name '*.dll' -o -name '*.msix' -o -name 'runtime-prof' \) | wc -l)" -eq 0
 
+  # 報告が1つでもあれば落ちる。変更と関係のない古い誤りも見つける
+  # (docs/implementation/testing.mdの「生成したプログラムの比較」)
+  fuzz:
+    uses: ./.github/workflows/fuzz.yml
+    with:
+      seconds: '150'
+
   fmt:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
