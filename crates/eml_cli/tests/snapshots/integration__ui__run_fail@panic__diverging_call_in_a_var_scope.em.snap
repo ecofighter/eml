@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
+input_file: tests/ui/run-fail/panic/diverging_call_in_a_var_scope.em
+---
+--- stdout ---
+--- stderr ---
+--- runtime error ---
+panicked: stuck
+  at run-fail/panic/diverging_call_in_a_var_scope.em:5:3
+--- backtrace ---
+  at f@[Int]$var0 (run-fail/panic/diverging_call_in_a_var_scope.em:5:3)
+  at f (run-fail/panic/diverging_call_in_a_var_scope.em:4:3)  <- nearest user frame
+  at main (run-fail/panic/diverging_call_in_a_var_scope.em:8:26)

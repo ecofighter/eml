@@ -663,23 +663,30 @@ impl FnLowering<'_> {
         function.expect("a call has at least one argument")
     }
 
-    /// 戻らない呼び出し `call` の前で、型検査が記録した変数 (`BodyTypes::implicit_drops`) のうち印が `unr` でないものを
-    /// 変数の番号の順に手放す。引数をすべて評価した後に置くので、引数の評価の間はまだ持っている。持ち越しのパスも
-    /// 同じ範囲で持つものとして数える。持ち上げたローカル関数は変数を持たないので、その捕まえる変数を手放す
-    /// (docs/spec/core-ir.md の「戻らない呼び出しの前の `drop`」と「ローカル関数の持ち上げ」)。
-    #[inline(never)]
+    /// 戻らない呼び出し`call`の前で手放す変数。型検査が記録した変数 (`BodyTypes::implicit_drops`) のうち、このinstance
+    /// での型の印が`unr`でないものである。印が`unr`の変数はPerceusが手放す。調べる値と融合した変数はこの場所で値を
+    /// 持たないことがあり、そうした変数の印はいつも`unr`である
+    /// (docs/spec/core-ir.mdの「戻らない呼び出しの前の `drop`」)。
+    fn dropped_before(&self, call: ExprId) -> Vec<LocalId> {
+        let recorded = self.ctx.types.implicit_drops.get(&call);
+        recorded
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&local| mark(self.ctx.store, self.ctx.types.locals[local]) != Mark::Unr)
+            .collect()
+    }
+
+    /// `dropped_before`の変数を、変数の番号の順に手放す。
     fn implicit_drops(&mut self, call: ExprId) {
-        let Some(locals) = self.ctx.types.implicit_drops.get(&call) else {
-            return;
-        };
         let mut vars: Vec<VarId> = Vec::new();
-        for &local in locals {
+        for local in self.dropped_before(call) {
             let atoms = if self.ctx.lifted.functions.contains_idx(local) {
                 self.lifted_args(local, Vec::new())
             } else {
                 debug_assert!(
                     self.locals.contains_key(&local),
-                    "internal error: in `{}`, an implicitly dropped local `{}` has no value",
+                    "internal error: in `{}`, the local `{}`, whose mark is not `unr`, has no value to drop",
                     self.ctx.root_name,
                     self.ctx.body.locals[local].name,
                 );
@@ -1338,7 +1345,9 @@ impl FnLowering<'_> {
         let body = self.lift(
             prefix.clone(),
             true,
-            self.ctx.body.scope_captures(scope),
+            self.ctx
+                .body
+                .scope_captures_and(scope, |id| self.dropped_before(id)),
             &[(None, Repr::Unit, Mark::Unr)],
             scope,
             scope_ret,

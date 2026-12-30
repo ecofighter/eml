@@ -1,0 +1,17 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
+input_file: tests/ui/run-fail/panic/fused_scrutinee_before_a_diverging_arm.em
+---
+--- stdout ---
+("s", 2)
+Some ([1], 2)
+7
+(Some "x", 4)
+--- stderr ---
+--- runtime error ---
+panicked: stuck
+  at run-fail/panic/fused_scrutinee_before_a_diverging_arm.em:8:17
+--- backtrace ---
+  at f0 (run-fail/panic/fused_scrutinee_before_a_diverging_arm.em:8:17)
+  at main (run-fail/panic/fused_scrutinee_before_a_diverging_arm.em:35:18)
