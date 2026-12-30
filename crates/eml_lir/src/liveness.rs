@@ -67,7 +67,7 @@ pub fn counted(function: &LirFn) -> Counted {
             .vars
             .iter()
             .zip(lent)
-            .map(|(var, lent)| var.repr.is_rc() && !lent)
+            .map(|(var, lent)| var.counted(lent))
             .collect(),
     )
 }

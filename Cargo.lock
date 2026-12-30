@@ -659,6 +659,18 @@ name = "eml_extern"
 version = "0.1.0"
 
 [[package]]
+name = "eml_fuzz"
+version = "0.1.0"
+dependencies = [
+ "eml_cli",
+ "eml_core_ir",
+ "eml_heap",
+ "eml_lir",
+ "eml_sched",
+ "eml_test_support",
+]
+
+[[package]]
 name = "eml_gui"
 version = "0.1.0"
 dependencies = [

@@ -5,7 +5,7 @@
 use eml_heap::{Fault, HeapError};
 use eml_runtime::{RunFault, RuntimeError};
 
-use crate::common::native::{run_lir, run_unverified};
+use crate::common::native::{native, run_lir, run_unverified};
 
 const COUNTER: &str = "effect Counter { get(unit) -> tobj, put(tobj) -> unit }\n";
 
@@ -43,42 +43,63 @@ fn main() -> unit {{
   let w.0: evv = prim evv_get()
   dup w.0
   dup w.0
+  dup w.0
+  dup w.0
   let e.1: ev lin = evidence Ask((), w.0) [&ask$entry, &quit$entry]
   let e.2: ev lin = evidence Counter((), w.0) [&get$entry, &put$entry]
   let w.30: evv = prim evv_get()
   let w.31: evv = prim evv_enter(w.30, e.1)
   let u.32: unit = prim evv_set(w.31)
   let a.3: int = prim yield_status(e.1)
-  let t.5: tobj = clause Ask.ask(())
-  decref t.5
-  let y.7: int = prim yielding()
-  let b.8: int = prim yield_status(e.1)
-  let d.9: int = prim yield_status(e.2)
-  let u.94: unit = drop e.2
-  let k.10: tobj = prim yield_cont_take()
-  let u.11: unit = prim yield_cont_set(k.10)
-  let k.12: tobj = prim yield_cont_take()
-  decref k.12
-  let c.13: tobj = prim yield_finish()
-  let f.14: int = prim yield_status(e.1)
-  let z.15: int = prim yielding()
-  let u.16: tobj = apply &abort(()) prompt e.1
-  let g.17: int = call prompt$(e.1, u.16)
-  let u.33: unit = prim evv_set(w.0)
   let p.20: unit = call show(a.3)
-  let p.21: unit = call show(y.7)
-  let p.22: unit = call show(b.8)
-  let p.23: unit = call show(d.9)
-  let p.24: unit = call show(f.14)
-  let p.25: unit = call show(z.15)
+  let t.5: tobj = yields apply &ask(()) prompt e.1
+  let c.13: tobj = call prompt$(e.1, t.5, e.2)
+  let u.33: unit = prim evv_set(w.0)
+  let e.6: ev lin = evidence Ask((), w.0) [&ask$entry, &quit$entry]
+  let w.34: evv = prim evv_get()
+  let w.35: evv = prim evv_enter(w.34, e.6)
+  let u.36: unit = prim evv_set(w.35)
+  let u.16: tobj = apply &abort(()) prompt e.6
+  let g.17: int = call prompt$state(e.6, u.16)
+  let u.37: unit = prim evv_set(w.0)
   let p.26: unit = call show(g.17)
   tail call say(c.13)
+}}
+yields fn ask(p.0: unit) -> tobj {{
+  tail clause Ask.ask(())
 }}
 fn abort(p.0: unit) -> tobj {{
   let r.1: tobj = clause Ask.quit(())
   return r.1
 }}
-fn prompt$(ev.0: ev lin, x.1: tobj) -> int {{
+fn prompt$(ev.0: ev lin, x.1: tobj, other.2: ev lin) -> tobj {{
+  let b.3: int = prim yield_status(ev.0)
+  switch b.3 {{ 0 -> b1, _ -> b2 }}
+b1:
+  let u.4: unit = drop ev.0
+  let u.5: unit = drop other.2
+  return x.1
+b2:
+  decref x.1
+  let y.6: int = prim yielding()
+  let d.7: int = prim yield_status(other.2)
+  let k.8: tobj = prim yield_cont_take()
+  let u.9: unit = prim yield_cont_set(k.8)
+  let k.10: tobj = prim yield_cont_take()
+  decref k.10
+  let c.11: tobj = prim yield_finish()
+  let f.12: int = prim yield_status(ev.0)
+  let z.13: int = prim yielding()
+  let u.14: unit = drop ev.0
+  let u.15: unit = drop other.2
+  let p.21: unit = call show(y.6)
+  let p.22: unit = call show(b.3)
+  let p.23: unit = call show(d.7)
+  let p.24: unit = call show(f.12)
+  let p.25: unit = call show(z.13)
+  return c.11
+}}
+fn prompt$state(ev.0: ev lin, x.1: tobj) -> int {{
   decref x.1
   let s.2: int = prim yield_status(ev.0)
   let u.4: unit = drop ev.0
@@ -541,20 +562,36 @@ fn main() -> unit {{
         );
     }
 
-    /// 今の`evv`に`Counter`のevidenceがなければ、節の呼び出しは操作のevidenceを探せない。`ev_lookup`は検査モードで
+    /// 今の`evv`に合うevidenceがなければ、節の呼び出しの`ev_lookup`も、項目の数だけ飛ばす`evv_mask`も、どちらのモードでも
     /// `NoHandler`を返す。
     #[test]
-    fn a_lookup_without_evidence_is_an_error() {
-        let text = format!(
-            "{COUNTER}\
+    fn missing_evidence_is_an_error() {
+        let text = |body: &str| {
+            format!(
+                "\
+{COUNTER}\
+mask #0 = [Counter]
 entry main
 fn main() -> unit {{
-  let s.0: tobj = clause Counter.get(())
-  decref s.0
+{body}
   return ()
 }}
 "
-        );
-        assert_eq!(run_lir(&text).1, Err(heap_fault(HeapError::NoHandler)));
+            )
+        };
+        let lookup = "  let s.0: tobj = clause Counter.get(())
+  decref s.0";
+        let mask = "  let w.0: evv = prim evv_get()
+  let w.1: evv = prim evv_mask(mask #0, w.0)
+  decref w.0
+  decref w.1";
+        for body in [lookup, mask] {
+            let text = text(body);
+            assert_eq!(run_lir(&text).1, Err(heap_fault(HeapError::NoHandler)));
+            assert_eq!(
+                native(&text).1,
+                Err("no evidence of the effect is in the evv in `<native code>`".to_string())
+            );
+        }
     }
 }

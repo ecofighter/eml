@@ -247,7 +247,20 @@ crate::entries::table! {
         // SAFETY: 呼ぶ側の約束
         Err::<(), Fatal>(unsafe { worker::record(ctx, NO_CASE, None) })
     }
+
+    /// yieldを受ける用意のない所へ、yieldが戻った。`yields`の印の誤りである。
+    ///
+    /// # Safety
+    /// `eml_rt_no_case`と同じ。
+    pub shim[Service] fn eml_rt_misplaced_yield(ctx) {
+        // SAFETY: 呼ぶ側の約束
+        Err::<(), Fatal>(unsafe { worker::record(ctx, MISPLACED_YIELD, None) })
+    }
 }
+
+/// `eml_rt_misplaced_yield`の誤り。
+const MISPLACED_YIELD: RunFault =
+    RunFault::Internal("a yield returned to code that does not expect it");
 
 /// `eml_rt_no_case`の誤り。
 const NO_CASE: RunFault = RunFault::Internal("a switch has no case for its value");

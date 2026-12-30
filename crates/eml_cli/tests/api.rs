@@ -65,7 +65,7 @@ const TWICE: &str = "twice : String -> String\ntwice s =\n  let _ = \"unused\"\n
 
 #[test]
 fn compile_with_core_until_stops_after_the_named_pass() {
-    // translate の直後の Core IR には、contract が消す前の `"unused"` が残る
+    // translateの直後のCore IRには、optimizeが展開する前の`twice`の呼び出しが残る
     let session = single(TWICE);
     let shown = |last| {
         let compiled = session.compile_with(|input| eml_core_ir::core_until(input, last));
@@ -73,7 +73,8 @@ fn compile_with_core_until_stops_after_the_named_pass() {
             &compiled.program.unwrap(),
         ))
     };
-    assert!(shown(eml_core_ir::Pass::Translate).contains("\"unused\""));
+    assert!(shown(eml_core_ir::Pass::Translate).contains("call twice("));
+    assert!(!shown(eml_core_ir::Pass::Optimize).contains("call twice("));
 }
 
 #[test]

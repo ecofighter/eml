@@ -17,6 +17,7 @@ mod lowering;
 mod optimize;
 mod origins;
 mod perceus;
+mod reads;
 mod session;
 mod text;
 mod translate;

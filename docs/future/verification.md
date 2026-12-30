@@ -23,7 +23,7 @@ Verusで証明するのは、Rustで書いた`eml_heap`と`eml_steps`がある�
 |---|---|
 | RC のモデル (消費する操作では呼ぶ側が参照を1つ持つ、など) | Perceus。LIR の verifier が確かめる。`eml_lir::Trusted::new` の所有の段の verifier はどのビルドでも走り、各段の後の verifier は debug ビルドだけで走る |
 | 読むハンドル (`FileIn` と `Stdin`) は局所で rc が 1 で、`read_chunk` の `buf` はバイト列である ([オブジェクトモデル](../spec/object-model.md) の「読み手」) | Kind の印 (Kind 推論、`kind_values`、translate) と V1 |
-| `ev_lookup` の `evv` に、探すエフェクトの evidence がある | 型検査の row と `mask` ([エフェクトと handler](../spec/effects.md) の「健全性」) と EP |
+| `ev_lookup`が見つける、探すエフェクトの最初のevidenceは、型と`mask`が選ぶhandlerのものである。evidenceがないことは、前提にせずに確かめる ([オブジェクトモデル](../spec/object-model.md)の「速いモードと検査モード」) | 型検査のrowと`mask` ([エフェクトとhandler](../spec/effects.md)の「健全性」) とEP |
 | 外側の `evv` が `evv_wf` を満たす、yield の状態の手順を守る | EP ([オブジェクトモデル](../spec/object-model.md) の「基本操作の契約」) |
 
 数理的な性質には、次の3つの層がある。
@@ -50,13 +50,13 @@ Verus では扱わない。理由は次のとおりである。
 
 守りたい性質 (`evv_wf`、handler が見つかること、yield の状態の手順、普通に戻ったときに `evv` が元に戻ること。[LIR](../spec/lir.md) の「`evv` の不変条件」) は、速いモードの安全の前提そのものである。しかし、変換そのものを Verus で証明することはできない。
 
-- 変換の正しさを示すには、handle、perform、resume、`mask` を持つ Core IR の意味と、`evv` と yield の状態を持つ Core IR の意味を両方定め、何度も再開する継続を含めて、2つの意味の間の模倣の関係を示す必要がある。Xie と Leijen の論文の規模の証明で、機械化は研究の仕事になる。Verus では意味も模倣の関係も spec の関数で書くことになり、Verus の向く範囲を外れる
+- 変換の正しさを示すには、handle、perform、`mask`を持つCore IRの意味と、`evv`とyieldの状態を持つCore IRの意味を両方定め、何度も再開する継続を含めて、2つの意味の間の模倣の関係を示す必要がある。XieとLeijenの論文の規模の証明で、機械化は研究の仕事になる。Verusでは意味も模倣の関係もspecの関数で書くことになり、Verusの向く範囲を外れる
 - EPはKind推論 (`eml_types/src/kind/`) と同じくらいの大きさだが、ブロックの分割、生存解析、継続の区間の写しでCore IRを大きく書き換える。`eml_core_ir`のほかの部分と型を共有していて、切り出しにくい
 - 守りたい性質は、EPの出力から作ったコードを実行したときに成り立つ動的な性質である。そのため、検証の対象はEPの変換ではなく、出力の形とコード生成器の組み合わせのほうが合う
 
 ### 扱い方
 
-- UIテストは検査モードと速いモードで流す ([テスト戦略](../implementation/testing.md)の「モード」)。検査モードでは`YieldMisuse`、`BadEvidence`、`NoHandler`が実行時の網になる ([オブジェクトモデル](../spec/object-model.md)の「受け入れる制約」)
+- UIテストは検査モードと速いモードで流す ([テスト戦略](../implementation/testing.md)の「モード」)。検査モードでは`YieldMisuse`、`BadEvidence`、`NoHandler`が、速いモードでは`NoHandler`が実行時の網になる ([オブジェクトモデル](../spec/object-model.md)の「受け入れる制約」)
 - コード生成器がLIRの1つの文から出すコードは、Verusで書ける大きさに保つ
 - Rustで書いたLIRのverifierとコード生成器がある間は、LIRのverifierをVerusで書き、「verifierを通ったLIRからコード生成器が出したコードを実行すると、`eml_heap`の前提が毎回成り立つ」ことを証明するかを検討できる。下ろしをemlに移すと、Sの実行の道からRustのverifierが消えるので ([セルフホストの設計](selfhost.md)の「ブートストラップ」の基準32)、この検討も終わる。証明できれば、Perceus、boxの挿入、EPの出力の形の誤りがあってもメモリの安全は損なわれなくなる。印の正しさはLIRから確かめられないので、その部分はこの証明の外にある
 - 今のverifierでは、この証明はできない。verifierは値を作ったときの配置を追わないので、verifierを通ることは`eml_heap`の前提を保証しない ([LIR](../spec/lir.md)の「実行の前提」)。証明には、値の型を残すLIRと、その型を追うverifierが要る

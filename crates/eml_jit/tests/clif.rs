@@ -487,8 +487,8 @@ fn f(s.0: obj) -> unit {
 
 #[test]
 fn a_call_and_its_unwind_check() {
-    // 呼び出しの後で`abort`のバイトを確かめ、中断なら持っている`s.0`を手放して仮の値を返す。呼ぶ先はどれも
-    // moduleの中の記号なので、`colocated`と出る
+    // 呼び出しの後でyieldの宛先を確かめ、中断なら持っている`s.0`を手放して仮の値を返す。中断でなければ、
+    // 置き違えたyieldとしてrunを終える。呼ぶ先はどれもmoduleの中の記号なので、`colocated`と出る
     let text = "\
 entry g
 fn g(n.0: int) -> int {
@@ -510,11 +510,13 @@ fn f(s.0: obj, n.1: int) -> unit {
         sig2 = (i64, i64) c
         sig3 = (i64, i64) -> i64 tail
         sig4 = (i64, i64, i64) -> i64 tail
+        sig5 = (i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
         fn2 = %eml_rt_decref sig2
         fn3 = colocated %f:g sig3
         fn4 = colocated %f:h sig4
+        fn5 = %eml_rt_misplaced_yield sig5
 
     block0(v0: i64, v1: i64, v2: i64):
         v3 = load.i64 notrap aligned v0+72
@@ -550,8 +552,10 @@ fn f(s.0: obj, n.1: int) -> unit {
 
     block3:
         v18 = call fn3(v0, v2)
-        v19 = load.i8 notrap aligned v0+24
-        brif v19, block7, block8
+        v19 = load.i64 notrap aligned v0
+        v20 = iconst.i64 1
+        v21 = icmp ne v19, v20  ; v20 = 1
+        brif v21, block7, block8
 
     block7 cold:
         jump block9
@@ -564,8 +568,16 @@ fn f(s.0: obj, n.1: int) -> unit {
         jump block6
 
     block6 cold:
-        v20 = iconst.i64 1
-        return v20  ; v20 = 1
+        v22 = load.i8 notrap aligned v0+24
+        brif v22, block10, block11
+
+    block10 cold:
+        v23 = iconst.i64 1
+        return v23  ; v23 = 1
+
+    block11 cold:
+        call fn5(v0)
+        trap user1
     }
     ");
 }
@@ -1216,11 +1228,13 @@ fn f(s.0: obj, c.1: tobj, x.2: tobj) -> obj {
         sig3 = (i64, i64, i64) -> i64 tail
         sig4 = (i64, i64, i64) -> i64 tail
         sig5 = (i64, i64) c
+        sig6 = (i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
         fn2 = %eml_rt_decref sig2
         fn3 = colocated %eml$apply$1 sig4
         fn4 = %eml_rt_decref_slow sig5
+        fn5 = %eml_rt_misplaced_yield sig6
 
     block0(v0: i64, v1: i64, v2: i64, v3: i64):
         v4 = load.i64 notrap aligned v0+72
@@ -1286,33 +1300,35 @@ fn f(s.0: obj, c.1: tobj, x.2: tobj) -> obj {
         jump block9(v39)
 
     block9(v24: i64):
-        v40 = load.i8 notrap aligned v0+24
-        brif v40, block10, block11
+        v40 = load.i64 notrap aligned v0
+        v41 = iconst.i64 1
+        v42 = icmp ne v40, v41  ; v41 = 1
+        brif v42, block10, block11
 
     block10 cold:
         jump block12
 
     block11:
-        v41 = iconst.i64 1
-        v42 = band.i64 v24, v41  ; v41 = 1
-        brif v42, block16, block17
+        v43 = iconst.i64 1
+        v44 = band.i64 v24, v43  ; v43 = 1
+        brif v44, block16, block17
 
     block17:
-        v43 = load.i32 notrap aligned v24
-        v44 = iconst.i32 -2
-        v45 = iadd v43, v44  ; v44 = -2
-        v46 = iconst.i32 0x7fff_fffd
-        v47 = icmp ult v45, v46  ; v46 = 0x7fff_fffd
-        brif v47, block13, block14
+        v45 = load.i32 notrap aligned v24
+        v46 = iconst.i32 -2
+        v47 = iadd v45, v46  ; v46 = -2
+        v48 = iconst.i32 0x7fff_fffd
+        v49 = icmp ult v47, v48  ; v48 = 0x7fff_fffd
+        brif v49, block13, block14
 
     block13:
-        v48 = iconst.i32 -1
-        v49 = iadd.i32 v43, v48  ; v48 = -1
-        store notrap aligned v49, v24
+        v50 = iconst.i32 -1
+        v51 = iadd.i32 v45, v50  ; v50 = -1
+        store notrap aligned v51, v24
         jump block16
 
     block14:
-        brif.i32 v43, block15, block16
+        brif.i32 v45, block15, block16
 
     block15 cold:
         call fn4(v0, v24)
@@ -1326,17 +1342,25 @@ fn f(s.0: obj, c.1: tobj, x.2: tobj) -> obj {
         jump block6
 
     block6 cold:
-        v50 = iconst.i64 1
-        return v50  ; v50 = 1
+        v52 = load.i8 notrap aligned v0+24
+        brif v52, block18, block19
+
+    block18 cold:
+        v53 = iconst.i64 1
+        return v53  ; v53 = 1
+
+    block19 cold:
+        call fn5(v0)
+        trap user1
     }
     ");
 }
 
 #[test]
 fn an_over_application() {
-    // `eml$apply$2`の`n < m`の腕は、内の適用の後で呼び出しの地点と同じく`abort`のバイトを確かめ、その冷たい
-    // ブロックが最後の引数を手放す。熱い側では`yielding.target`をロードし、Unitでなければtrapする。1つの`apply`の
-    // うちyieldしうるのは最後の部分だけだからである
+    // `eml$apply$2`の`n < m`の腕は、内の適用の後でyieldの宛先を確かめ、その冷たいブロックが最後の引数を
+    // 手放してから`abort`のバイトを確かめる。1つの`apply`のうちyieldしうるのは最後の部分だけなので、中断でなければ
+    // runを終える
     let text = "\
 entry f
 fn f(x.0: tobj) -> tobj {
@@ -1355,13 +1379,15 @@ fn g(a.0: tobj, b.1: tobj) -> tobj {
         sig3 = (i64, i64) c
         sig4 = (i64, i64, i64) -> i64 tail
         sig5 = (i64, i64) c
-        sig6 = (i64, i64, i64) -> i64 tail
+        sig6 = (i64) c
+        sig7 = (i64, i64, i64) -> i64 tail
         fn0 = %eml_rt_pap sig1
         fn1 = colocated %eml$apply$2 sig2
         fn2 = %eml_rt_safepoint sig3
         fn3 = colocated %eml$apply$1 sig4
         fn4 = %eml_rt_decref sig5
-        fn5 = colocated %eml$apply$1 sig6
+        fn5 = %eml_rt_misplaced_yield sig6
+        fn6 = colocated %eml$apply$1 sig7
 
     block0(v0: i64, v1: i64, v2: i64, v3: i64):
         v4 = load.i32 notrap aligned v1+4
@@ -1415,25 +1441,26 @@ fn g(a.0: tobj, b.1: tobj) -> tobj {
 
     block6:
         v33 = call fn3(v0, v1, v2)
-        v34 = load.i8 notrap aligned v0+24
-        brif v34, block7, block8
+        v34 = load.i64 notrap aligned v0
+        v35 = iconst.i64 1
+        v36 = icmp ne v34, v35  ; v35 = 1
+        brif v36, block7, block8
 
     block7 cold:
         call fn4(v0, v3)
-        v35 = iconst.i64 1
-        return v35  ; v35 = 1
+        v37 = load.i8 notrap aligned v0+24
+        brif v37, block9, block10
 
-    block8:
-        v36 = load.i64 notrap aligned v0
-        v37 = iconst.i64 1
-        v38 = icmp ne v36, v37  ; v37 = 1
-        brif v38, block9, block10
-
-    block9 cold:
+    block10 cold:
+        call fn5(v0)
         trap user1
 
-    block10:
-        return_call fn5(v0, v33, v3)
+    block9 cold:
+        v38 = iconst.i64 1
+        return v38  ; v38 = 1
+
+    block8:
+        return_call fn6(v0, v33, v3)
     }
     ");
 }
@@ -1597,10 +1624,12 @@ fn f() -> tobj {
         sig2 = (i64, i64) -> i64 c
         sig3 = (i64, i64, i64) -> i64 c
         sig4 = (i64, i64, i64, i64) -> i64 tail
+        sig5 = (i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
         fn2 = %eml_rt_ev_lookup sig2
         fn3 = %eml_rt_ev_clause sig3
+        fn4 = %eml_rt_misplaced_yield sig5
 
     block0(v0: i64):
         v1 = load.i64 notrap aligned v0+72
@@ -1655,8 +1684,10 @@ fn f() -> tobj {
         v34 = iconst.i64 1
         v35 = sshr v33, v34  ; v34 = 1
         v36 = call_indirect sig4, v35(v0, v20, v18, v21)  ; v21 = 1
-        v37 = load.i8 notrap aligned v0+24
-        brif v37, block7, block8
+        v37 = load.i64 notrap aligned v0
+        v38 = iconst.i64 1
+        v39 = icmp ne v37, v38  ; v38 = 1
+        brif v39, block7, block8
 
     block7 cold:
         jump block6
@@ -1665,8 +1696,16 @@ fn f() -> tobj {
         return v36
 
     block6 cold:
-        v38 = iconst.i64 1
-        return v38  ; v38 = 1
+        v40 = load.i8 notrap aligned v0+24
+        brif v40, block9, block10
+
+    block9 cold:
+        v41 = iconst.i64 1
+        return v41  ; v41 = 1
+
+    block10 cold:
+        call fn4(v0)
+        trap user1
     }
     ");
 }
@@ -1834,6 +1873,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
         sig8 = (i64, i64) -> i64 c
         sig9 = (i64, i64, i64) -> i64 tail
         sig10 = (i64, i64) c
+        sig11 = (i64) c
         fn0 = colocated %f:f sig0
         fn1 = colocated %eml$raise sig1
         fn2 = %eml_rt_decref sig2
@@ -1844,6 +1884,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
         fn7 = %eml_rt_ev_last_state sig8
         fn8 = colocated %f:prompt$ sig9
         fn9 = %eml_rt_decref_slow sig10
+        fn10 = %eml_rt_misplaced_yield sig11
 
     block0(v0: i64, v1: i64, v2: i64):
         v3 = load.i64 notrap aligned v0+72
@@ -1939,33 +1980,35 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
 
     block11(v51: i64):
         v56 = call fn8(v0, v24, v51)
-        v57 = load.i8 notrap aligned v0+24
-        brif v57, block15, block16
+        v57 = load.i64 notrap aligned v0
+        v58 = iconst.i64 1
+        v59 = icmp ne v57, v58  ; v58 = 1
+        brif v59, block15, block16
 
     block15 cold:
         jump block17
 
     block16:
-        v58 = iconst.i64 1
-        v59 = band.i64 v56, v58  ; v58 = 1
-        brif v59, block21, block22
+        v60 = iconst.i64 1
+        v61 = band.i64 v56, v60  ; v60 = 1
+        brif v61, block21, block22
 
     block22:
-        v60 = load.i32 notrap aligned v56
-        v61 = iconst.i32 -2
-        v62 = iadd v60, v61  ; v61 = -2
-        v63 = iconst.i32 0x7fff_fffd
-        v64 = icmp ult v62, v63  ; v63 = 0x7fff_fffd
-        brif v64, block18, block19
+        v62 = load.i32 notrap aligned v56
+        v63 = iconst.i32 -2
+        v64 = iadd v62, v63  ; v63 = -2
+        v65 = iconst.i32 0x7fff_fffd
+        v66 = icmp ult v64, v65  ; v65 = 0x7fff_fffd
+        brif v66, block18, block19
 
     block18:
-        v65 = iconst.i32 -1
-        v66 = iadd.i32 v60, v65  ; v65 = -1
-        store notrap aligned v66, v56
+        v67 = iconst.i32 -1
+        v68 = iadd.i32 v62, v67  ; v67 = -1
+        store notrap aligned v68, v56
         jump block21
 
     block19:
-        brif.i32 v60, block20, block21
+        brif.i32 v62, block20, block21
 
     block20 cold:
         call fn9(v0, v56)
@@ -1983,8 +2026,16 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
         jump block6
 
     block6 cold:
-        v67 = iconst.i64 1
-        return v67  ; v67 = 1
+        v69 = load.i8 notrap aligned v0+24
+        brif v69, block23, block24
+
+    block23 cold:
+        v70 = iconst.i64 1
+        return v70  ; v70 = 1
+
+    block24 cold:
+        call fn10(v0)
+        trap user1
     }
     ");
 }
@@ -4827,6 +4878,7 @@ fn f(s.0: obj, c.1: tobj, x.2: tobj) -> obj {
             sig6 = (i64, i64) c
             sig7 = (i64, i64) c
             sig8 = (i64, i64) c
+            sig9 = (i64) c
             fn0 = colocated %f:f sig0
             fn1 = colocated %eml$raise sig1
             fn2 = %eml_rt_decref sig2
@@ -4835,6 +4887,7 @@ fn f(s.0: obj, c.1: tobj, x.2: tobj) -> obj {
             fn5 = %eml_rt_decref_slow sig6
             fn6 = %eml_rt_audit_decref sig7
             fn7 = %eml_rt_audit_count sig8
+            fn8 = %eml_rt_misplaced_yield sig9
 
         block0(v0: i64, v1: i64, v2: i64, v3: i64):
             v4 = load.i64 notrap aligned v0+72
@@ -4902,34 +4955,36 @@ fn f(s.0: obj, c.1: tobj, x.2: tobj) -> obj {
             jump block9(v40)
 
         block9(v25: i64):
-            v41 = load.i8 notrap aligned v0+24
-            brif v41, block10, block11
+            v41 = load.i64 notrap aligned v0
+            v42 = iconst.i64 1
+            v43 = icmp ne v41, v42  ; v42 = 1
+            brif v43, block10, block11
 
         block10 cold:
             jump block12
 
         block11:
-            v42 = iconst.i64 1
-            v43 = band.i64 v25, v42  ; v42 = 1
-            brif v43, block16, block17
+            v44 = iconst.i64 1
+            v45 = band.i64 v25, v44  ; v44 = 1
+            brif v45, block16, block17
 
         block17:
             call fn6(v0, v25)
-            v44 = load.i32 notrap aligned v25
-            v45 = iconst.i32 -2
-            v46 = iadd v44, v45  ; v45 = -2
-            v47 = iconst.i32 0x7fff_fffd
-            v48 = icmp ult v46, v47  ; v47 = 0x7fff_fffd
-            brif v48, block13, block14
+            v46 = load.i32 notrap aligned v25
+            v47 = iconst.i32 -2
+            v48 = iadd v46, v47  ; v47 = -2
+            v49 = iconst.i32 0x7fff_fffd
+            v50 = icmp ult v48, v49  ; v49 = 0x7fff_fffd
+            brif v50, block13, block14
 
         block13:
-            v49 = iconst.i32 -1
-            v50 = iadd.i32 v44, v49  ; v49 = -1
-            store notrap aligned v50, v25
+            v51 = iconst.i32 -1
+            v52 = iadd.i32 v46, v51  ; v51 = -1
+            store notrap aligned v52, v25
             jump block16
 
         block14:
-            brif.i32 v44, block15, block16
+            brif.i32 v46, block15, block16
 
         block15 cold:
             call fn5(v0, v25)
@@ -4943,10 +4998,18 @@ fn f(s.0: obj, c.1: tobj, x.2: tobj) -> obj {
             jump block6
 
         block6 cold:
-            v51 = iconst.i64 2
-            call fn7(v0, v51)  ; v51 = 2
-            v52 = iconst.i64 1
-            return v52  ; v52 = 1
+            v53 = load.i8 notrap aligned v0+24
+            brif v53, block18, block19
+
+        block18 cold:
+            v54 = iconst.i64 2
+            call fn7(v0, v54)  ; v54 = 2
+            v55 = iconst.i64 1
+            return v55  ; v55 = 1
+
+        block19 cold:
+            call fn8(v0)
+            trap user1
         }
         ");
     }
@@ -4973,16 +5036,18 @@ fn g(a.0: tobj, b.1: tobj) -> tobj {
             sig4 = (i64, i64) c
             sig5 = (i64, i64, i64) -> i64 tail
             sig6 = (i64, i64) c
-            sig7 = (i64, i64) c
-            sig8 = (i64, i64, i64) -> i64 tail
+            sig7 = (i64) c
+            sig8 = (i64, i64) c
+            sig9 = (i64, i64, i64) -> i64 tail
             fn0 = %eml_rt_audit_code sig0
             fn1 = %eml_rt_pap sig2
             fn2 = colocated %eml$apply$2 sig3
             fn3 = %eml_rt_safepoint sig4
             fn4 = colocated %eml$apply$1 sig5
-            fn5 = %eml_rt_audit_count sig6
-            fn6 = %eml_rt_decref sig7
-            fn7 = colocated %eml$apply$1 sig8
+            fn5 = %eml_rt_decref sig6
+            fn6 = %eml_rt_misplaced_yield sig7
+            fn7 = %eml_rt_audit_count sig8
+            fn8 = colocated %eml$apply$1 sig9
 
         block0(v0: i64, v1: i64, v2: i64, v3: i64):
             v4 = iconst.i64 -1
@@ -5038,27 +5103,28 @@ fn g(a.0: tobj, b.1: tobj) -> tobj {
 
         block6:
             v34 = call fn4(v0, v1, v2)
-            v35 = load.i8 notrap aligned v0+24
-            brif v35, block7, block8
+            v35 = load.i64 notrap aligned v0
+            v36 = iconst.i64 1
+            v37 = icmp ne v35, v36  ; v36 = 1
+            brif v37, block7, block8
 
         block7 cold:
-            v36 = iconst.i64 2
-            call fn5(v0, v36)  ; v36 = 2
-            call fn6(v0, v3)
-            v37 = iconst.i64 1
-            return v37  ; v37 = 1
+            call fn5(v0, v3)
+            v38 = load.i8 notrap aligned v0+24
+            brif v38, block9, block10
 
-        block8:
-            v38 = load.i64 notrap aligned v0
-            v39 = iconst.i64 1
-            v40 = icmp ne v38, v39  ; v39 = 1
-            brif v40, block9, block10
-
-        block9 cold:
+        block10 cold:
+            call fn6(v0)
             trap user1
 
-        block10:
-            return_call fn7(v0, v34, v3)
+        block9 cold:
+            v39 = iconst.i64 2
+            call fn7(v0, v39)  ; v39 = 2
+            v40 = iconst.i64 1
+            return v40  ; v40 = 1
+
+        block8:
+            return_call fn8(v0, v34, v3)
         }
         ");
     }
@@ -5107,6 +5173,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
             sig11 = (i64, i64) c
             sig12 = (i64, i64) c
             sig13 = (i64, i64) c
+            sig14 = (i64) c
             fn0 = colocated %f:f sig0
             fn1 = colocated %eml$raise sig1
             fn2 = %eml_rt_decref sig2
@@ -5120,6 +5187,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
             fn10 = %eml_rt_decref_slow sig11
             fn11 = %eml_rt_audit_decref sig12
             fn12 = %eml_rt_audit_count sig13
+            fn13 = %eml_rt_misplaced_yield sig14
 
         block0(v0: i64, v1: i64, v2: i64):
             v3 = load.i64 notrap aligned v0+72
@@ -5217,34 +5285,36 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
 
         block11(v52: i64):
             v57 = call fn9(v0, v24, v52)
-            v58 = load.i8 notrap aligned v0+24
-            brif v58, block15, block16
+            v58 = load.i64 notrap aligned v0
+            v59 = iconst.i64 1
+            v60 = icmp ne v58, v59  ; v59 = 1
+            brif v60, block15, block16
 
         block15 cold:
             jump block17
 
         block16:
-            v59 = iconst.i64 1
-            v60 = band.i64 v57, v59  ; v59 = 1
-            brif v60, block21, block22
+            v61 = iconst.i64 1
+            v62 = band.i64 v57, v61  ; v61 = 1
+            brif v62, block21, block22
 
         block22:
             call fn11(v0, v57)
-            v61 = load.i32 notrap aligned v57
-            v62 = iconst.i32 -2
-            v63 = iadd v61, v62  ; v62 = -2
-            v64 = iconst.i32 0x7fff_fffd
-            v65 = icmp ult v63, v64  ; v64 = 0x7fff_fffd
-            brif v65, block18, block19
+            v63 = load.i32 notrap aligned v57
+            v64 = iconst.i32 -2
+            v65 = iadd v63, v64  ; v64 = -2
+            v66 = iconst.i32 0x7fff_fffd
+            v67 = icmp ult v65, v66  ; v66 = 0x7fff_fffd
+            brif v67, block18, block19
 
         block18:
-            v66 = iconst.i32 -1
-            v67 = iadd.i32 v61, v66  ; v66 = -1
-            store notrap aligned v67, v57
+            v68 = iconst.i32 -1
+            v69 = iadd.i32 v63, v68  ; v68 = -1
+            store notrap aligned v69, v57
             jump block21
 
         block19:
-            brif.i32 v61, block20, block21
+            brif.i32 v63, block20, block21
 
         block20 cold:
             call fn10(v0, v57)
@@ -5262,10 +5332,18 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
             jump block6
 
         block6 cold:
-            v68 = iconst.i64 2
-            call fn12(v0, v68)  ; v68 = 2
-            v69 = iconst.i64 1
-            return v69  ; v69 = 1
+            v70 = load.i8 notrap aligned v0+24
+            brif v70, block23, block24
+
+        block23 cold:
+            v71 = iconst.i64 2
+            call fn12(v0, v71)  ; v71 = 2
+            v72 = iconst.i64 1
+            return v72  ; v72 = 1
+
+        block24 cold:
+            call fn13(v0)
+            trap user1
         }
         ");
     }
@@ -5792,12 +5870,14 @@ fn f() -> tobj {
             sig4 = (i64, i64, i64) c
             sig5 = (i64, i64, i64, i64) -> i64 tail
             sig6 = (i64, i64) c
+            sig7 = (i64) c
             fn0 = colocated %f:f sig0
             fn1 = colocated %eml$raise sig1
             fn2 = %eml_rt_ev_lookup sig2
             fn3 = %eml_rt_ev_clause sig3
             fn4 = %eml_rt_audit_code sig4
             fn5 = %eml_rt_audit_count sig6
+            fn6 = %eml_rt_misplaced_yield sig7
 
         block0(v0: i64):
             v1 = load.i64 notrap aligned v0+72
@@ -5854,8 +5934,10 @@ fn f() -> tobj {
             v35 = iconst.i64 1
             v36 = sshr v34, v35  ; v35 = 1
             v37 = call_indirect sig5, v36(v0, v20, v18, v21)  ; v21 = 1
-            v38 = load.i8 notrap aligned v0+24
-            brif v38, block7, block8
+            v38 = load.i64 notrap aligned v0
+            v39 = iconst.i64 1
+            v40 = icmp ne v38, v39  ; v39 = 1
+            brif v40, block7, block8
 
         block7 cold:
             jump block6
@@ -5864,10 +5946,18 @@ fn f() -> tobj {
             return v37
 
         block6 cold:
-            v39 = iconst.i64 2
-            call fn5(v0, v39)  ; v39 = 2
-            v40 = iconst.i64 1
-            return v40  ; v40 = 1
+            v41 = load.i8 notrap aligned v0+24
+            brif v41, block9, block10
+
+        block9 cold:
+            v42 = iconst.i64 2
+            call fn5(v0, v42)  ; v42 = 2
+            v43 = iconst.i64 1
+            return v43  ; v43 = 1
+
+        block10 cold:
+            call fn6(v0)
+            trap user1
         }
         ");
     }
@@ -5903,12 +5993,14 @@ fn f({}, x.48: float) -> tobj {{
             sig4 = (i64, i64, i64) c
             sig5 = (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, f64) -> i64 tail
             sig6 = (i64, i64) c
+            sig7 = (i64) c
             fn0 = colocated %f:f sig0
             fn1 = colocated %eml$raise sig1
             fn2 = %eml_rt_ev_lookup sig2
             fn3 = %eml_rt_ev_clause sig3
             fn4 = %eml_rt_audit_code sig4
             fn5 = %eml_rt_audit_count sig6
+            fn6 = %eml_rt_misplaced_yield sig7
 
         block0(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64, v8: i64, v9: i64, v10: i64, v11: i64, v12: i64, v13: i64, v14: i64, v15: i64, v16: i64, v17: i64, v18: i64, v19: i64, v20: i64, v21: i64, v22: i64, v23: i64, v24: i64, v25: i64, v26: i64, v27: i64, v28: i64, v29: i64, v30: i64, v31: i64, v32: i64, v33: i64, v34: i64, v35: i64, v36: i64, v37: i64, v38: i64, v39: i64, v40: i64, v41: i64, v42: i64, v43: i64, v44: i64, v45: i64, v46: i64, v47: i64, v48: f64):
             v49 = load.i64 notrap aligned v0+72
@@ -5965,8 +6057,10 @@ fn f({}, x.48: float) -> tobj {{
             v83 = iconst.i64 1
             v84 = sshr v82, v83  ; v83 = 1
             v85 = call_indirect sig5, v84(v0, v68, v66, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32, v33, v34, v35, v36, v37, v38, v39, v40, v41, v42, v43, v44, v45, v46, v47, v48)
-            v86 = load.i8 notrap aligned v0+24
-            brif v86, block7, block8
+            v86 = load.i64 notrap aligned v0
+            v87 = iconst.i64 1
+            v88 = icmp ne v86, v87  ; v87 = 1
+            brif v88, block7, block8
 
         block7 cold:
             jump block6
@@ -5975,10 +6069,18 @@ fn f({}, x.48: float) -> tobj {{
             return v85
 
         block6 cold:
-            v87 = iconst.i64 2
-            call fn5(v0, v87)  ; v87 = 2
-            v88 = iconst.i64 1
-            return v88  ; v88 = 1
+            v89 = load.i8 notrap aligned v0+24
+            brif v89, block9, block10
+
+        block9 cold:
+            v90 = iconst.i64 2
+            call fn5(v0, v90)  ; v90 = 2
+            v91 = iconst.i64 1
+            return v91  ; v91 = 1
+
+        block10 cold:
+            call fn6(v0)
+            trap user1
         }
         ");
     }

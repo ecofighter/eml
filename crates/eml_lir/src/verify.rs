@@ -1518,11 +1518,11 @@ impl<'a> Checker<'a> {
                 for (&arg, &param) in args.iter().zip(&block.params) {
                     self.cx.check_passed(*target, arg, param)?;
                 }
-                // 合流するブロックは入った辺を区別できないので、どの辺も呼んだ側が持ち続ける値を渡す
+                // 合流するブロックは入った辺を区別できないので、どの辺も数える変数を渡せない (`VarInfo::counted`)
                 for (&arg, &param) in args.iter().zip(&block.params) {
                     if let Atom::Var(var) = arg
                         && block.borrowed.contains(&param)
-                        && !self.is_entry_borrowed(var)
+                        && self.is_counted(var)
                     {
                         return Err(format!(
                             "`{}` is passed to the borrowed parameter `{}` of b{}, but it is not borrowed from the caller",
@@ -1777,11 +1777,9 @@ impl<'a> Checker<'a> {
         Some(holder)
     }
 
-    fn is_entry_borrowed(&self, var: VarId) -> bool {
-        self.entry_borrowed
-            .get(var.0 as usize)
-            .copied()
-            .unwrap_or(false)
+    fn is_counted(&self, var: VarId) -> bool {
+        let index = var.0 as usize;
+        self.function.vars[index].counted(self.entry_borrowed[index])
     }
 
     /// `case` か `unpack` のフィールドを定義する。RC の対象のフィールドは所有を持たずに始まる (借りる)。持ち主と
@@ -2300,10 +2298,10 @@ impl<'a> Checker<'a> {
             |f| call.for_each_consumed(&self.lends, f),
             |f| call.for_each_lent(&self.lends, f),
         );
-        // 末尾呼び出しは貸す値を生かしておくフレームを残さないので、呼んだ側が持ち続ける値だけを貸せる
+        // 末尾呼び出しは貸す値を生かしておくフレームを残さないので、数える変数を貸せない (`VarInfo::counted`)
         if matches!(receiver, Receiver::Tail)
             && let Some(var) = lent.iter().find_map(|&atom| match atom {
-                Atom::Var(var) if !self.is_entry_borrowed(var) => Some(var),
+                Atom::Var(var) if self.is_counted(var) => Some(var),
                 _ => None,
             })
         {
@@ -2323,9 +2321,9 @@ impl<'a> Checker<'a> {
     }
 
     /// 着地の印`v`を持つ`apply`の後、ブロックの次の呼び出しは、最初の引数が`v`である`prompt$`の直接の呼び出しで、
-    /// その間にexternの行もほかの巻き戻しの地点も`yield_to`もない。ネイティブのコードは呼び出しの後で`abort`のバイトだけを
-    /// 確かめるので、着地から`yield_finish`までの間に呼び出しの巻き戻しの地点を通ってはならない。呼ぶ相手の側の
-    /// 半分は、相手の要約の`landed`と`yields`の印で確かめる (docs/spec/lir.mdの「着地の印」)。
+    /// その間にexternの行もほかの巻き戻しの地点も`yield_to`もない。ネイティブのコードの呼び出しの後の確かめは、その呼び出しが
+    /// 始めたyieldや中断かを見分けないので、着地から`yield_finish`までの間に呼び出しの巻き戻しの地点を通ってはならない。
+    /// 呼ぶ相手の側の半分は、相手の要約の`landed`と`yields`の印で確かめる (docs/spec/lir.mdの「着地の印」)。
     fn check_landing(&self, block: &Block, at: usize, marker: VarId) -> Result<(), String> {
         let refused = || {
             format!(
@@ -2358,7 +2356,7 @@ impl<'a> Checker<'a> {
                 self.cx
                     .function(*target)
                     .ok()
-                    .filter(|callee| callee.name == EP_PROMPT)
+                    .filter(|callee| crate::ep_prompt(callee.name))
                     .map(|callee| (callee, self.program.function(*target).yields))
             }
             _ => None,

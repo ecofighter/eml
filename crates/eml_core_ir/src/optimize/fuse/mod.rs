@@ -21,10 +21,10 @@ mod known_con;
 
 use crate::bound::{INLINE_LIMIT, size};
 use crate::scc::components;
-use crate::tail::pure;
-use crate::{CoreFn, FnRef, Program, Rhs, StmtKind};
+use crate::tail::drop_dead_pure_lets;
+use crate::{CoreFn, FnRef, Program};
 use eml_extern::CFunction;
-use eml_lir::{Atom, FnIdx, Layout, Structs, VarId};
+use eml_lir::{FnIdx, Layout, Structs, VarId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::blocks;
@@ -477,57 +477,7 @@ impl Fuser<'_> {
     }
 }
 
-/// 使われない純粋な `let` を消す。展開した本体が返す値を呼ぶ側が捨てる所で、値を作るだけの
-/// 文が残るためである。純粋の規則は EP と同じ `crate::tail::pure` で、消しても評価の順と実行時エラーは変わらない。
-/// 定義は使う位置を支配し、辺は番号の大きいブロックへ向かうので、ブロックを後ろから、文を後ろから見れば、`let` を
-/// 見る時点でその変数の使いはすべて見終わっている。消すたびに使いの数を減らせば、1回で、消した `let` だけが使って
-/// いた束縛も消える (LIR の縮約の `remove_dead_lets` と同じ形)。
-fn drop_dead_pure_lets(function: &mut CoreFn, c_functions: &[CFunction]) -> bool {
-    let mut uses = vec![0usize; function.vars.len()];
-    for block in &function.blocks {
-        let mut count = |atom: Atom| {
-            if let Atom::Var(var) = atom {
-                uses[var.0 as usize] += 1;
-            }
-        };
-        block
-            .stmts
-            .iter()
-            .for_each(|stmt| stmt.kind.for_each_atom(&mut count));
-        block.term.kind.for_each_atom(&mut count);
-    }
-    let mut dropped = false;
-    for block in function.blocks.iter_mut().rev() {
-        let mut keep = vec![true; block.stmts.len()];
-        for (position, stmt) in block.stmts.iter().enumerate().rev() {
-            if let StmtKind::Let { var, rhs } = &stmt.kind
-                && uses[var.0 as usize] == 0
-                && (pure(rhs, c_functions) || drops_constant(rhs))
-            {
-                keep[position] = false;
-                rhs.for_each_atom(|atom| {
-                    if let Atom::Var(used) = atom {
-                        uses[used.0 as usize] -= 1;
-                    }
-                });
-            }
-        }
-        if keep.contains(&false) {
-            dropped = true;
-            let mut keep = keep.into_iter();
-            block.stmts.retain(|_| keep.next() == Some(true));
-        }
-    }
-    dropped
-}
-
-/// 定数の `drop`。定数はヒープの参照を持たないので、捨てても何も起きない。translate が葉で捨てる `Unr` でない値は、
-/// 既知のコンストラクタを解くと、フィールドのない定数 (`None` の `#0`) に置き換わる。
-fn drops_constant(rhs: &Rhs) -> bool {
-    matches!(rhs, Rhs::Drop(atom) if !matches!(atom, Atom::Var(_)))
-}
-
-/// 直接の呼び出しの関係で再帰する関数と、値の参照も辺にした SCC と、書き換える順。
+/// 直接の呼び出しの関係で再帰する関数と、値の参照も辺にしたSCCと、書き換える順。
 fn graph(functions: &[CoreFn]) -> Graph {
     let direct: Vec<Vec<usize>> = functions
         .iter()

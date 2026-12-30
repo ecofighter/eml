@@ -354,7 +354,7 @@ fn handlers_are_lifted_with_their_return_reprs() {
     }
     fn main(p.0: unit) -> unit {
       let s.1: obj = const "n = "
-      let t.2: int = handle Ask((), &main$handle0) { ask: &main$handle0$ask } return &main$handle0$return
+      let t.2: int = handle Ask(&main$handle0) { ask: &main$handle0$ask } return &main$handle0$return
       let t.3: obj = extern "core.Prelude.Show Int.show"(t.2)
       let t.4: obj = extern core.Prelude.++(s.1, t.3)
       let t.5: unit = extern std.Prelude.println(t.4)
@@ -366,7 +366,7 @@ fn handlers_are_lifted_with_their_return_reprs() {
       return t.2
     }
     internal uniform from 0 fn main$handle0$ask(key.0: obj, k.1: tobj lin, p.2: unit) -> int {
-      let t.3: int = resume k.1(1, ())
+      let t.3: int = apply k.1(1)
       return t.3
     }
     internal uniform from 0 fn main$handle0$return(x.0: int, p.1: unit) -> int {
@@ -377,22 +377,15 @@ fn handlers_are_lifted_with_their_return_reprs() {
 }
 
 #[test]
-fn a_continuation_passed_to_a_function_is_wrapped() {
+fn a_continuation_passed_to_a_function_is_the_function_value() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\ntwice : (Int -> <e> Int) -> <e> Int\ntwice f = f 1\n\nmain : Unit -> <IO> Unit\nmain () =\n  let n =\n    handle ask () with\n      | ctl ask () k -> twice k\n  println (show n)";
     let shown = core_text(text, Pass::Translate);
-    insta::assert_snapshot!(function(&shown, "main$handle0$ask"), @r#"
+    insta::assert_snapshot!(function(&shown, "main$handle0$ask"), @"
     internal uniform from 0 fn main$handle0$ask(p.0: unit, k.1: tobj lin, p.2: unit) -> int {
-      let c.3: tobj lin = closure "$cont$@[Int, Int]"(k.1)
-      let t.4: int = call twice(c.3)
-      return t.4
+      let t.3: int = call twice(k.1)
+      return t.3
     }
-    "#);
-    insta::assert_snapshot!(function(&shown, "$cont$@[Int, Int]"), @r#"
-    internal yields uniform from 0 fn "$cont$@[Int, Int]"(k.0: tobj poly, v.1: int) -> int {
-      let t.2: int = resume k.0(v.1, ())
-      return t.2
-    }
-    "#);
+    ");
 }
 
 #[test]
@@ -402,14 +395,13 @@ fn lower_until_stops_after_the_named_pass() {
     let text = "f : Int -> <Panic> Int\nf x = x + 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let unused = \"unused\"\n  let s = \"used\"\n  let n = f 1\n  println s\n  println (s ++ show n)";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "main"), @r#"
     fn main(p.0: unit) -> unit {
-      let s.1: obj = const "unused"
-      let s.2: obj = const "used"
-      let t.3: int = call f(1)
-      let t.4: unit = extern std.Prelude.println(s.2)
-      let t.5: obj = extern "core.Prelude.Show Int.show"(t.3)
-      let t.6: obj = extern core.Prelude.++(s.2, t.5)
-      let t.7: unit = extern std.Prelude.println(t.6)
-      return t.7
+      let s.1: obj = const "used"
+      let t.2: int = call f(1)
+      let t.3: unit = extern std.Prelude.println(s.1)
+      let t.4: obj = extern "core.Prelude.Show Int.show"(t.2)
+      let t.5: obj = extern core.Prelude.++(s.1, t.4)
+      let t.6: unit = extern std.Prelude.println(t.5)
+      return t.6
     }
     "#);
     insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Contract), "entry$main"), @r#"
@@ -645,11 +637,10 @@ fn a_constructor_bound_by_let_is_known_later() {
     );
     insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "unwrap"), @r#"
     fn unwrap(x.0: int) -> int {
-      let d.1: tobj = con Option #1(x.0)
-      let s.2: obj = const "built"
-      let t.3: unit = extern std.Prelude.println(s.2)
-      let t.4: int = extern "core.Prelude.Num Int.+"(x.0, 1)
-      return t.4
+      let s.1: obj = const "built"
+      let t.2: unit = extern std.Prelude.println(s.1)
+      let t.3: int = extern "core.Prelude.Num Int.+"(x.0, 1)
+      return t.3
     }
     "#);
     insta::assert_snapshot!(function(&lir_text(&text, eml_lir::Pass::Contract), "unwrap"), @r#"
@@ -875,7 +866,7 @@ fn user_effects_are_numbered_after_io() {
       return t.0
     }
     fn main(p.0: unit) -> unit {
-      let t.1: int = handle B((), &main$handle1) { tell: &main$handle1$tell } return &main$handle1$return
+      let t.1: int = handle B(&main$handle1) { tell: &main$handle1$tell } return &main$handle1$return
       let t.2: obj = extern "core.Prelude.Show Int.show"(t.1)
       let t.3: unit = extern std.Prelude.println(t.2)
       return t.3
@@ -885,21 +876,21 @@ fn user_effects_are_numbered_after_io() {
       return t.1
     }
     internal yields uniform from 0 fn main$handle0$ask(p.0: unit, k.1: tobj lin, p.2: unit) -> int {
-      let t.3: int = resume k.1(1, ())
+      let t.3: int = yields apply k.1(1)
       return t.3
     }
     internal yields uniform from 0 fn main$handle0$return($r.0: int, p.1: unit) -> int {
       return $r.0
     }
     internal yields uniform from 0 fn main$handle1(p.0: unit) -> int {
-      let t.1: int = handle A((), &main$handle0) { ask: &main$handle0$ask } return &main$handle0$return
+      let t.1: int = handle A(&main$handle0) { ask: &main$handle0$ask } return &main$handle0$return
       return t.1
     }
     internal uniform from 0 fn main$handle1$return($r.0: int, p.1: unit) -> int {
       return $r.0
     }
     internal uniform from 0 fn main$handle1$tell(m.0: int, k.1: tobj lin, p.2: unit) -> int {
-      let t.3: int = resume k.1((), ())
+      let t.3: int = apply k.1(())
       return t.3
     }
     yields fn "needs_a<e>"(f.0: tobj poly) -> int {
@@ -978,7 +969,7 @@ fn names_outside_the_entry_are_qualified_with_their_module() {
       return t.0
     }
     fn main(p.0: unit) -> unit {
-      let t.1: Report.Csv.Row{int} = handle Report.Csv.Parse((), &main$handle0) { next: &main$handle0$next } return &main$handle0$return
+      let t.1: Report.Csv.Row{int} = handle Report.Csv.Parse(&main$handle0) { next: &main$handle0$next } return &main$handle0$return
       unpack t.1 Report.Csv.Row #0(n.2: int)
       let t.3: obj = extern "core.Prelude.Show Int.show"(n.2)
       let t.4: unit = call "apply@[String, Unit]"(&main$extern0, t.3)
@@ -993,7 +984,7 @@ fn names_outside_the_entry_are_qualified_with_their_module() {
       return t.1
     }
     internal uniform from 0 fn main$handle0$next(p.0: unit, k.1: tobj lin, p.2: unit) -> Report.Csv.Row{int} {
-      let t.3: Report.Csv.Row{int} = resume k.1(1, ())
+      let t.3: Report.Csv.Row{int} = apply k.1(1)
       return t.3
     }
     internal uniform from 0 fn main$handle0$return(r.0: Report.Csv.Row{int}, p.1: unit) -> Report.Csv.Row{int} {
@@ -1431,7 +1422,7 @@ fn constructor_patterns_in_handler_clause_parameters() {
     insta::assert_snapshot!(function(&shown, "run$handle0$give"), @"
     internal uniform from 0 fn run$handle0$give(p.0: Box{int}, k.1: tobj lin, p.2: unit) -> int {
       unpack p.0 Box #0(n.3: int)
-      let t.4: int = resume k.1(n.3, ())
+      let t.4: int = apply k.1(n.3)
       return t.4
     }
     ");
@@ -1602,7 +1593,7 @@ fn a_handler_with_a_state_passes_its_initial_value_and_takes_the_state_from_its_
     }
     internal uniform from 0 fn main$handle0$ask(p.0: unit, k.1: tobj lin, st.2: int) -> int {
       let t.3: int = extern "core.Prelude.Num Int.+"(st.2, 1)
-      let t.4: int = resume k.1(st.2, t.3)
+      let t.4: int = apply k.1(st.2, t.3)
       return t.4
     }
     internal uniform from 0 fn main$handle0$return(x.0: int, st.1: int) -> int {
@@ -1644,8 +1635,8 @@ fn effects_are_numbered_in_declaration_order() {
       return t.0
     }
     fn main(p.0: unit) -> unit {
-      let t.1: int = handle A((), &main$handle0) { a: &main$handle0$a } return &main$handle0$return
-      let t.2: int = handle B((), &main$handle1) { b: &main$handle1$b } return &main$handle1$return
+      let t.1: int = handle A(&main$handle0) { a: &main$handle0$a } return &main$handle0$return
+      let t.2: int = handle B(&main$handle1) { b: &main$handle1$b } return &main$handle1$return
       let t.3: int = extern "core.Prelude.Num Int.+"(t.1, t.2)
       let t.4: obj = extern "core.Prelude.Show Int.show"(t.3)
       let t.5: unit = extern std.Prelude.println(t.4)
@@ -1656,7 +1647,7 @@ fn effects_are_numbered_in_declaration_order() {
       return t.1
     }
     internal uniform from 0 fn main$handle0$a(p.0: unit, k.1: tobj lin, p.2: unit) -> int {
-      let t.3: int = resume k.1(1, ())
+      let t.3: int = apply k.1(1)
       return t.3
     }
     internal uniform from 0 fn main$handle0$return($r.0: int, p.1: unit) -> int {
@@ -1667,7 +1658,7 @@ fn effects_are_numbered_in_declaration_order() {
       return t.1
     }
     internal uniform from 0 fn main$handle1$b(p.0: unit, k.1: tobj lin, p.2: unit) -> int {
-      let t.3: int = resume k.1(2, ())
+      let t.3: int = apply k.1(2)
       return t.3
     }
     internal uniform from 0 fn main$handle1$return($r.0: int, p.1: unit) -> int {
@@ -1941,7 +1932,7 @@ fn a_continuation_call_in_its_clause_has_no_mask() {
     );
     insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "run@[Int]$handle0$get"), @r#"
     internal uniform from 0 fn "run@[Int]$handle0$get"(p.0: unit, k.1: tobj lin, st.2: int) -> int {
-      let t.3: int = resume k.1(st.2, st.2)
+      let t.3: int = apply k.1(st.2, st.2)
       return t.3
     }
     "#);
@@ -1983,7 +1974,7 @@ main () =
     // handle の番号は HIR の式の ID の順なので、内側の handle が `f<e>$handle0` になる
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f<e>$handle0"), @r#"
     internal yields uniform from 1 fn "f<e>$handle0"(k.0: tobj lin, p.1: unit) -> int {
-      let t.2: int = mask #0 resume k.0(1, ())
+      let t.2: int = mask #0 yields apply k.0(1)
       return t.2
     }
     "#);
@@ -2018,50 +2009,45 @@ fn handled(extra: &str, handle: &str) -> String {
     )
 }
 
-/// `k` を直接呼ぶだけなら、生の継続への `resume` にする (docs/spec/core-ir.md)。
+/// `k`の呼び出しは、関数の値への`apply`である (docs/spec/core-ir.md)。
 #[test]
 fn a_continuation_called_directly_is_resumed() {
     let shown = handled("", "    handle ask () with\n      | ctl ask () k -> k 1");
-    assert!(shown.contains("resume k.1(1, ())"), "{shown}");
-    assert!(!shown.contains("$cont$"), "{shown}");
+    assert!(shown.contains("apply k.1(1)"), "{shown}");
 }
 
-/// 状態のある handler の `k st (st + 1)` は、引数を評価してから1つの `resume` になる。
+/// 状態のあるhandlerの`k st (st + 1)`は、引数を評価してから1つの`apply`になる。
 #[test]
 fn a_continuation_with_an_expression_argument_is_resumed_once() {
     let shown = handled(
         "",
         "    handle ask () from 0 with\n      | ctl ask () k st -> k st (st + 1)\n      | return x _ -> x",
     );
-    assert_eq!(shown.matches("resume ").count(), 1, "{shown}");
+    assert_eq!(shown.matches("apply k").count(), 1, "{shown}");
     assert!(
-        shown.find("extern \"core.Prelude.Num Int.+\"(").unwrap() < shown.find("resume ").unwrap(),
+        shown.find("extern \"core.Prelude.Num Int.+\"(").unwrap() < shown.find("apply k").unwrap(),
         "{shown}"
     );
-    assert!(!shown.contains("$cont$"), "{shown}");
 }
 
-/// 入れ子の handle の本体が `k` を捕まえて直接呼ぶ形も、生の継続のまま `resume` する。
+/// 入れ子のhandleの本体が`k`を捕まえて直接呼ぶ形も`apply`である。
 #[test]
 fn a_continuation_called_inside_an_inner_handle_is_resumed() {
     let shown = handled(
         "effect Log where\n  log : Int -> Unit\n\n",
         "    handle ask () with\n      | ctl ask () k ->\n          handle k 1 with\n            | ctl log _ j -> j ()",
     );
-    assert!(shown.contains("resume k"), "{shown}");
-    assert!(!shown.contains("$cont$"), "{shown}");
+    assert!(shown.contains("apply k"), "{shown}");
 }
 
-/// 入れ子のラムダが `k` を飽和で呼ぶだけなら、ラムダの関数の中でも生の継続を `resume` し、`$cont$` で包まない
-/// (docs/spec/core-ir.md)。
+/// 入れ子のラムダの中の`k`の呼び出しも、捕まえた関数の値への`apply`である (docs/spec/core-ir.md)。
 #[test]
 fn a_continuation_called_saturated_in_a_lambda_is_resumed_there() {
     let shown = handled(
         "",
         "    handle ask () with\n      | ctl ask () k ->\n          let f = fn x -> k x\n          f 1",
     );
-    assert!(shown.contains("resume k"), "{shown}");
-    assert!(!shown.contains("$cont$"), "{shown}");
+    assert!(shown.contains("apply k"), "{shown}");
 }
 
 /// 状態のある `k v st` の `mask` は、継続の呼び出しの矢印 1 に記録された row から付く。
@@ -2099,54 +2085,20 @@ main () =
 ";
     let shown = core_text(text, Pass::Translate);
     assert!(
-        shown.contains("mask #0 = [Log]") && shown.contains("mask #0 resume k"),
+        shown.contains("mask #0 = [Log]") && shown.contains("mask #0 yields apply k"),
         "{shown}"
     );
 }
 
-/// 状態のある `k v` の部分適用は、`$cont$state` のクロージャに包む。
-#[test]
-fn a_partial_continuation_is_wrapped_with_the_state_wrapper() {
-    let shown = handled(
-        "later : (Int -> <e> Int) -> Int -> <e> Int\nlater f s = f s\n\n",
-        "    handle ask () from 0 with\n      | ctl ask () k st -> later (k 1) st\n      | return x _ -> x",
-    );
-    assert!(
-        shown.contains("closure \"$cont$state@[Int, Int, Int]\"(k"),
-        "{shown}"
-    );
-    insta::assert_snapshot!(function(&shown, "$cont$state@[Int, Int, Int]"), @r#"
-    internal yields uniform from 0 fn "$cont$state@[Int, Int, Int]"(k.0: tobj poly, v.1: int, s.2: int) -> int {
-      let t.3: int = resume k.0(v.1, s.2)
-      return t.3
-    }
-    "#);
-}
-
-/// `drop k` だけなら包まない。
-#[test]
-fn a_dropped_continuation_is_not_wrapped() {
-    let shown = handled(
-        "",
-        "    handle ask () with\n      | ctl ask () k ->\n          drop k\n          0",
-    );
-    assert!(!shown.contains("$cont$"), "{shown}");
-    assert!(!shown.contains("resume "), "{shown}");
-}
-
-/// handle の結果が関数のとき、`k v x` は `k v` の `resume` と、その結果への `apply` に分かれる。
+/// handleの結果が関数のとき、`k v x`は`k v`と、その結果への`apply`に分かれる。
 #[test]
 fn a_continuation_applied_to_extra_arguments_is_resumed_then_applied() {
     let text = format!(
         "{ASK}main : Unit -> <IO, Panic> Unit\nmain () =\n  let h = handle ask () with\n    | ctl ask () k ->\n        let r = k 1 2\n        fn y -> r + y\n    | return x -> fn y -> x + y\n  println (show (h 5))"
     );
     let shown = core_text(&text, Pass::Translate);
-    assert!(
-        shown.contains("let t.3: tobj = resume k.1(1, ())"),
-        "{shown}"
-    );
+    assert!(shown.contains("let t.3: tobj = apply k.1(1)"), "{shown}");
     assert!(shown.contains("let t.4: int = apply t.3(2)"), "{shown}");
-    assert!(!shown.contains("$cont$"), "{shown}");
 }
 
 /// 値として包んだ `k` を、型検査が `mask` を記録した位置で呼ぶと、`apply` に `mask` が付く。
@@ -2192,7 +2144,7 @@ main () =
 #[test]
 fn externs_are_called_by_their_canonical_name() {
     // `==` と `!=` は、型検査が記録した型引数から比べ方の行を選ぶ。`(==)` は HIR がラムダに脱糖するので、包む関数を作らない
-    let text = "apply : (a -> <e> b) -> a -> <e> b\napply f x = f x\n\neq : Int -> Int -> Bool\neq = (==)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let _ = (1 + 2, \"a\" == \"b\", True != False, eq 1 2)\n  println (apply show 3)";
+    let text = "apply : (a -> <e> b) -> a -> <e> b\napply f x = f x\n\neq : Int -> Int -> Bool\neq = (==)\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  println (show (1 + 2, \"a\" == \"b\", True != False, eq 1 2))\n  println (apply show 3)";
     let shown = core_text(text, Pass::Translate);
     for expected in [
         "extern \"core.Prelude.Num Int.+\"(1, 2)",
@@ -2213,20 +2165,19 @@ fn a_condition_true_on_every_path_meets_at_one_block() {
     let text = "noisy : String -> Bool -> <IO> Bool\nnoisy name b =\n  println name\n  b\n\nmain : Unit -> <IO> Unit\nmain () =\n  let other = \"other\"\n  let a = noisy \"a\" True\n  if (a || True) && True then println \"x\" else println other\n  println \"end\"";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "main"), @r#"
     fn main(p.0: unit) -> unit {
-      let s.1: obj = const "other"
-      let s.2: obj = const "a"
-      let t.3: enum = call noisy(s.2, #1)
-      switch t.3 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
+      let s.1: obj = const "a"
+      let t.2: enum = call noisy(s.1, #1)
+      switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       jump b3()
     b2:
       jump b3()
     b3:
-      let s.4: obj = const "x"
-      let t.5: unit = extern std.Prelude.println(s.4)
-      let s.6: obj = const "end"
-      let t.7: unit = extern std.Prelude.println(s.6)
-      return t.7
+      let s.3: obj = const "x"
+      let t.4: unit = extern std.Prelude.println(s.3)
+      let s.5: obj = const "end"
+      let t.6: unit = extern std.Prelude.println(s.5)
+      return t.6
     }
     "#);
 }
@@ -2957,11 +2908,10 @@ fn a_generic_update_keeps_the_fields_at_their_instantiated_types() {
     fn main(p.0: unit) -> unit {
       let d.1: Box{int, int} = con Box #0(41, 1)
       unpack d.1 Box #0(f.2: int, f.3: int)
-      let d.4: Box{int, int} = con Box #0(f.2, 2)
-      let t.5: int = extern "core.Prelude.Num Int.+"(f.2, 1)
-      let t.6: obj = extern "core.Prelude.Show Int.show"(t.5)
-      let t.7: unit = extern std.Prelude.println(t.6)
-      return t.7
+      let t.4: int = extern "core.Prelude.Num Int.+"(f.2, 1)
+      let t.5: obj = extern "core.Prelude.Show Int.show"(t.4)
+      let t.6: unit = extern std.Prelude.println(t.5)
+      return t.6
     }
     "#);
 }
@@ -3135,14 +3085,14 @@ fn reads_in_lifted_bodies_neither_split_nor_are_replaced() {
     }
     fn body(s.0: obj, x.1: int) -> obj {
       let c.2: tobj = closure body$handle0(s.0, x.1)
-      let t.3: tobj = handle Ask((), c.2) { ask: &body$handle0$ask } return &body$handle0$return
+      let t.3: tobj = handle Ask(c.2) { ask: &body$handle0$ask } return &body$handle0$return
       unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
       let d.11: obj = con S #0(t.3, f.5, f.6, f.7, f.8, f.9, f.10)
       return d.11
     }
     fn clause(s.0: obj, x.1: int) -> obj {
       let c.2: tobj = closure clause$handle0$ask(s.0, x.1)
-      let t.3: tobj = handle Ask((), &clause$handle0) { ask: c.2 } return &clause$handle0$return
+      let t.3: tobj = handle Ask(&clause$handle0) { ask: c.2 } return &clause$handle0$return
       unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
       let d.11: obj = con S #0(t.3, f.5, f.6, f.7, f.8, f.9, f.10)
       return d.11
@@ -3202,7 +3152,7 @@ fn reads_in_lifted_bodies_neither_split_nor_are_replaced() {
         @"
     fn ret(s.0: obj, x.1: int) -> obj {
       let c.2: tobj = closure ret$handle0$return(s.0, x.1)
-      let t.3: tobj = handle Ask((), &ret$handle0) { ask: &ret$handle0$ask } return c.2
+      let t.3: tobj = handle Ask(&ret$handle0) { ask: &ret$handle0$ask } return c.2
       unpack s.0 S #0(f.4: tobj, f.5: tobj, f.6: obj, f.7: int, f.8: int, f.9: int, f.10: int)
       let d.11: obj = con S #0(t.3, f.5, f.6, f.7, f.8, f.9, f.10)
       return d.11
@@ -3228,7 +3178,7 @@ fn reads_in_lifted_bodies_neither_split_nor_are_replaced() {
       unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
       let d.9: tobj = con core.Prelude.List #1(x.1, f.2)
       let c.10: tobj = closure b_body$handle0(s.0, x.1)
-      let t.11: tobj = handle Ask((), c.10) { ask: &b_body$handle0$ask } return &b_body$handle0$return
+      let t.11: tobj = handle Ask(c.10) { ask: &b_body$handle0$ask } return &b_body$handle0$return
       let d.12: obj = con S #0(d.9, t.11, f.4, f.5, f.6, f.7, f.8)
       return d.12
     }
@@ -3241,21 +3191,21 @@ fn reads_in_lifted_bodies_neither_split_nor_are_replaced() {
       unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
       let d.9: tobj = con core.Prelude.List #1(x.1, f.2)
       let c.10: tobj = closure b_clause$handle0$ask(s.0, x.1)
-      let t.11: tobj = handle Ask((), &b_clause$handle0) { ask: c.10 } return &b_clause$handle0$return
+      let t.11: tobj = handle Ask(&b_clause$handle0) { ask: c.10 } return &b_clause$handle0$return
       let d.12: obj = con S #0(d.9, t.11, f.4, f.5, f.6, f.7, f.8)
       return d.12
     }
     internal uniform from 2 fn b_clause$handle0$ask(s.0: obj, x.1: int, p.2: unit, k.3: tobj lin, p.4: unit) -> tobj {
       unpack s.0 S #0[1](f.5: tobj)
       let d.6: tobj = con core.Prelude.List #1(x.1, f.5)
-      let t.7: tobj = resume k.3(d.6, ())
+      let t.7: tobj = apply k.3(d.6)
       return t.7
     }
     fn b_return(s.0: obj, x.1: int) -> obj {
       unpack s.0 S #0(f.2: tobj, f.3: tobj, f.4: obj, f.5: int, f.6: int, f.7: int, f.8: int)
       let d.9: tobj = con core.Prelude.List #1(x.1, f.2)
       let c.10: tobj = closure b_return$handle0$return(s.0, x.1)
-      let t.11: tobj = handle Ask((), &b_return$handle0) { ask: &b_return$handle0$ask } return c.10
+      let t.11: tobj = handle Ask(&b_return$handle0) { ask: &b_return$handle0$ask } return c.10
       let d.12: obj = con S #0(d.9, t.11, f.4, f.5, f.6, f.7, f.8)
       return d.12
     }
@@ -3353,7 +3303,7 @@ fn a_handle_body_and_clause_closures_take_the_join_of_their_captures() {
       let t.3: int = extern "core.Prelude.Num Int.+"(40, 1)
       let c.4: tobj lin = closure main$handle0(t.2)
       let c.5: tobj = closure main$handle0$ask(t.3)
-      let t.6: int = handle Ask((), c.4) { ask: c.5 } return &main$handle0$return
+      let t.6: int = handle Ask(c.4) { ask: c.5 } return &main$handle0$return
       let t.7: int = extern "core.Prelude.Num Int.+"(t.6, 1)
       let t.8: obj = extern "core.Prelude.Show Int.show"(t.7)
       let t.9: unit = extern std.Prelude.println(t.8)
@@ -3577,29 +3527,27 @@ fn a_linear_constructor_variable_is_opened_when_no_arm_receives_it() {
     let ir = core_text(&text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "finish"), @r#"
     fn finish(l.0: Log{obj lin, int} lin, name.1: obj) -> int {
-      let d.2: Job{obj, Log{obj lin, int} lin} lin = con Job #0(name.1, l.0)
-      let s.3: obj = const "between"
-      let t.4: unit = extern std.Prelude.println(s.3)
-      unpack l.0 Log #0(file.5: obj lin, lines.6: int)
-      let t.7: unit = extern std.Prelude.println(name.1)
-      let t.8: unit = extern std.FileIn.close(file.5)
-      return lines.6
+      let s.2: obj = const "between"
+      let t.3: unit = extern std.Prelude.println(s.2)
+      unpack l.0 Log #0(file.4: obj lin, lines.5: int)
+      let t.6: unit = extern std.Prelude.println(name.1)
+      let t.7: unit = extern std.FileIn.close(file.4)
+      return lines.5
     }
     "#);
     insta::assert_snapshot!(function(&ir, "go"), @r#"
     fn go(xs.0: tobj lin) -> unit {
-      let d.1: tobj lin = con core.Prelude.Option #1(xs.0)
-      let s.2: obj = const "between"
-      let t.3: unit = extern std.Prelude.println(s.2)
+      let s.1: obj = const "between"
+      let t.2: unit = extern std.Prelude.println(s.1)
       switch xs.0 core.Prelude.List { #0 -> b1, _ -> b2 }
     b1:
-      let u.4: unit = drop xs.0
-      let s.5: obj = const "empty"
-      let t.6: unit = extern std.Prelude.println(s.5)
-      return t.6
+      let u.3: unit = drop xs.0
+      let s.4: obj = const "empty"
+      let t.5: unit = extern std.Prelude.println(s.4)
+      return t.5
     b2:
-      let t.7: unit = call close_all(xs.0)
-      return t.7
+      let t.6: unit = call close_all(xs.0)
+      return t.6
     }
     "#);
 }
@@ -3631,12 +3579,11 @@ fn a_linear_constructor_variable_received_by_an_arm_is_taken_apart() {
     insta::assert_snapshot!(function(&core_text(&text, Pass::Translate), "go"), @r#"
     fn go(xs.0: tobj lin, n.1: int) -> unit {
       let d.2: tobj lin = con core.Prelude.Option #1(xs.0)
-      let d.3: (,){tobj lin, int} lin = con (,) #0(d.2, n.1)
-      let s.4: obj = const "between"
-      let t.5: unit = extern std.Prelude.println(s.4)
-      switch d.2 core.Prelude.Option { #1(x.6: tobj lin) -> b1, _ -> b2 }
+      let s.3: obj = const "between"
+      let t.4: unit = extern std.Prelude.println(s.3)
+      switch d.2 core.Prelude.Option { #1(x.5: tobj lin) -> b1, _ -> b2 }
     b1:
-      switch x.6 core.Prelude.List { #0 -> b3, _ -> b4 }
+      switch x.5 core.Prelude.List { #0 -> b3, _ -> b4 }
     b2:
       jump b7(d.2)
     b3:
@@ -3644,15 +3591,15 @@ fn a_linear_constructor_variable_received_by_an_arm_is_taken_apart() {
     b4:
       jump b7(d.2)
     b5:
-      let u.7: unit = drop d.2
-      let s.8: obj = const "empty zero"
-      let t.9: unit = extern std.Prelude.println(s.8)
-      return t.9
+      let u.6: unit = drop d.2
+      let s.7: obj = const "empty zero"
+      let t.8: unit = extern std.Prelude.println(s.7)
+      return t.8
     b6:
       jump b7(d.2)
-    b7(o.10: tobj lin):
-      let t.11: unit = call close_opt(o.10)
-      return t.11
+    b7(o.9: tobj lin):
+      let t.10: unit = call close_opt(o.9)
+      return t.10
     }
     "#);
 }
@@ -4172,9 +4119,9 @@ fn a_lin_environment_is_opened_once_and_dropped_whole() {
 }
 
 #[test]
-fn a_lin_environment_of_unr_fields_is_dropped_after_it_is_opened() {
-    // `Token`は`Lin`と宣言した型だが、フィールドを持たないので印は`unr`である。環境から`unr`でないフィールドを
-    // 取り出さないので、開いた直後に手放す。所有の段の検査まで通す(docs/spec/core-ir.mdの「変換の規則」)
+fn an_environment_takes_the_marks_of_its_fields() {
+    // `finish`は`Lin`の`Token`を捕まえるので、型は`once`の関数である。環境はその捕まえた値を並べた`con`で、資源を
+    // 持たないので印は`unr`になる(docs/spec/core-ir.mdの「ローカル関数の持ち上げ」)。所有の段の検査まで通す
     let head = "data Token : Lin =\n  | Token\n\nspend : Token -> Int\nspend t =\n  match t with\n    | Token -> 1\n\n";
     let rest = format!(
         "  let t = Token\n  let finish () = spend t + {}\n  finish ()\n",
@@ -4183,11 +4130,10 @@ fn a_lin_environment_of_unr_fields_is_dropped_after_it_is_opened() {
     let text = wide_program(head, "<Panic> Int", 160, &rest);
     let shown = core_text(&text, Pass::Translate);
     insta::assert_snapshot!(condensed(&function(&shown, "f$let$finish")), @"
-    fn f$let$finish(finish.0: obj lin, p.1: unit) -> int {
+    fn f$let$finish(finish.0: obj, p.1: unit) -> int {
       unpack finish.0 $env.enum1.int160 #0(t.2: enum, ... 161 items, c159.162: int)
-      let u.163: unit = drop finish.0
-      let t.164: int = call spend(t.2)
-      return t.324
+      let t.163: int = call spend(t.2)
+      return t.323
     }
     ");
     lir_text(&text, eml_lir::Pass::Perceus);
@@ -4274,15 +4220,13 @@ fn a_lin_enum_variable_is_unr() {
     // (docs/spec/core-ir.md の「インライン化」)
     let text = "import std.List\ndata Token : Lin =\n  | Token\n\ndata Box a = | Box a\n\nhide : Int -> a -> <Panic> Box a\nhide n x = if n <= 0 then Box x else hide (n - 1) x\n\neffect Ask where\n  ask : Unit -> Int\n\nspend : Token -> <Panic> Int\nspend t = spend_after 0 t\n\nspend_after : Int -> Token -> <Panic> Int\nspend_after n t =\n  if n > 0 then spend_after (n - 1) t\n  else\n    match t with\n      | Token -> 1\n\nhold : Token -> <Ask, Panic> Int\nhold t =\n  let n = ask ()\n  spend t + n\n\nopen_it : Option Token -> <Panic> Int\nopen_it o =\n  match o with\n    | None -> 0\n    | Some t -> spend t\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box h = hide 0 hold\n  println (show (handle h Token with | ctl ask () k -> k 1))\n  println (show (open_it (Some Token)))\n  println (show (List.length (List.map spend [Token])))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "open_it"), @"
-    fn open_it(o.0: tobj lin) -> int {
+    fn open_it(o.0: tobj) -> int {
       switch o.0 core.Prelude.Option { #0 -> b1, #1(t.1: enum) -> b2 }
     b1:
-      let u.2: unit = drop o.0
       return 0
     b2:
-      let u.3: unit = drop o.0
-      let t.4: int = call spend(t.1)
-      return t.4
+      let t.2: int = call spend(t.1)
+      return t.2
     }
     ");
     let lir = lir_text(text, eml_lir::Pass::Perceus);
@@ -4299,17 +4243,15 @@ fn a_lin_enum_variable_is_unr() {
 }
 
 #[test]
-fn taking_only_unr_fields_out_of_a_lin_value_drops_it() {
-    // `Lin` と宣言した型のフィールドが `unr` だけなら、射影も更新も `unr` でないフィールドを取り出さないので、分解した
-    // 直後に値を `drop` する。しないと、Perceus は値を `release` で解かず、`decref` が V1 に反する
-    // (docs/spec/core-ir.md の「変換の規則」)。所有の段の検査まで通す。フィールドが7語あるので `Ledger` は構造体に
-    // ならず、箱を持つ (docs/spec/core-ir.md の「構造体にする型」)
+fn projecting_from_a_lin_value_without_a_resource_drops_nothing() {
+    // `Lin`と宣言した型でも、フィールドに資源がなければ印は`unr`なので、ふつうの値と同じくPerceusが手放す
+    // (docs/spec/core-ir.mdの「translate が決める印」)。所有の段の検査まで通す。フィールドが7語あるので`Ledger`は
+    // 構造体にならず、箱を持つ (docs/spec/core-ir.mdの「構造体にする型」)
     let text = "data Ledger : Lin =\n  | Ledger { entries : List Int, owner : String, a : Int, b : Int, c : Int, d : Int, e : Int }\n\nempty : Ledger -> Bool\nempty l =\n  match l.entries with\n    | [] -> True\n    | _ -> False\n\nmain : Unit -> <IO> Unit\nmain () = println (show (empty (Ledger { entries = [1], owner = \"a\", a = 0, b = 0, c = 0, d = 0, e = 0 })))";
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "empty"), @"
-    fn empty(l.0: obj lin) -> enum {
+    fn empty(l.0: obj) -> enum {
       unpack l.0 Ledger #0[0](f.1: tobj)
-      let u.2: unit = drop l.0
       switch f.1 core.Prelude.List { #0 -> b1, _ -> b2 }
     b1:
       return #1
@@ -4323,8 +4265,7 @@ fn taking_only_unr_fields_out_of_a_lin_value_drops_it() {
 #[test]
 fn taking_only_unr_fields_out_of_a_lin_struct_drops_nothing() {
     // 構造体になる`Lin`の値は箱を持たず、`unr`のフィールドはPerceusが1つずつ手放すので、分解した値を`drop`しない
-    // (docs/spec/lir.mdの「構造体の形」)。`unr`の葉だけを持つ構造体は資源を持たないので、型が`Lin`でも印は`unr`で
-    // ある(docs/spec/core-ir.mdの「translate が決める印」)。所有の段の検査まで通す
+    // (docs/spec/lir.mdの「構造体の形」)。所有の段の検査まで通す
     let text = "data Ledger : Lin =\n  | Ledger { entries : List Int, owner : String }\n\nempty : Ledger -> Bool\nempty l =\n  match l.entries with\n    | [] -> True\n    | _ -> False\n\nrename : Ledger -> Ledger\nrename l = { l | owner = \"b\" }\n\nmain : Unit -> <IO> Unit\nmain () = println (show (empty (rename (Ledger { entries = [1], owner = \"a\" }))))";
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "empty"), @"
@@ -4349,10 +4290,9 @@ fn taking_only_unr_fields_out_of_a_lin_struct_drops_nothing() {
 }
 
 #[test]
-fn a_lin_struct_without_rc_leaves_is_unr_and_its_owner_is_dropped() {
-    // `unr`でないRCの葉を持たない構造体は、型が`Lin`でも印が`unr`である。ヒープの物体の持ち主から取り出す枝は
-    // `unr`の変数しか束縛しないので、translateが持ち主を`drop`し、後で使う葉か箱をPerceusが`dup`する。`FileIn`を
-    // 持つ`Held`は`lin`のままで、持ち主を`release`する(docs/spec/core-ir.mdの「translate が決める印」)。
+fn a_lin_type_without_a_resource_is_unr() {
+    // 資源を持たない型の印は、`Lin`と宣言した構造体でも、それを持つ箱でも`unr`である。`FileIn`を持つ`Held`は`lin`で、
+    // 持ち主を`release`する(docs/spec/core-ir.mdの「translate が決める印」)。
     // `lir_text`がverifierと所有の段の検査を流す
     let text = "import std.FileIn (FileIn)
 
@@ -4394,62 +4334,59 @@ main () =
 ";
     let ir = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&ir, "take"), @r#"
-    fn take(n.0: int, j.1: obj lin) -> Res{int} {
+    fn take(n.0: int, j.1: obj) -> Res{int} {
       let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       unpack j.1 (,,,,,,) #0[1](f.3: Res{int})
-      let u.4: unit = drop j.1
       return f.3
     b2:
-      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
-      let t.6: Res{int} = call take(t.5, j.1)
-      return t.6
+      let t.4: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      let t.5: Res{int} = call take(t.4, j.1)
+      return t.5
     }
     "#);
     let lir = lir_text(text, eml_lir::Pass::Reuse);
     insta::assert_snapshot!(function(&lir, "take"), @r#"
-    fn take(n.0: int, j.1: obj lin) -> int {
+    fn take(n.0: int, borrowed j.1: obj) -> int {
       let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       unpack j.1 (,,,,,,) #0[1](f.3: tobj)
       let (f.0.4: int) = unbox f.3 Res
-      let u.5: unit = drop j.1
       return f.0.4
     b2:
-      let t.6: int = extern "core.Prelude.Num Int.-"(n.0, 1)
-      tail call take(t.6, j.1)
+      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call take(t.5, j.1)
     }
     "#);
     insta::assert_snapshot!(function(&lir, "take_name"), @r#"
-    fn take_name(n.0: int, j.1: obj lin) -> obj {
+    fn take_name(n.0: int, j.1: obj) -> obj {
       let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       unpack j.1 (,,,,,,) #0[1](f.3: tobj)
       let (f.0.4: obj) = unbox f.3 Name
-      dup f.0.4
-      let u.5: unit = drop j.1
+      release j.1 (,,,,,,) #0(_, f.3, _, _, _, _, _)
+      release unboxed f.3 Name #0(f.0.4)
       return f.0.4
     b2:
-      let t.6: int = extern "core.Prelude.Num Int.-"(n.0, 1)
-      tail call take_name(t.6, j.1)
+      let t.5: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call take_name(t.5, j.1)
     }
     "#);
     insta::assert_snapshot!(function(&lir, "rewrap"), @r#"
-    fn rewrap(n.0: int, j.1: obj lin) -> tobj lin {
+    fn rewrap(n.0: int, j.1: obj) -> tobj {
       let t.2: enum = extern "core.Prelude.Ord Int.>"(n.0, 0)
       switch t.2 core.Prelude.Bool { #0 -> b1, #1 -> b2 }
     b1:
       unpack j.1 Job #0(x.3: obj, res.4: tobj, x.5: int, x.6: int, x.7: int, x.8: int, x.9: int)
-      dup res.4
-      let u.10: unit = drop j.1
-      let d.11: tobj lin = con core.Prelude.Option #1(res.4)
-      return d.11
+      release j.1 Job #0(_, res.4, _, _, _, _, _)
+      let d.10: tobj = con core.Prelude.Option #1(res.4)
+      return d.10
     b2:
-      let t.12: int = extern "core.Prelude.Num Int.-"(n.0, 1)
-      tail call rewrap(t.12, j.1)
+      let t.11: int = extern "core.Prelude.Num Int.-"(n.0, 1)
+      tail call rewrap(t.11, j.1)
     }
     "#);
     insta::assert_snapshot!(function(&lir, "held"), @r#"
@@ -4479,11 +4416,10 @@ fn a_non_returning_call_drops_the_open_file_first() {
     fn main(p.0: unit) -> unit {
       let s.1: obj = const "a"
       let t.2: obj lin = extern std.FileIn.open(s.1)
-      let s.3: obj = const "b"
-      let t.4: int = extern "core.Prelude.Num Int.+"(1, 1)
-      let u.5: unit = drop t.2
-      let t.6: unit = extern std.Prelude.exit(t.4)
-      return t.6
+      let t.3: int = extern "core.Prelude.Num Int.+"(1, 1)
+      let u.4: unit = drop t.2
+      let t.5: unit = extern std.Prelude.exit(t.3)
+      return t.5
     }
     "#);
     lir_text(text, eml_lir::Pass::Perceus);
@@ -4537,8 +4473,8 @@ main () =
     "#);
 }
 
-/// `var` の範囲は状態つきの handle になる。範囲は `()` を受ける関数に持ち上げ、`Unr` の変数の節 `get` と `set` は
-/// 末尾の `resume` で終わる。変数の使いは操作の `perform` である (docs/spec/core-ir.md の「`var` の変換」)。
+/// `var`の範囲は状態つきのhandleになる。範囲は`()`を受ける関数に持ち上げ、`Unr`の変数の節`get`と`set`は
+/// 末尾の再開で終わる。変数の使いは操作の`perform`である(docs/spec/core-ir.mdの「`var` の変換」)。
 #[test]
 fn a_var_lowers_to_a_handle() {
     let text = "main : Unit -> <IO, Panic> Unit\nmain () =\n  var x = 1\n  x <- x + 1\n  println (show x)\n";
@@ -4565,14 +4501,14 @@ fn a_var_lowers_to_a_handle() {
       return t.6
     }
     internal uniform from 0 fn main$var0$get(p.0: unit, k.1: tobj lin, st.2: int) -> unit {
-      let t.3: unit = resume k.1(st.2, st.2)
+      let t.3: unit = apply k.1(st.2, st.2)
       return t.3
     }
     internal uniform from 0 fn main$var0$return(x.0: unit, st.1: int) -> unit {
       return x.0
     }
     internal uniform from 0 fn main$var0$set(v.0: int, k.1: tobj lin, st.2: int) -> unit {
-      let t.3: unit = resume k.1((), v.0)
+      let t.3: unit = apply k.1((), v.0)
       return t.3
     }
     "#);
@@ -4831,7 +4767,7 @@ fn a_scheme_variable_is_a_tobj_leaf() {
     );
     assert_eq!(
         layout_line(&shown, "Wide"),
-        "layout Wide { Wide(obj), Gone }"
+        "layout Wide { Wide(tobj), Gone }"
     );
 }
 
@@ -5059,24 +4995,18 @@ fn an_or_pattern_of_variables_takes_the_parameter_as_is() {
 }
 
 #[test]
-fn as_names_of_a_continuation_take_their_own_form() {
-    // 継続の形は名前ごとに決まる。直接に呼ぶ`k`は引数を再開し、値として渡す`j`は同じ引数を包む
-    // (docs/spec/core-ir.mdの「変換の規則」)
+fn as_names_of_a_continuation_name_one_value() {
+    // 直接に呼ぶ`k`も、値として渡す`j`も、同じ引数の関数の値である (docs/spec/core-ir.mdの「変換の規則」)
     let text = "effect Many where\n  multi many : Unit -> Int\n\ntwice : (Int -> <e> Int) -> <e> Int\ntwice f = f 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let n =\n    handle many () with\n      | ctl many () (k as j) -> k 2 + twice j\n  println (show n)";
     let shown = core_text(text, Pass::Translate);
     insta::assert_snapshot!(function(&shown, "main$handle0$many"), @r#"
     internal uniform from 0 fn main$handle0$many(p.0: unit, k.1: tobj, p.2: unit) -> int {
-      let c.3: tobj = closure "$cont$@[Int, Int]"(k.1)
-      let t.4: int = resume k.1(2, ())
-      let t.5: int = call twice(c.3)
-      let t.6: int = extern "core.Prelude.Num Int.+"(t.4, t.5)
-      return t.6
+      let t.3: int = apply k.1(2)
+      let t.4: int = call twice(k.1)
+      let t.5: int = extern "core.Prelude.Num Int.+"(t.3, t.4)
+      return t.5
     }
     "#);
-    let clause = function(&shown, "main$handle0$many");
-    assert_eq!(clause.matches("resume k.1(").count(), 1, "{clause}");
-    assert_eq!(clause.matches("closure \"$cont$").count(), 1, "{clause}");
-    assert!(!clause.contains("apply k.1"), "{clause}");
 }
 
 /// 関数の表示`f`で、最初のガードの呼び出しの結果の`switch`の、2つの行き先のブロックの行。
@@ -5173,7 +5103,7 @@ fn a_leaf_below_a_guard_drops_a_value_without_linear_fields() {
     // `drop`する(docs/spec/core-ir.mdの「決定木の葉の`drop`」)
     let text = "data D : Lin = | A Int | B Int\n\neat : Int -> D -> <Panic> Int\neat n d = if n > 0 then eat (n - 1) d else match d with\n  | A k -> k\n  | B k -> k\n\nf : D -> <Panic> Int\nf d = match d with\n  | A k when k > 1 -> k\n  | A k when k > 0 -> 0\n  | y -> eat 1 y\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (f (A 3)))";
     insta::assert_snapshot!(function(&core_text(text, Pass::Translate), "f"), @"
-    fn f(d.0: obj lin) -> int {
+    fn f(d.0: obj) -> int {
       switch d.0 D { #0(k.1: int) -> b1, _ -> b2 }
     b1:
       let c.2: enum = call f$guard0(k.1)
@@ -5184,18 +5114,14 @@ fn a_leaf_below_a_guard_drops_a_value_without_linear_fields() {
       let c.3: enum = call f$guard1(k.1)
       switch c.3 core.Prelude.Bool { #0 -> b5, #1 -> b6 }
     b4:
-      let u.4: unit = drop d.0
       return k.1
     b5:
-      let d.5: obj lin = con D #0(k.1)
-      let u.6: unit = drop d.0
-      jump b7(d.5)
+      jump b7(d.0)
     b6:
-      let u.7: unit = drop d.0
       return 0
-    b7(y.8: obj lin):
-      let t.9: int = call eat(1, y.8)
-      return t.9
+    b7(y.4: obj):
+      let t.5: int = call eat(1, y.4)
+      return t.5
     }
     ");
 }

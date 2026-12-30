@@ -522,7 +522,7 @@ pub struct Body {
     pub has_errors: bool,
     /// handlerの節の継続のパターンが結ぶ局所変数のすべて (`as`の名前とorの選択肢の名前を含む) と、その継続の引数の数
     /// (状態なしは1、状態ありは2)。評価の手順はこれらを引数の数の分かる呼び出し先として扱い、`k v st`を1回の再開にする
-    /// (docs/spec/effects.md)。translateは、生の継続に結ぶ名前がすべてここにあることを確かめる (docs/spec/core-ir.md)。
+    /// (docs/spec/effects.md)。translateは、この引数の数で再開を1つの`apply`にする(docs/spec/core-ir.mdの「変換の規則」)。
     pub continuations: ArenaMap<LocalId, usize>,
     /// レコードのパターンに書かなかったフィールドを受ける `Wildcard` と、そのコンストラクタとフィールドの番号。線形性の
     /// 診断が、書き手の `_` と区別してフィールドの名前で報告するため
@@ -741,19 +741,33 @@ impl Body {
 
     /// closure の本体で参照する局所変数のうち、本体の中でも引数でも束縛していないもの。`LocalId` の順に並べる。
     pub fn closure_captures(&self, closure: &Closure) -> Vec<LocalId> {
-        self.captures(closure.body, &closure.params)
+        self.captures(closure.body, &closure.params, |_| Vec::new())
     }
 
     /// `var`の範囲か腕のガード`scope`が捕まえる局所変数。Core IRは範囲をhandleの本体と同じく関数に持ち上げる
     /// (docs/spec/core-ir.mdの「`var`の変換」)。ガードでは、腕のパターンの変数も捕まえたものに入る。
     pub fn scope_captures(&self, scope: ExprId) -> Vec<LocalId> {
-        self.captures(scope, &[])
+        self.captures(scope, &[], |_| Vec::new())
+    }
+
+    /// `scope_captures`に、範囲の中の式ごとに`dropped`が返す変数も、その式が参照するものとして足す。
+    pub fn scope_captures_and(
+        &self,
+        scope: ExprId,
+        dropped: impl Fn(ExprId) -> Vec<LocalId>,
+    ) -> Vec<LocalId> {
+        self.captures(scope, &[], dropped)
     }
 
     /// `root` の中で参照する局所変数のうち、`root` の中でも `bound` でも束縛していないもの。`LocalId` の順に並べる。
     /// ラムダと handle の本体と節は、捕まえた変数を先頭の引数に持つ関数に持ち上げるので (docs/spec/core-ir.md)、
     /// 入れ子のラムダや節が捕まえる変数は外側も捕まえる。式の木は作業リストでたどる。
-    fn captures(&self, root: ExprId, bound: &[PatId]) -> Vec<LocalId> {
+    fn captures(
+        &self,
+        root: ExprId,
+        bound: &[PatId],
+        dropped: impl Fn(ExprId) -> Vec<LocalId>,
+    ) -> Vec<LocalId> {
         let mut used = BTreeSet::new();
         let mut bound: FxHashSet<LocalId> = bound
             .iter()
@@ -761,6 +775,7 @@ impl Body {
             .collect();
         let mut work = vec![root];
         while let Some(id) = work.pop() {
+            used.extend(dropped(id));
             match &self.exprs[id].kind {
                 ExprKind::Path(Res::Local(local)) => {
                     used.insert(*local);

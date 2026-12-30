@@ -1,21 +1,21 @@
-//! handler の複製の部品 (docs/spec/core-ir.md の「handler の複製」)。
-//! `perform` の地点からの続きを継続の関数にし、合流のブロックからの続きを合流のブロックの関数にする (`region`)。
-//! すぐに再開する節の本体を写して (`clause_blocks`) `perform` の地点に展開し (`inline_clause`)、引数を置き換えて
-//! 定数になった `switch` を合う行き先へのジャンプにする (`blocks::constant_target`)。`k` を値として使う節は、`k` に継続の関数の閉包を受ける写し
-//! `<g>{k}` にし (`clause_with_k`)、それを `perform` の地点の継続について複製する (`clause_with_continuation`)。展開で辺の入らなくなったブロックは、最後に落とす (`blocks::prune`)。
+//! handlerの複製の部品 (docs/spec/core-ir.mdの「handler の複製」)。
+//! `perform`の地点からの続きを継続の関数にし、合流のブロックからの続きを合流のブロックの関数にする (`region`)。
+//! すぐに再開する節の本体を写して (`clause_blocks`) `perform`の地点に展開し (`inline_clause`)、引数を置き換えて
+//! 定数になった`switch`を合う行き先へのジャンプにする(`blocks::constant_target`)。ほかの節は、`perform`の地点の継続に
+//! ついて複製する(`clause_with_continuation`)。展開で辺の入らなくなったブロックは、最後に落とす(`blocks::prune`)。
 
 use std::collections::BTreeSet;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::tail::tail_position_call;
+use crate::tail::tail_resumption;
 use crate::{Block, Call, CoreFn, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_extern::CFunction;
 use eml_lir::origins::Scope;
 use eml_lir::{At, Atom, BlockId, FnIdx, Mark, Repr, Structs, VarId, VarInfo, push_var};
 
 use super::super::blocks::{Renamer, constant_target};
-use super::super::known::{Callee, KnownClosure, rewritable};
+use super::super::known::{Callee, KnownClosure, apply_known};
 
 /// ブロックごとの、合流のブロックか。合流のブロックは、入る辺が2本以上か、引数を持つブロックである。引数を持つ
 /// ブロックには、引数を渡す `jump` で入る (docs/spec/lir.md の「構造の規則」の R3 と R4)。`switch` の行き先は入る辺が
@@ -144,16 +144,18 @@ pub(crate) fn region(
     }
 }
 
-/// `target` の `at` の文 (`perform`) の場所に、すぐに再開する節の関数 `clause` の本体を写して展開する。ブロックの
-/// `perform` から後ろは捨て、節のエントリのブロックの文を続ける。節のほかのブロックは後ろに足す。`args` は捕獲と操作の
-/// 引数で、状態の引数は `state` に、末尾の `resume k(v, s)` は `resume(v, s)` の右辺にする (`clause_blocks`)。
-/// `resume` の結果は `target` が返す値なので、その変数の Repr と印は `target` の戻り値にそろえる。
+/// `target`の`at`の文 (`perform`) の場所に、すぐに再開する節の関数`clause`の本体を写して展開する。ブロックの
+/// `perform`から後ろは捨て、節のエントリのブロックの文を続ける。節のほかのブロックは後ろに足す。`args`は捕獲と操作の
+/// 引数で、状態の引数は`state`に、末尾の再開`apply k(v, s)`は`resume(v, s)`の右辺にする(`clause_blocks`)。
+/// 再開の結果は`target`が返す値なので、その変数のReprと印は`target`の戻り値にそろえる。
+#[expect(clippy::too_many_arguments, reason = "the parts of one expansion")]
 pub(crate) fn inline_clause(
     target: &mut CoreFn,
     at: (BlockId, usize),
     clause: &CoreFn,
     args: &[Atom],
     state: Atom,
+    stateful: bool,
     c_functions: &[CFunction],
     resume: impl Fn(Atom, Atom) -> Rhs,
 ) {
@@ -170,6 +172,7 @@ pub(crate) fn inline_clause(
         clause,
         args,
         state,
+        stateful,
         base,
         c_functions,
         |vars, value, state| {
@@ -192,15 +195,15 @@ pub(crate) fn inline_clause(
     target.blocks.extend(copied);
 }
 
-/// すぐに再開する節の関数 `clause` の本体のブロックを写す。節の変数は `vars` に足す新しい変数にし、引数は置き換える。
-/// `args` は捕獲と操作の引数で、状態の引数は `state` にする。返すブロックの 0 番目はエントリで、その文と終端は呼ぶ側が
-/// 地点のブロックに続ける。節の i 番目 (i > 0) のブロックは `BlockId(base + i - 1)` に置く前提で行き先を振る。
-/// 末尾の`resume k(v, s)`は、`resume(vars, v, s)`が返す文と終端にする。それらは`resume`の出どころを持つ。
-/// `resume`から`return`までの純粋な`let`は使われないので写さない。節のスコープの表は、`perform`の出どころ`at`の下に
+/// すぐに再開する節の関数`clause`の本体のブロックを写す。節の変数は`vars`に足す新しい変数にし、引数は置き換える。
+/// `args`は捕獲と操作の引数で、状態の引数は`state`にする。返すブロックの0番目はエントリで、その文と終端は呼ぶ側が
+/// 地点のブロックに続ける。節のi番目 (i > 0) のブロックは`BlockId(base + i - 1)`に置く前提で行き先を振る。
+/// 末尾の再開`apply k(v, s)`は、`resume(vars, v, s)`が返す文と終端にする。それらは再開の出どころを持つ。
+/// 再開から`return`までの純粋な`let`は使われないので写さない。節のスコープの表は、`perform`の出どころ`at`の下に
 /// `scopes`へ継ぎ、写した出どころはどれもその番号にする (docs/spec/core-ir.mdの「handler の複製」)。
 ///
-/// 写した文は、どれも H 宛てとして書き換えない。節の中の `perform` は、もとの意味でも handler の外側で動くためである
-/// (docs/spec/core-ir.md の「handler の特殊化で意味が変わらない理由」)。
+/// 写した文は、どれもH宛てとして書き換えない。節の中の`perform`は、もとの意味でもhandlerの外側で動くためである
+/// (docs/spec/core-ir.mdの「handler の特殊化で意味が変わらない理由」)。
 #[expect(clippy::too_many_arguments, reason = "the parts of one expansion")]
 pub(crate) fn clause_blocks(
     (vars, scopes): (&mut Vec<VarInfo>, &mut Vec<Scope>),
@@ -208,15 +211,17 @@ pub(crate) fn clause_blocks(
     clause: &CoreFn,
     args: &[Atom],
     state: Atom,
+    stateful: bool,
     base: u32,
     c_functions: &[CFunction],
     mut resume: impl FnMut(&mut Vec<VarInfo>, Atom, Atom) -> (Vec<StmtKind>, TermKind),
 ) -> Vec<Block> {
     let params = clause.params();
     let count = params.len();
+    let k = params[count - 2];
     // 捕獲の引数は複製の引数そのもので、展開した本体と、続きに渡す値の両方に現れうる。2か所で使ってよいのは、操作の
-    // 節の捕獲が `Unr` に限られるためである (E3001、docs/spec/linearity.md)。呼ぶ側が確かめる。`k` (`count - 2` 番目)
-    // は置き換えないので、末尾の `resume` のほかで使えば `Renamer::atom` が止まる
+    // 節の捕獲が`Unr`に限られるためである (E3001、docs/spec/linearity.md)。呼ぶ側が確かめる。`k` (`count - 2`番目)
+    // は置き換えないので、末尾の再開のほかで使えば`Renamer::atom`が止まる
     let mut copy = Renamer::new(vars, scopes, at, clause);
     for (&param, &arg) in params[..count - 2].iter().zip(args) {
         copy.substitute(param, arg);
@@ -230,29 +235,18 @@ pub(crate) fn clause_blocks(
     let mut copied = Vec::with_capacity(clause.blocks.len());
     for (index, block) in clause.blocks.iter().enumerate() {
         let params = copy.params(index, block);
-        let resumed = match block.term.kind {
-            TermKind::Return(_) => tail_position_call(block, c_functions).map(|(at, _)| at),
-            _ => None,
-        };
+        let resumed = tail_resumption(block, k, stateful, c_functions);
+        assert!(
+            resumed.is_some() || !matches!(block.term.kind, TermKind::Return(_)),
+            "an immediately resuming clause ends in a resumption"
+        );
         let mut stmts = Vec::with_capacity(block.stmts.len());
         let mut term = None;
         for (position, stmt) in block.stmts.iter().enumerate() {
-            if resumed == Some(position) {
-                let StmtKind::Let {
-                    var: _,
-                    rhs:
-                        Rhs::Call {
-                            call:
-                                Call::Resume {
-                                    k: _, arg, state, ..
-                                },
-                            mask: _,
-                        },
-                } = &stmt.kind
-                else {
-                    panic!("an immediately resuming clause ends in `resume`");
-                };
-                let (value, state) = (copy.atom(*arg), copy.atom(*state));
+            if let Some((at, arg, state)) = resumed
+                && at == position
+            {
+                let (value, state) = (copy.atom(arg), copy.atom(state));
                 let (tail, end) = resume(&mut *copy.vars, value, state);
                 let resumed = copy.at(stmt.at);
                 stmts.extend(tail.into_iter().map(|kind| Stmt::new(resumed, kind)));
@@ -281,94 +275,26 @@ pub(crate) fn clause_blocks(
     copied
 }
 
-/// `k` を値として受ける節の写し `<g>{k}`。`k` には、生の継続でなく、継続の関数の閉包が来る
-/// (docs/spec/core-ir.md の「handler の複製」)。`k` の引数は位置をそのままに、
-/// Repr を `tobj` にして印を保つ。`k` を包む `closure $cont$(k)` と `closure $cont$state(k)` (`resumes` が見分ける) は
-/// 消して、使う所を `k` そのものにする。継続の関数の閉包は包む関数と同じ引数を受けるので、包む必要がないためである。
-/// `resume k(v, s)` は、状態のない handler では `apply k(v)` に、状態つきでは `apply k(v, s)` にする。`mask` は
-/// そのまま残す。EP が `resume` から作る `apply` と同じく、印は節の関数の `yields` の印にする (docs/spec/core-ir.md の
-/// 「`apply` の印と分け方」)。`k` の出現がこの3つの形だけであることは、呼ぶ側が確かめてある。写しは handler の
-/// 複製から直接呼ばれるために生まれるので、内部の関数でなく、`split` も持たない。`k` への `apply` は EP の再開と同じ形
-/// で、ほかの `apply` と同じく一様である (docs/spec/lir.md の「関数の ABI」)。
-pub(crate) fn clause_with_k(
-    clause: &CoreFn,
-    name: String,
-    stateful: bool,
-    resumes: impl Fn(FnIdx) -> bool,
-) -> CoreFn {
-    let mut copy = clause.clone();
-    copy.name = name;
-    copy.internal = false;
-    copy.split = None;
-    let k = copy.params()[copy.params().len() - 2];
-    copy.vars[k.0 as usize].repr = Repr::TObj;
-    let mut wrapped = FxHashSet::default();
-    for block in &mut copy.blocks {
-        block.stmts.retain(|stmt| match &stmt.kind {
-            StmtKind::Let {
-                var,
-                rhs: Rhs::MakeClosure(function, captures),
-            } if resumes(*function) && captures[..] == [Atom::Var(k)] => {
-                wrapped.insert(*var);
-                false
-            }
-            _ => true,
-        });
-    }
-    for block in &mut copy.blocks {
-        block.for_each_var_mut(|var| {
-            if wrapped.contains(var) {
-                *var = k;
-            }
-        });
-        for stmt in &mut block.stmts {
-            if let StmtKind::Let {
-                var: _,
-                rhs: Rhs::Call { call, mask: _ },
-            } = &mut stmt.kind
-                && let Call::Resume {
-                    k: callee,
-                    arg,
-                    state,
-                } = *call
-            {
-                debug_assert_eq!(callee, Atom::Var(k), "a clause resumes only its own `k`");
-                let args = if stateful {
-                    vec![arg, state]
-                } else {
-                    vec![arg]
-                };
-                *call = Call::Apply {
-                    callee,
-                    args,
-                    yields: clause.yields,
-                    prompt: None,
-                };
-            }
-        }
-    }
-    copy
-}
-
-/// 節の写し`<g>{k}`の`k`の位置を、そこへ渡す継続の関数の閉包`closure continuation(捕獲…)`について開いた複製
-/// (docs/spec/core-ir.mdの「節の写しの、継続についての複製」)。`k`の引数は捕獲ごとの新しい引数になる。そのRepr
+/// 節の関数`clause`の`k`の位置を、そこへ渡す継続の関数の閉包`closure continuation(捕獲…)`について開いた複製
+/// (docs/spec/core-ir.mdの「節の関数の、継続についての複製」)。`k`の引数は捕獲ごとの新しい引数になる。そのRepr
 /// と印は継続の関数の捕獲の位置の引数から写し、印は`k`の印を超えない。既知の閉包の複製(`Specializer::copy`)と
 /// 同じ作り方である。`count`は捕獲の数である。
 ///
-/// `k`への`apply`は、既知の閉包への`apply`と同じ規則(`rewritable`)で書き換えられるとき、
-/// `call continuation(捕獲…, 引数…)`にする。`mask`はそのまま残す。`drop k`は、`unr`でない捕獲の`drop`にする。
+/// `k`への`apply`は、既知の閉包への`apply`と同じ規則(`apply_known`)で、継続の関数の直接の呼び出しにする。`drop k`は、`unr`でない捕獲の`drop`にする。
 /// 閉包を捨てると捕獲を手放すのと同じで、`unr`の捕獲はPerceusが手放す。それ以外の使う所では、その場で閉包を
 /// 作り直す。`unr`でない`k`は経路ごとに1回しか使われないので、捕獲もそれぞれの経路で1回だけ使われる。
 pub(crate) fn clause_with_continuation(
     structs: &Structs,
-    with_k: &CoreFn,
+    clause: &CoreFn,
     name: String,
     continuation: FnIdx,
     callee: &Callee,
     count: usize,
 ) -> CoreFn {
-    let mut copy = with_k.clone();
+    let mut copy = clause.clone();
     copy.name = name;
+    copy.internal = false;
+    copy.split = None;
     let params = copy.params().to_vec();
     let at = params.len() - 2;
     let k = params[at];
@@ -425,36 +351,35 @@ pub(crate) fn clause_with_continuation(
         let mut out = Vec::with_capacity(stmts.len());
         for mut stmt in stmts {
             let at = stmt.at;
-            match &mut stmt.kind {
-                StmtKind::Let {
-                    var,
-                    rhs:
-                        Rhs::Call {
-                            call:
-                                Call::Apply {
-                                    callee: Atom::Var(target),
-                                    args,
-                                    ..
-                                },
-                            mask,
-                        },
-                } if *target == k
-                    && rewritable(&copy.vars, structs, &closure, callee, *var, args, *mask) =>
-                {
-                    let mut given = closure.captures.clone();
-                    given.extend(args.iter().copied());
-                    out.push(Stmt::new(
-                        at,
-                        StmtKind::Let {
-                            var: *var,
-                            rhs: Rhs::Call {
-                                call: Call::Direct(continuation, given),
-                                mask: *mask,
+            if let StmtKind::Let {
+                var,
+                rhs:
+                    Rhs::Call {
+                        call:
+                            Call::Apply {
+                                callee: Atom::Var(target),
+                                args,
+                                yields,
+                                prompt,
                             },
-                        },
-                    ));
-                    continue;
-                }
+                        mask,
+                    },
+            } = &stmt.kind
+                && *target == k
+                && let Some(replaced) = apply_known(
+                    &mut copy.vars,
+                    structs,
+                    closure.clone(),
+                    callee,
+                    *var,
+                    (args, *yields, *prompt),
+                    *mask,
+                )
+            {
+                out.extend(replaced.into_iter().map(|kind| Stmt::new(at, kind)));
+                continue;
+            }
+            match &stmt.kind {
                 StmtKind::Let {
                     var,
                     rhs: Rhs::Drop(Atom::Var(target)),

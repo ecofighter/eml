@@ -248,9 +248,11 @@ struct Info {
     vars: bool,
     /// 型が宣言の Kind 変数 (`Fn` の `Var` か `Flexible(Var(_))`) を含むか。
     kind_vars: bool,
-    /// 型の値が `Rigid` か `Var` に依存するか。依存する型は宣言に対して相対的で、意味のある線形性を持たない。
+    /// 型の値が `Rigid` か `Var` に依存するか。依存する型は宣言に対して相対的で、`linearity`は`Poly`以上の値になり、
+    /// 型を比べる`walk_lin_pairs`だけがそれを読む。
     relative: bool,
     linearity: Lin,
+    resource: Lin,
     /// 同じハッシュを持つ、前に登録した型。
     next: Option<TypeId>,
 }
@@ -339,6 +341,13 @@ impl TypeStore {
             kind_vars |= info.kind_vars;
         });
         let (linearity, relative) = self.linearity_of(&kind);
+        let resource = self.resource_of(&kind);
+        // 資源は線形性を超えない。超えれば、型検査が2回使わせる値に`lin`の印が付く (docs/spec/types.mdの「資源」)
+        debug_assert_eq!(
+            linearity.join(resource),
+            linearity,
+            "the resource of a type exceeds its linearity"
+        );
         let id = TypeId(self.kinds.len() as u32);
         self.kinds.push(kind);
         self.info.push(Info {
@@ -347,32 +356,26 @@ impl TypeStore {
             kind_vars,
             relative,
             linearity,
+            resource,
             next: first,
         });
         self.buckets.insert(hash, id);
         id
     }
 
-    /// 型の値の線形性と、それが `Rigid` か `Var` に依存するか (依存するときの値は `Poly`)。`Fn` は自分の `lin` だけで
-    /// 決まるので子を見ない。`Con` と `Tuple` は効く型引数 (`DataKind::params`) だけを見る。row の型引数は Kind に効かない
-    /// (docs/spec/types.md の「row の型引数」)。
+    /// 型の値の線形性と、それが`Rigid`か`Var`に依存するか (依存するときの値は`Poly`以上)。`Fn`は自分の`lin`だけで
+    /// 決まるので子を見ない。`Con`と`Tuple`は効く型引数 (`DataKind::params`) だけを見る。rowの型引数はKindに効かない
+    /// (docs/spec/types.mdの「row の型引数」)。
     fn linearity_of(&self, kind: &TypeKind) -> (Lin, bool) {
         let join_of = |children: &mut dyn Iterator<Item = TypeId>| {
             let mut value = Lin::Unr;
             let mut relative = false;
             for child in children {
                 let info = &self.info[child.index()];
-                if info.relative {
-                    relative = true;
-                } else {
-                    value = value.join(info.linearity);
-                }
+                value = value.join(info.linearity);
+                relative |= info.relative;
             }
-            if relative {
-                (Lin::Poly, true)
-            } else {
-                (value, false)
-            }
+            (value, relative)
         };
         match kind {
             TypeKind::Con { id, args, rows: _ } => {
@@ -416,8 +419,8 @@ impl TypeStore {
         self.info[id.index()].vars
     }
 
-    /// 型の値の線形性 (docs/spec/types.md の「型の線形性」)。宣言に対して相対的な
-    /// 型 (`Rigid` か `Var` に値が依存する型) は意味のある値を持たないので、debug ビルドでは止める。
+    /// 型の値の線形性 (docs/spec/types.mdの「型の線形性」)。宣言に対して相対的な型 (`Rigid`か`Var`に値が依存する型)
+    /// は値が1つに決まらないので、debugビルドでは止める。
     pub fn linearity(&self, ty: TypeId) -> Lin {
         debug_assert!(
             !self.info[ty.index()].relative,
@@ -426,10 +429,39 @@ impl TypeStore {
         self.info[ty.index()].linearity
     }
 
-    /// `linearity` と同じ値を、宣言に対して相対的な型でも止まらずに読む。相対的な型は `Poly` として入っているので、
-    /// 宣言の型をそのまま読む操作の表が使う (docs/spec/core-ir.md の「表の印の列」)。
-    pub fn linearity_or_poly(&self, ty: TypeId) -> Lin {
-        self.info[ty.index()].linearity
+    /// 型の値の資源(docs/spec/types.mdの「資源」)。`Rigid`と`Var`は`Poly`と読み、Kindが`Unr`の型変数に入る型は
+    /// 型検査が`Unr`に限る。そのため、宣言の型の答えとinstanceの型の答えは、一方が`Lin`で他方が`Unr`になることがない。
+    pub fn resource(&self, ty: TypeId) -> Lin {
+        self.info[ty.index()].resource
+    }
+
+    fn resource_of(&self, kind: &TypeKind) -> Lin {
+        let join_of = |children: &mut dyn Iterator<Item = TypeId>| {
+            children.fold(Lin::Unr, |value, child| value.join(self.resource(child)))
+        };
+        match kind {
+            TypeKind::Con { id, args, rows: _ } => {
+                let data = &self.data_kinds[*id];
+                if data.resource {
+                    return Lin::Lin;
+                }
+                join_of(
+                    &mut args
+                        .iter()
+                        .zip(&data.params)
+                        .filter(|&(_, &effective)| effective)
+                        .map(|(&arg, _)| arg),
+                )
+            }
+            TypeKind::Tuple(elements) => join_of(&mut elements.iter().copied()),
+            TypeKind::Fn {
+                lin: Lin::Var(_), ..
+            }
+            | TypeKind::Flexible(Lin::Var(_))
+            | TypeKind::Rigid(_) => Lin::Poly,
+            TypeKind::Fn { lin, .. } | TypeKind::Flexible(lin) | TypeKind::OpVar(_, lin) => *lin,
+            TypeKind::Error => Lin::Unr,
+        }
     }
 
     /// 型の値の線形性が宣言に対して相対的か (`Rigid` か `Var` に依存するか)。`linearity` を読めない型を分けるのに使う。
@@ -1646,8 +1678,12 @@ mod tests {
     }
 
     #[test]
-    fn linearity_or_poly_reads_a_relative_type_without_stopping() {
-        let program = crate::test_program("import std.FileIn");
+    fn a_resource_does_not_come_from_an_annotation() {
+        // 資源は注記`: Lin`を見ないので、宣言の型と代入した型の答えは、一方だけが`Lin`になったり`Unr`になったりしない
+        // (docs/spec/types.mdの「資源」)
+        let program = crate::test_program(
+            "import std.FileIn\n\ndata Token : Lin = Token\n\ndata Held a : Lin = Held a Token\n\ndata Open = Open FileIn.FileIn\n\ndata Once = Once (once Int -> Int)",
+        );
         let mut types = TypeStore::for_program(&program);
         let file = con(&mut types, program.extern_type(ExternType::FileIn), vec![]);
         let (int, unit) = (types.int(), types.unit());
@@ -1656,17 +1692,39 @@ mod tests {
         let file_with_rigid = types.intern(TypeKind::Tuple(vec![a, file]));
         let var_fn = arrow(&mut types, Lin::Var(0), int, int);
         let pair = types.intern(TypeKind::Tuple(vec![int, unit]));
+        let mut data = |name: &str, args: Vec<TypeId>| {
+            let id = program
+                .types()
+                .find(|(_, def)| def.name == name)
+                .map(|(id, _)| id)
+                .unwrap();
+            con(&mut types, id, args)
+        };
+        let token = data("Token", vec![]);
+        let held_a = data("Held", vec![a]);
+        let held_int = data("Held", vec![int]);
+        let held_file = data("Held", vec![file]);
+        let open = data("Open", vec![]);
+        let once = data("Once", vec![]);
         let table = [
             (a, Lin::Poly),
             (list_a, Lin::Poly),
-            (file_with_rigid, Lin::Poly),
+            (token, Lin::Unr),
+            (held_a, Lin::Poly),
+            (held_int, Lin::Unr),
+            (held_file, Lin::Lin),
+            (open, Lin::Lin),
+            (once, Lin::Lin),
+            (file_with_rigid, Lin::Lin),
             (var_fn, Lin::Poly),
             (file, Lin::Lin),
             (pair, Lin::Unr),
             (int, Lin::Unr),
         ];
         for (ty, expected) in table {
-            assert_eq!(types.linearity_or_poly(ty), expected, "{ty:?}");
+            assert_eq!(types.resource(ty), expected, "{ty:?}");
+            let linearity = types.info[ty.index()].linearity;
+            assert_eq!(linearity.join(expected), linearity, "{ty:?}");
         }
     }
 

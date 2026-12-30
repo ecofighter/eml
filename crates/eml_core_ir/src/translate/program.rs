@@ -31,7 +31,7 @@ use super::Environment;
 use super::display::BUDGET;
 use super::expr::ExternTarget;
 use super::instances::WrapperKey;
-use super::types::{Composite, StructTypes, boxed_repr, split_arrows};
+use super::types::{Composite, StructTypes, boxed_repr, mark, split_arrows};
 
 /// 文字列リテラルと表示用のパスの表。同じ文字列には同じ番号を返す。
 #[derive(Default)]
@@ -103,7 +103,7 @@ pub(super) struct ProgramBuilder {
     layout_ids: FxHashMap<LayoutKey, LayoutId>,
     /// コンストラクタのスキームの型。data の型の配置のフィールドの Repr を決める。
     constructor_types: FxHashMap<ConstructorId, TypeId>,
-    /// 型ごとの包む関数 (`$op$`、`$con$`、`$cont$`、`$cont$state`、`$list$reverse`) を鍵で引く表。
+    /// 型ごとの包む関数 (`$op$`、`$con$`、`$list$reverse`) を鍵で引く表。
     wrappers: FxHashMap<WrapperKey, FnIdx>,
     pub(super) struct_types: StructTypes,
     /// IR が名指す構造体の形 (`Program.structs`)。
@@ -111,10 +111,8 @@ pub(super) struct ProgramBuilder {
     pub(super) masks: Masks,
     /// 型ごとに決めた Repr。構造体の判定は型をたどるので、同じ型を何度も読む変換のために覚えておく。
     reprs: FxHashMap<TypeId, Repr>,
-    /// 型ごとに決めた、instanceの代入をかけた読みの印(`ProgramBuilder::mark`)。
-    marks: FxHashMap<TypeId, Mark>,
-    /// プログラムが使う C の関数 (`Program.c_functions`) と、それが受けるか返すハンドルの型 (`Program.c_handles`)。
-    /// どちらも最初に使った順に番号を振る (docs/spec/core-ir.md の「translate の配置」)。
+    /// プログラムが使うCの関数 (`Program.c_functions`) と、それが受けるか返すハンドルの型 (`Program.c_handles`)。
+    /// どちらも最初に使った順に番号を振る (docs/spec/core-ir.mdの「translate の配置」)。
     pub(super) c_functions: Vec<CFunction>,
     c_function_ids: FxHashMap<FunctionId, CFnId>,
     pub(super) c_handles: Vec<CHandleType>,
@@ -157,7 +155,6 @@ impl ProgramBuilder {
             structs: Structs::default(),
             masks: Masks::default(),
             reprs: FxHashMap::default(),
-            marks: FxHashMap::default(),
             c_functions: Vec::new(),
             c_function_ids: FxHashMap::default(),
             c_handles: Vec::new(),
@@ -275,7 +272,7 @@ impl ProgramBuilder {
                 // 型から決めた印と、後始末が見る形の述語は同じ葉を見る。食い違えば、資源を持つ値が`unr`になるか、
                 // 資源を持たない値が`lin`になる(docs/spec/core-ir.mdの「translate が決める印」)
                 debug_assert_eq!(
-                    self.mark(hir, types, ty) != Mark::Unr,
+                    mark(types, ty) != Mark::Unr,
                     self.structs.rc_target(repr),
                     "the mark of a struct type disagrees with `rc_target` of its shape",
                 );
@@ -322,20 +319,9 @@ impl ProgramBuilder {
         };
         let fields = fields
             .iter()
-            .map(|&field| (self.repr(hir, types, field), self.mark(hir, types, field)))
+            .map(|&field| (self.repr(hir, types, field), mark(types, field)))
             .collect();
         Repr::Struct(self.structs.intern(StructShape { layout, fields }))
-    }
-
-    /// instanceの代入をかけた型の印(`StructTypes::mark`)。宣言の読み(`StructTypes::declared_mark`)は同じ型でも
-    /// 違う印を返しうるので、この覚え書きを読まず、埋めもしない。
-    pub(super) fn mark(&mut self, hir: &HirProgram, types: &TypeStore, ty: TypeId) -> Mark {
-        if let Some(&mark) = self.marks.get(&ty) {
-            return mark;
-        }
-        let mark = self.struct_types.mark(hir, types, ty);
-        self.marks.insert(ty, mark);
-        mark
     }
 
     pub(super) fn tuple_struct(&mut self, layout: LayoutId, fields: Vec<(Repr, Mark)>) -> Repr {
@@ -349,7 +335,7 @@ impl ProgramBuilder {
         types: &TypeStore,
         ty: TypeId,
     ) -> VarInfo {
-        let mark = self.mark(hir, types, ty);
+        let mark = mark(types, ty);
         VarInfo::new(name, self.repr(hir, types, ty), mark)
     }
 
@@ -423,7 +409,11 @@ impl ProgramBuilder {
     /// 局所変数`fields`をフィールドに持つ環境。フィールドはReprの順に並べ、配置はReprごとの数だけで決める。名前を
     /// 数で書けるので、フィールドを1つ読む`unpack`のテキストの長さが、フィールドの数によらない
     /// (docs/spec/core-ir.mdの「translate の配置」)。
-    pub(super) fn environment(&mut self, mut fields: Vec<(LocalId, Repr)>) -> Environment {
+    pub(super) fn environment(
+        &mut self,
+        mut fields: Vec<(LocalId, Repr)>,
+        mark: Mark,
+    ) -> Environment {
         for (_, repr) in &mut fields {
             if let Repr::Struct(_) = repr {
                 *repr = Repr::TObj;
@@ -447,6 +437,7 @@ impl ProgramBuilder {
         };
         Environment {
             ctor: Ctor { layout, tag: 0 },
+            mark,
             slots: (0..)
                 .zip(&fields)
                 .map(|(slot, &(local, _))| (local, slot))
@@ -546,50 +537,6 @@ impl ProgramBuilder {
         function
     }
 
-    /// 節の `k` を関数の値として使うときに、生の継続を捕まえて包む関数を作る。状態のない handler 用の `$cont$` は
-    /// `(k, v)` を、状態のある handler 用の `$cont$state` は `(k, v, s)` を受け、`resume` を末尾呼び出しする
-    /// (docs/spec/core-ir.md)。`k` の型ごとに1つ作る。`params` は `k` の型の、再開の値と状態の型で、`result` は結果の
-    /// 型である。`key`はそれらの型を型引数に持つ。
-    pub(super) fn continuation_wrapper(
-        &mut self,
-        hir: &HirProgram,
-        types: &TypeStore,
-        key: WrapperKey,
-        params: &[TypeId],
-        result: TypeId,
-    ) -> FnIdx {
-        if let Some(&function) = self.wrappers.get(&key) {
-            return function;
-        }
-        // 生の継続は `once` の操作なら `Lin`、`multi` なら `Unr` で、`k` の値の型からは決まらないので `poly` にする
-        let mut infos = vec![VarInfo::new("k", Repr::TObj, Mark::Poly)];
-        infos.extend(
-            params
-                .iter()
-                .zip(["v", "s"])
-                .map(|(&ty, name)| self.var_info(name, hir, types, ty)),
-        );
-        let result = self.var_info("t", hir, types, result);
-        // どの文脈からも呼ばれるので、yield しうるとみなす
-        let function = self.simple(
-            key.name.clone(),
-            true,
-            false,
-            infos,
-            |args| {
-                let mut args = args.into_iter();
-                let k = args.next().expect("k");
-                let arg = args.next().expect("v");
-                // 状態のない handler の状態は `()` である
-                let state = args.next().unwrap_or(Atom::Unit);
-                Rhs::call(Call::Resume { k, arg, state })
-            },
-            result,
-        );
-        self.wrappers.insert(key, function);
-        function
-    }
-
     /// 操作を値や部分適用で使うときの関数を作る。本体は `perform` の末尾呼び出しである。具体化した操作の型 `ty`
     /// ごとに1つ作り、`key`はその型引数を持つ。
     pub(super) fn operation_wrapper(
@@ -682,7 +629,7 @@ impl ProgramBuilder {
         let acc = builder.param(self.var_info("acc", hir, types, list));
         let xs = builder.param(list_info.clone());
         // フィールドの変数はセルの配置のReprを持ち、印は要素とリストの型から決める
-        let marks = [self.mark(hir, types, elem), list_info.mark];
+        let marks = [mark(types, elem), list_info.mark];
         let fields = &self.layouts[cons.layout.0 as usize].constructors[cons.tag as usize].fields;
         let [head, rest] = [0, 1].map(|at| builder.var(VarInfo::new("f", fields[at], marks[at])));
         let (on_nil, on_cons) = (builder.new_block(), builder.new_block());
@@ -971,7 +918,7 @@ impl ProgramBuilder {
             EntryAfter::Return => (
                 value,
                 boxed_repr(types, result_type, hir),
-                self.mark(hir, types, result_type),
+                mark(types, result_type),
             ),
             EntryAfter::Store(root) => {
                 let stored = Atom::Var(builder.bind(
@@ -1398,7 +1345,6 @@ pub(super) fn effect_table(
     hir: &HirProgram,
     types: &TypeStore,
     typed: &TypedProgram,
-    structs: &StructTypes,
 ) -> Vec<EffectInfo> {
     core_effects(hir)
         .map(|(id, effect)| EffectInfo {
@@ -1410,7 +1356,7 @@ pub(super) fn effect_table(
                         .get(function)
                         .expect("every body is type-checked")
                         .vars[var];
-                    var_operations(hir, types, var, structs)
+                    var_operations(hir, types, var)
                 }
                 EffectKind::Defined | EffectKind::Extern(_) => effect
                     .operations
@@ -1420,15 +1366,18 @@ pub(super) fn effect_table(
                         let ty = typed.decls[&ValueItem::Operation(op)].ty;
                         let (params, result) = split_arrows(types, ty, operation.arity);
                         let resumable = operation.multiplicity != OpMultiplicity::Never;
-                        let mark = |ty| structs.declared_mark(hir, types, ty);
                         OperationInfo {
                             name: operation.name.clone(),
                             params: params
                                 .iter()
                                 .map(|&ty| boxed_repr(types, ty, hir))
                                 .collect(),
-                            param_marks: params.iter().map(|&ty| mark(ty)).collect(),
-                            ret_mark: if resumable { mark(result) } else { Mark::Poly },
+                            param_marks: params.iter().map(|&ty| mark(types, ty)).collect(),
+                            ret_mark: if resumable {
+                                mark(types, result)
+                            } else {
+                                Mark::Poly
+                            },
                             ret: if resumable {
                                 OpRet::Repr(boxed_repr(types, result, hir))
                             } else {
@@ -1446,18 +1395,8 @@ pub(super) fn effect_table(
 /// `var` の変数の操作の表。変数の型 `s` は宣言の中の型で、instance で写さずに読む。地点の表は1つなので、instance
 /// ごとの Repr との変換は box の挿入に任せる (docs/spec/core-ir.md の「`var` の変換」)。配列の変数の要素 `e` は
 /// `MutArray e` の型引数である。
-fn var_operations(
-    hir: &HirProgram,
-    types: &TypeStore,
-    var: VarType,
-    structs: &StructTypes,
-) -> Vec<OperationInfo> {
-    let slot = |ty| {
-        (
-            boxed_repr(types, ty, hir),
-            structs.declared_mark(hir, types, ty),
-        )
-    };
+fn var_operations(hir: &HirProgram, types: &TypeStore, var: VarType) -> Vec<OperationInfo> {
+    let slot = |ty| (boxed_repr(types, ty, hir), mark(types, ty));
     let state = slot(var.ty);
     let element = || match types.kind(var.ty) {
         TypeKind::Con { args, .. } => slot(args[0]),

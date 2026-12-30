@@ -68,18 +68,18 @@ fn split_named(program: &mut Program, name: &str, annotations: &Annotations) {
 
 #[test]
 fn helpers_have_their_final_form() {
-    // `prompt$` は `resume$` と `rewind$` を参照するので、まとめて作られる。`mask$` は1つである
+    // `prompt$`と`resume$`は互いを参照するので、まとめて作られる。`mask$`は1つである
     let mut program = program(
         "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
     );
     let mut helpers = Helpers::default();
     let id = helpers.id(&mut program);
-    let prompt = helpers.prompt(&mut program);
+    let prompt = helpers.prompt(&mut program, false);
     let state = helpers.mask(&mut program);
     assert_eq!(helpers.id(&mut program), id);
-    assert_eq!(helpers.prompt(&mut program), prompt);
+    assert_eq!(helpers.prompt(&mut program, false), prompt);
     assert_eq!(helpers.mask(&mut program), state);
-    insta::assert_snapshot!(shown(&program), @r#"
+    insta::assert_snapshot!(shown(&program), @"
     effect State { get(unit) -> tobj }
     entry main
     yields fn id$(x.0: tobj poly) -> tobj poly {
@@ -112,54 +112,46 @@ fn helpers_have_their_final_form() {
       let s.5: int = prim yield_status(ev.0)
       switch s.5 { 0 -> b1, 1 -> b2, 2 -> b3, _ -> b4 }
     b1:
-      let st.6: tobj poly = prim ev_last_state(ev.0)
-      let u.7: unit = drop ev.0
-      let r.8: tobj poly = yields apply ret.1(x.2, st.6)
-      return r.8
+      let u.6: unit = drop ev.0
+      let r.7: tobj poly = yields apply ret.1(x.2, ())
+      return r.7
     b2:
-      let u.9: unit = drop x.2
-      let k.10: tobj poly = prim yield_cont_take()
-      let c.11: tobj poly = prim yield_finish()
-      let st.12: tobj poly = prim ev_last_state(ev.0)
-      let h.13: rev = prim ev_retire(ev.0)
-      let k.14: tobj poly = closure resume$(h.13, ret.1, k.10)
-      let r.15: tobj poly = yields apply c.11(k.14, st.12)
-      return r.15
+      let u.8: unit = drop x.2
+      let k.9: tobj poly = prim yield_cont_take()
+      let c.10: tobj poly = prim yield_finish()
+      let h.11: rev = prim ev_retire(ev.0)
+      let k.12: tobj poly = closure resume$(h.11, ret.1, k.9)
+      let r.13: tobj poly = yields apply c.10(k.12, ())
+      return r.13
     b3:
-      let u.16: unit = drop ret.1
-      let u.17: unit = drop x.2
-      let c.18: tobj poly = prim yield_finish()
-      let st.19: tobj poly = prim ev_last_state(ev.0)
-      let u.20: unit = drop ev.0
-      let r.21: tobj poly = yields apply c.18(st.19)
-      return r.21
+      let u.14: unit = drop ret.1
+      let u.15: unit = drop x.2
+      let c.16: tobj poly = prim yield_finish()
+      let u.17: unit = drop ev.0
+      let r.18: tobj poly = yields apply c.16(())
+      return r.18
     b4:
-      let u.22: unit = drop x.2
-      let st.23: tobj poly = prim ev_last_state(ev.0)
-      let k.24: tobj poly = prim yield_cont_take()
-      let h.25: rev = prim ev_retire(ev.0)
-      let k.26: tobj poly = closure rewind$(h.25, ret.1, st.23, k.24)
-      let u.27: unit = prim yield_cont_set(k.26)
-      let d.28: obj poly = prim dummy()
-      return d.28
+      let u.19: unit = drop x.2
+      let k.20: tobj poly = prim yield_cont_take()
+      let h.21: rev = prim ev_retire(ev.0)
+      let k.22: tobj poly = closure resume$(h.21, ret.1, k.20)
+      let u.23: unit = prim yield_cont_set(k.22)
+      let d.24: obj poly = prim dummy()
+      return d.24
     }
-    yields fn resume$(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
-      let e.5: ev lin = prim ev_renew(h.0, s.4)
-      let w.6: evv = prim evv_get()
-      let w.7: evv = prim evv_enter(w.6, e.5)
-      let u.8: unit = prim evv_set(w.7)
-      let x.9: tobj poly = yields apply k.2(v.3) prompt e.5
-      let r.10: tobj poly = call prompt$(e.5, ret.1, x.9)
-      return r.10
+    yields fn resume$(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly) -> tobj poly {
+      let e.4: ev lin = prim ev_renew(h.0, ())
+      let w.5: evv = prim evv_get()
+      let w.6: evv = prim evv_enter(w.5, e.4)
+      let u.7: unit = prim evv_set(w.6)
+      let x.8: tobj poly = yields apply k.2(v.3) prompt e.4
+      let r.9: tobj poly = call prompt$(e.4, ret.1, x.8)
+      return r.9
     }
-    yields fn rewind$(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
-      let r.5: tobj poly = call resume$(h.0, ret.1, k.3, v.4, s.2)
-      return r.5
-    }
-    "#);
+    ");
 }
 
-/// `prompt$`、`resume$`、`rewind$`のうち最初に求めたものが、3つの関数の番号とソースの表の並びを決める。テキストは
+/// `prompt$state`、`resume$state`、`rewind$state`のうち最初に求めたものが、3つの関数の番号とソースの表の並びを決める。テキストは
 /// 関数を名前の順に書くので、番号の順は別に確かめる。テキストはどれから求めても同じになる。
 fn assert_trio(first: Trio, order: [&str; 3]) {
     let mut program = program(
@@ -185,7 +177,7 @@ fn assert_trio(first: Trio, order: [&str; 3]) {
         fn main() -> unit {
           return ()
         }
-        yields fn prompt$(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
+        yields fn prompt$state(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
           let w.3: evv = prim ev_take_evv(ev.0)
           let u.4: unit = prim evv_set(w.3)
           let s.5: int = prim yield_status(ev.0)
@@ -201,7 +193,7 @@ fn assert_trio(first: Trio, order: [&str; 3]) {
           let c.11: tobj poly = prim yield_finish()
           let st.12: tobj poly = prim ev_last_state(ev.0)
           let h.13: rev = prim ev_retire(ev.0)
-          let k.14: tobj poly = closure resume$(h.13, ret.1, k.10)
+          let k.14: tobj poly = closure resume$state(h.13, ret.1, k.10)
           let r.15: tobj poly = yields apply c.11(k.14, st.12)
           return r.15
         b3:
@@ -217,22 +209,22 @@ fn assert_trio(first: Trio, order: [&str; 3]) {
           let st.23: tobj poly = prim ev_last_state(ev.0)
           let k.24: tobj poly = prim yield_cont_take()
           let h.25: rev = prim ev_retire(ev.0)
-          let k.26: tobj poly = closure rewind$(h.25, ret.1, st.23, k.24)
+          let k.26: tobj poly = closure rewind$state(h.25, ret.1, st.23, k.24)
           let u.27: unit = prim yield_cont_set(k.26)
           let d.28: obj poly = prim dummy()
           return d.28
         }
-        yields fn resume$(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
+        yields fn resume$state(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
           let e.5: ev lin = prim ev_renew(h.0, s.4)
           let w.6: evv = prim evv_get()
           let w.7: evv = prim evv_enter(w.6, e.5)
           let u.8: unit = prim evv_set(w.7)
           let x.9: tobj poly = yields apply k.2(v.3) prompt e.5
-          let r.10: tobj poly = call prompt$(e.5, ret.1, x.9)
+          let r.10: tobj poly = call prompt$state(e.5, ret.1, x.9)
           return r.10
         }
-        yields fn rewind$(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
-          let r.5: tobj poly = call resume$(h.0, ret.1, k.3, v.4, s.2)
+        yields fn rewind$state(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
+          let r.5: tobj poly = call resume$state(h.0, ret.1, k.3, v.4, s.2)
           return r.5
         }
         ");
@@ -241,17 +233,26 @@ fn assert_trio(first: Trio, order: [&str; 3]) {
 
 #[test]
 fn prompt_requested_first_numbers_the_trio_as_prompt_resume_rewind() {
-    assert_trio(Trio::Prompt, ["prompt$", "resume$", "rewind$"]);
+    assert_trio(
+        Trio::Prompt,
+        ["prompt$state", "resume$state", "rewind$state"],
+    );
 }
 
 #[test]
 fn resume_requested_first_numbers_the_trio_as_resume_prompt_rewind() {
-    assert_trio(Trio::Resume, ["resume$", "prompt$", "rewind$"]);
+    assert_trio(
+        Trio::Resume,
+        ["resume$state", "prompt$state", "rewind$state"],
+    );
 }
 
 #[test]
 fn rewind_requested_first_numbers_the_trio_as_rewind_resume_prompt() {
-    assert_trio(Trio::Rewind, ["rewind$", "resume$", "prompt$"]);
+    assert_trio(
+        Trio::Rewind,
+        ["rewind$state", "resume$state", "prompt$state"],
+    );
 }
 
 /// 補助の関数の名前もコードも`mask`によらない。項目や番号が入ると、同じ名前の関数のコードがプログラムのほかの部分で変わる
@@ -513,7 +514,7 @@ fn prompt_drops_x_on_its_yield_paths_and_ret_on_abort() {
     let mut program = program(
         "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
     );
-    Helpers::default().prompt(&mut program);
+    Helpers::default().prompt(&mut program, false);
     let shown = write(&erase_origins(&program));
     assert_eq!(
         drops(&block_lines(&shown, "prompt$", "b1")),
@@ -543,13 +544,13 @@ fn prompt_drops_x_on_its_yield_paths_and_ret_on_abort() {
 
 #[test]
 fn prompt_calls_nothing_before_yield_finish() {
-    // ネイティブのコードは呼び出しの後で`abort`のバイトだけを確かめるので、yieldと中断の道では、`prompt$`は
-    // `yield_finish`がyieldの状態を消すまで、呼び出しもexternの行も`yield_to`も`yield_abort`も走らせない。着地から
-    // `prompt$`の呼び出しまでの呼ぶ側と同じ規則である (docs/spec/core-ir.mdの「handle と `prompt$`」)
+    // ネイティブのコードの呼び出しの後の確かめは、その呼び出しが始めたyieldや中断かを見分けないので、yieldと中断の
+    // 道では、`prompt$`は`yield_finish`がyieldの状態を消すまで、呼び出しもexternの行も`yield_to`も`yield_abort`も
+    // 走らせない。着地から`prompt$`の呼び出しまでの呼ぶ側と同じ規則である (docs/spec/core-ir.mdの「handle と `prompt$`」)
     let mut program = program(
         "effect State { get(unit) -> tobj }\nentry main\nfn main() -> unit {\n  return ()\n}\n",
     );
-    Helpers::default().prompt(&mut program);
+    Helpers::default().prompt(&mut program, false);
     let prompt = program
         .functions
         .iter()
@@ -636,9 +637,9 @@ fn g(x.0: tobj) -> tobj {
   return x.0
 }
 yields fn main() -> tobj {
-  let r.0: tobj = handle Ask((), &body) { ask: &ask } return &ret
-  let r.1: tobj = handle Log((), &body) { log: &log } return &ret
-  let r.2: tobj = handle Fail((), &body) { fail: &fail } return &ret
+  let r.0: tobj = handle Ask(&body) { ask: &ask } return &ret
+  let r.1: tobj = handle Log(&body) { log: &log } return &ret
+  let r.2: tobj = handle Fail(&body) { fail: &fail } return &ret
   let r.3: tobj = mask #0 call body(())
   let r.4: tobj = call g(r.3)
   let p.5: obj = par (,) #0(r.3, r.4)
@@ -652,11 +653,11 @@ yields fn body(u.0: unit) -> tobj {
 }
 fn ask(x.0: tobj, k.1: tobj, s.2: unit) -> tobj {
   let t.3: tobj = call g(x.0)
-  let t.4: tobj = resume k.1(t.3, s.2)
+  let t.4: tobj = yields apply k.1(t.3, s.2)
   return t.4
 }
 yields fn log(x.0: tobj, k.1: tobj, s.2: unit) -> tobj {
-  let t.3: tobj = resume k.1(x.0, s.2)
+  let t.3: tobj = yields apply k.1(x.0, s.2)
   let t.4: tobj = call g(t.3)
   return t.4
 }

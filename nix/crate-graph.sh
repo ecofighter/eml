@@ -16,6 +16,7 @@ eml_clink: eml_cabi eml_extern
 eml_core_ir: eml_diagnostics eml_extern eml_hir eml_lir eml_types
 eml_diagnostics:
 eml_extern:
+eml_fuzz: eml_cli eml_core_ir eml_heap eml_lir eml_sched eml_test_support
 eml_gui:
 eml_heap:
 eml_hir: eml_diagnostics eml_extern eml_syntax

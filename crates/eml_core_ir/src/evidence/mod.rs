@@ -1,6 +1,6 @@
-//! EP (evidence passing) のパス (docs/spec/core-ir.md の「evidence passing」)。
-//! 型は読まず、関数の `yields` と `clause` の印、`apply` の印、操作の表、Core IR の形と生存解析だけを読む。補助の
-//! 関数は `helpers.rs`、handle、`perform`、`resume`、`mask` の変換は `handlers.rs`、yield の地点での分け方は
+//! EP (evidence passing) のパス (docs/spec/core-ir.mdの「evidence passing」)。
+//! 型は読まず、関数の`yields`と`clause`の印、`apply`の印、操作の表、Core IRの形と生存解析だけを読む。補助の
+//! 関数は`helpers.rs`、handle、`perform`、`mask`の変換は`handlers.rs`、yieldの地点での分け方は
 //! `split.rs`にある。
 
 mod handlers;
@@ -11,15 +11,16 @@ mod tests;
 
 use crate::{Call, CoreFn, Program, Rhs, TermKind};
 use eml_lir::{
-    Atom, BlockId, Case, CasePattern, EP_COMPOSE, EP_ID, EP_MASK, EP_PROMPT, EP_RESUME, EP_REWIND,
-    FloatBits, FnIdx, Mark, Prim, Repr, SourceId, VarId, VarInfo,
+    Atom, BlockId, Case, CasePattern, EP_COMPOSE, EP_ID, EP_MASK, EP_PROMPT, EP_PROMPT_STATE,
+    EP_RESUME, EP_RESUME_STATE, EP_REWIND_STATE, FloatBits, FnIdx, Mark, Prim, Repr, SourceId,
+    VarId, VarInfo,
 };
 
 use split::split;
 
-/// 節ごとに in-place のエントリを作り、handle、`perform`、`resume`、`mask` を基本操作と呼び出しに替えてから、`yields` の
-/// 関数のうち `clause` の印のないものを、yield の地点で継続の関数に分ける
-/// (docs/spec/core-ir.md の「evidence passing」)。
+/// 節ごとにin-placeのエントリを作り、handle、`perform`、`mask`を基本操作と呼び出しに替えてから、`yields`の
+/// 関数のうち`clause`の印のないものを、yieldの地点で継続の関数に分ける
+/// (docs/spec/core-ir.mdの「evidence passing」)。
 pub fn evidence(program: &mut Program) {
     // 作った関数を書き換えないように、作る前の関数の数で対象を限る。EP が作る関数は、作るときに最終の形にする
     let count = program.functions.len();
@@ -41,12 +42,14 @@ pub fn evidence(program: &mut Program) {
 pub(crate) struct Helpers {
     id: Option<FnIdx>,
     compose: Option<FnIdx>,
-    /// `Trio`の順に並ぶ。3つは互いを参照するので、まとめて作る。
+    /// 状態つきのhandlerの、`Trio`の順に並ぶ3つ。互いを参照するので、まとめて作る。
     trio: Option<[FnIdx; 3]>,
+    /// 状態のないhandlerの`prompt$`と`resume$`。互いを参照するので、まとめて作る。
+    pair: Option<[FnIdx; 2]>,
     mask: Option<FnIdx>,
 }
 
-/// 互いを参照する`prompt$`、`resume$`、`rewind$`のどれか。
+/// 互いを参照する`prompt$state`、`resume$state`、`rewind$state`のどれか。
 #[derive(Clone, Copy)]
 pub(crate) enum Trio {
     Prompt,
@@ -57,9 +60,9 @@ pub(crate) enum Trio {
 impl Trio {
     fn name(self) -> &'static str {
         match self {
-            Trio::Prompt => EP_PROMPT,
-            Trio::Resume => EP_RESUME,
-            Trio::Rewind => EP_REWIND,
+            Trio::Prompt => EP_PROMPT_STATE,
+            Trio::Resume => EP_RESUME_STATE,
+            Trio::Rewind => EP_REWIND_STATE,
         }
     }
 }
@@ -81,8 +84,24 @@ impl Helpers {
         })
     }
 
-    pub(crate) fn prompt(&mut self, program: &mut Program) -> FnIdx {
-        self.trio(program, Trio::Prompt)
+    /// handleの結果を受ける関数。`k`は節から見えるとおりの関数の値なので、状態つきかどうかで分ける
+    /// (docs/spec/core-ir.mdの「EP が作る補助の関数」)。
+    pub(crate) fn prompt(&mut self, program: &mut Program, stateful: bool) -> FnIdx {
+        if stateful {
+            self.trio(program, Trio::Prompt)
+        } else {
+            self.pair(program)[0]
+        }
+    }
+
+    pub(crate) fn pair(&mut self, program: &mut Program) -> [FnIdx; 2] {
+        *self.pair.get_or_insert_with(|| {
+            let (prompt, prompt_root) = reserve_helper(program, EP_PROMPT);
+            let (resume, resume_root) = reserve_helper(program, EP_RESUME);
+            fill(program, prompt, helpers::prompt(resume, None, prompt_root));
+            fill(program, resume, helpers::resume(prompt, false, resume_root));
+            [prompt, resume]
+        })
     }
 
     /// 3つの番号を取ってから中身を作り、`first`の関数を返す。
@@ -108,9 +127,9 @@ impl Helpers {
         fill(
             program,
             prompt,
-            helpers::prompt(resume, rewind, prompt_root),
+            helpers::prompt(resume, Some(rewind), prompt_root),
         );
-        fill(program, resume, helpers::resume(prompt, resume_root));
+        fill(program, resume, helpers::resume(prompt, true, resume_root));
         fill(program, rewind, helpers::rewind(resume, rewind_root));
         let trio = [prompt, resume, rewind];
         self.trio = Some(trio);

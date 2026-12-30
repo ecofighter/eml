@@ -729,9 +729,9 @@ fn wrapper_headers(text: &str, base: &str) -> Vec<String> {
 
 const APPLY_TO: &str = "apply_to : (a -> <e> b) -> a -> <e> b\napply_to f x = f x\n\n";
 
-/// `$con$`、`$op$`、`$cont$` は型ごとの instance で、名前に型引数を書き、引数と結果を具体化した型の Repr で持つ。値として
-/// 生まれるので `split` は捕まえた値の数 (0) で、一様な位置にそろえるのは box の挿入である
-/// (docs/spec/lir.md の「関数の ABI」)。
+/// `$con$`と`$op$`は型ごとのinstanceで、名前に型引数を書き、引数と結果を具体化した型のReprで持つ。値として
+/// 生まれるので`split`は捕まえた値の数 (0) で、一様な位置にそろえるのはboxの挿入である
+/// (docs/spec/lir.mdの「関数の ABI」)。
 #[test]
 fn wrappers_are_per_type_instances() {
     let text = format!(
@@ -772,23 +772,6 @@ fn extern_wrappers_take_the_types_of_their_instance() {
         [
             "internal uniform from 0 fn \"describe@[Int]$extern0\"(p.0: int) -> obj {",
             "internal uniform from 0 fn \"describe@[Float]$extern0\"(p.0: float) -> obj {",
-        ]
-    );
-}
-
-#[test]
-fn continuation_wrappers_are_per_type_instances() {
-    let text = "effect Ask where\n  ask : Unit -> Float\n\ntwice : (Float -> <e> Int) -> <e> Int\ntwice f = f 1.5\n\nlater : (Float -> Int -> <e> Int) -> <e> Int\nlater f = f 2.5 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let n =\n    handle (if ask () > 0.0 then 1 else 0) with\n      | ctl ask () k -> twice k\n  let m =\n    handle (if ask () > 0.0 then 1 else 0) from 0 with\n      | ctl ask () k st -> later k\n      | return x _ -> x\n  println (show (n + m))";
-    assert_eq!(
-        wrapper_headers(text, "$cont$"),
-        [
-            "internal yields uniform from 0 fn \"$cont$@[Float, Int]\"(k.0: tobj poly, v.1: float) -> int {"
-        ]
-    );
-    assert_eq!(
-        wrapper_headers(text, "$cont$state"),
-        [
-            "internal yields uniform from 0 fn \"$cont$state@[Float, Int, Int]\"(k.0: tobj poly, v.1: float, s.2: int) -> int {"
         ]
     );
 }

@@ -359,8 +359,8 @@ fn in_span(b: &mut FunctionBuilder, rc: Value, bias: u32, span: u32) -> Value {
 }
 
 /// `ctx`の`yielding.target`の語。yieldも中断もしていない間は`UNIT`である。読むのは、インラインの`yielding`と
-/// `yield_status`と、最後でない部分から戻るyieldを見つける`eml$apply$m`の`n < m`の腕の見張りと、着地の印を持つ
-/// 地点の冷たいブロックである (docs/spec/native.mdの「エフェクト」「関数の値」「巻き戻しの地点」)。
+/// `yield_status`、yieldが戻るはずのない呼び出しの後の確かめ (`Quiet`の地点と、`apply`の最後でない区切りの後)、着地の
+/// 印を持つ地点の冷たいブロックである (docs/spec/native.mdの「エフェクト」「関数の値」「巻き戻しの地点」)。
 pub fn yield_target(b: &mut FunctionBuilder, ctx: Value) -> Value {
     b.ins().load(
         types::I64,
@@ -371,7 +371,8 @@ pub fn yield_target(b: &mut FunctionBuilder, ctx: Value) -> Value {
 }
 
 /// `ctx`のyieldの状態の`abort`のバイト。中断の途中の間だけ0でなく、yieldはそれを立てない。読むのは、呼び出しの後の
-/// 巻き戻しの確かめとインラインの`yield_status`である (docs/spec/native.mdの「巻き戻しの地点」「エフェクト」)。
+/// 巻き戻しの確かめ、置き違えたyieldを中断と分ける所、インラインの`yield_status`である (docs/spec/native.mdの
+/// 「巻き戻しの地点」「エフェクト」)。
 pub fn yield_abort(b: &mut FunctionBuilder, ctx: Value) -> Value {
     b.ins().load(
         types::I8,

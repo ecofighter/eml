@@ -3,14 +3,14 @@
 //!
 //! - 状態を渡す形 (`passing`): どの操作も再開し、どの節もすぐに再開するhandlerの形。経路は、末尾かどうかによらず
 //!   Hに触れる (`touch`) `yields`の関数の直接の呼び出しでたどる。複製は状態を変数で持ち回り、`perform`には節の
-//!   本体を展開して、その`resume`を`perform`の後ろのブロックへのジャンプにする。`return`の節はhandleの地点で
+//!   本体を展開して、その末尾の再開を`perform`の後ろのブロックへのジャンプにする。`return`の節はhandleの地点で
 //!   呼ぶ
 //! - 末尾の経路の形: それ以外のhandlerの形。経路は末尾の呼び出しだけでたどる。複製の中の`perform`は、すぐに
-//!   再開する節なら節の本体をその場に展開した形にする。それ以外の節なら、節の写し`<g>{k}`をその地点の継続の関数に
+//!   再開する節なら節の本体をその場に展開した形にする。それ以外の節なら、節の関数をその地点の継続の関数に
 //!   ついて複製したものを末尾で呼ぶ形にし、`never`の操作なら、後ろを捨てて節の関数を末尾で呼ぶ形にする
 //!
 //! どちらの形でも、大きい節の本体は`perform`ごとに写さず、どの地点からも1つの関数を呼ぶ(`copyable`)。状態を渡す形では
-//! `resume`を`return`に替えた`<g>{r}`を、末尾の経路の形では継続の閉包を受ける`<g>{k}`を呼ぶ。
+//! 再開を`return`に替えた`<g>{r}`を、末尾の経路の形では継続の閉包を`k`に渡して節の関数そのものを呼ぶ。
 //!
 //! 入れ子のhandlerは内側から特殊化する。関数の依存の強連結成分を、依る先の成分から順に1度ずつ扱い、どのhandleも
 //! 1度だけ決める(`handlers`)。複製と継続の関数は、もう書き換わらないコードから作る。そのコードは名前ごとに決まって
@@ -31,14 +31,14 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::blocks;
-use super::known::{Callee, KnownClosure, Wrapper, known_closures, wrapper};
+use super::known::{Callee, KnownClosure, known_closures, wrapper};
 use super::specialize::limited;
 use super::yields;
 use crate::bound::{listable, small};
 use crate::evidence::captured_mark;
 use crate::liveness::{join_live, live_before_term, step_back};
 use crate::scc::components;
-use crate::tail::tail_position_call;
+use crate::tail::{resumes_at_every_return, tail_position_call};
 use crate::{Call, CoreFn, Program, Rhs, Stmt, StmtKind, Term, TermKind};
 use eml_extern::CFunction;
 use eml_lir::{Atom, BlockId, FnIdx, Mark, OperationInfo, Repr, VarId, VarInfo, push_var};
@@ -63,47 +63,16 @@ enum ClauseUse {
     /// すぐに再開する節で、どの地点からも1つの関数`<g>{r}`を呼ぶ。状態を渡す形だけが使う。値は、`perform`の結果の
     /// Reprと印である。
     Called(Repr, Mark),
-    /// 地点から後ろの継続の関数を`k`に渡し、節の写しを末尾で呼ぶ。末尾の経路の形だけが使う。写しが地点ごとの
-    /// `<g>{k}{…}`か、どの地点も分け合う`<g>{k}`かは、g自身のhandleを決めた後のgで決める(`Copies::shared`)。値は、
-    /// そのときに使う、経路にある`perform`の数である。`never`の操作の節は`k`を受けないので、写さずに節の関数gその
-    /// ものを末尾で呼ぶ。
+    /// 地点から後ろの継続の関数を`k`に渡し、節の関数を末尾で呼ぶ。末尾の経路の形だけが使う。地点ごとの複製
+    /// `<g>{…}`を呼ぶか、どの地点もg自身を呼ぶかは、g自身のhandleを決めた後のgで決める(`Copies::copied`)。値は、
+    /// そのときに使う、経路にある`perform`の数である。`never`の操作の節もg自身を末尾で呼ぶ。
     Continued { performs: usize },
 }
 
-/// 再開する操作の節`clause`がすぐに再開するか。本体に`handle`がなく、`k`の使いが、末尾の位置の`mask`のない
-/// `resume k(v, s)`だけで、どの`return`もその結果を返す節である。
-fn resumes_at_once(clause: &CoreFn, c_functions: &[CFunction]) -> bool {
-    if handles(clause) {
-        return false;
-    }
-    let params = clause.params();
-    let k = params[params.len() - 2];
-    let mut returns = 0;
-    for block in &clause.blocks {
-        if let TermKind::Return(_) = block.term.kind {
-            let resumed = tail_position_call(block, c_functions).is_some_and(|(at, call)| {
-                matches!(call, Call::Resume { k: Atom::Var(var), .. } if *var == k)
-                    && matches!(&block.stmts[at].kind, StmtKind::Let {
-                        var: _,
-                        rhs: Rhs::Call { call: _, mask },
-                    } if mask.is_none())
-            });
-            if !resumed {
-                return false;
-            }
-            returns += 1;
-        }
-    }
-    let mut uses = 0;
-    let mut count = |atom: Atom| uses += usize::from(atom == Atom::Var(k));
-    for block in &clause.blocks {
-        block
-            .stmts
-            .iter()
-            .for_each(|stmt| stmt.kind.for_each_atom(&mut count));
-        block.term.kind.for_each_atom(&mut count);
-    }
-    uses == returns
+/// 再開する操作の節`clause`がすぐに再開するか。本体に`handle`がなく、どの`return`も`k`の末尾の再開の結果を返し、`k`を
+/// ほかで使わない節である。
+fn resumes_at_once(clause: &CoreFn, stateful: bool, c_functions: &[CFunction]) -> bool {
+    !handles(clause) && resumes_at_every_return(clause, stateful, c_functions)
 }
 
 /// 経路にある`performs`個の`perform`の地点が、それぞれ節の本体を持ってよいか。地点が多くとも1つなら、写してもコードは
@@ -148,54 +117,11 @@ enum Form {
     Passing,
 }
 
-/// 再開する操作の、それ以外の節の `k` の出現が、`resume k(..)` の呼ばれる値、`k` を包む `$cont$` か `$cont$state` の
-/// 捕獲 (`stateful` と合う方)、`drop k` だけか。この3つは、`k` を継続の関数の閉包に替えた写し (`piece::clause_with_k`)
-/// でもそのまま書ける。生の継続を入れ子の関数が捕獲する形は、その関数の `resume` も書き換えることになるので扱わない。
-fn keeps_k(program: &Program, clause: &CoreFn, stateful: bool) -> bool {
-    let params = clause.params();
-    let k = Atom::Var(params[params.len() - 2]);
-    let mut uses = 0;
-    let mut fitting = 0;
-    for block in &clause.blocks {
-        for stmt in &block.stmts {
-            stmt.kind
-                .for_each_atom(|atom| uses += usize::from(atom == k));
-            let StmtKind::Let { var: _, rhs } = &stmt.kind else {
-                continue;
-            };
-            fitting += usize::from(match rhs {
-                Rhs::Call {
-                    call: Call::Resume { k: callee, .. },
-                    mask: _,
-                } => *callee == k,
-                Rhs::MakeClosure(function, captures) => {
-                    captures[..] == [k] && resumes(program, *function) == Some(stateful)
-                }
-                Rhs::Drop(atom) => *atom == k,
-                _ => false,
-            });
-        }
-        block
-            .term
-            .kind
-            .for_each_atom(|atom| uses += usize::from(atom == k));
-    }
-    uses == fitting
-}
-
-/// `function` が生の継続を包む関数 (`$cont$` か `$cont$state`) なら、状態つきの方か。
-fn resumes(program: &Program, function: FnIdx) -> Option<bool> {
-    match wrapper(program.function(function)) {
-        Some(Wrapper::Resume { stateful }) => Some(stateful),
-        _ => None,
-    }
-}
-
-/// 特殊化する handle。節と `return` の節の捕獲は、handle を含む関数の値である。
+/// 特殊化するhandle。節と`return`の節の捕獲は、handleを含む関数の値である。
 struct Handler {
     site: Site,
     effect: u32,
-    init: Atom,
+    init: Option<Atom>,
     body: KnownFn,
     /// 操作の順の節と、最後に `return` の節。
     clauses: Vec<KnownFn>,
@@ -209,10 +135,8 @@ struct Handler {
 }
 
 impl Handler {
-    /// 状態のない handler の `init` は `()` である (docs/spec/core-ir.md)。`from ()` の状態つきの handler も、状態の
-    /// ない handler と同じに扱う。状態の値が `()` なので、渡しても省いても同じである。
     fn stateful(&self) -> bool {
-        self.init != Atom::Unit
+        self.init.is_some()
     }
 }
 
@@ -357,24 +281,24 @@ pub(crate) fn handlers(program: &mut Program, translated: &mut Vec<bool>) -> Vec
 struct Table {
     /// 経路の関数と `return` の節の関数ごとの複製 `f{H}`。
     copies: FxHashMap<(FnIdx, FnIdx), FnIdx>,
-    /// 節の関数ごとの、`k`を閉包で受ける写し`<g>{k}`。地点ごとに写す節では`None`である(`Copies::shared`)。
-    clause_copies: FxHashMap<FnIdx, Option<FnIdx>>,
-    /// 節の関数ごとの、`resume`を`return`に替えた関数`<g>{r}`。
+    /// 節の関数ごとの、本体を地点ごとに写すか(`Copies::copied`)。
+    copied: FxHashMap<FnIdx, bool>,
+    /// 節の関数ごとの、末尾の再開を`return`に替えた関数`<g>{r}`。
     clause_functions: FxHashMap<FnIdx, FnIdx>,
-    /// その成分で作った関数ごとの、もとの関数。番号を取った順に並ぶ。`f{H}`、`$hN`、`$hjJ`はfから、`<g>{k}`と
+    /// その成分で作った関数ごとの、もとの関数。番号を取った順に並ぶ。`f{H}`、`$hN`、`$hjJ`はfから、`<g>{…}`と
     /// `<g>{r}`はgから作る。
     sources: Vec<FnIdx>,
     /// 状態を渡す形の複製ごとの、返す値の並び。外側のhandlerの複製の並びは、内側の複製の並びから決まる。
     returns: FxHashMap<FnIdx, Returned>,
-    /// 末尾の経路の形の複製ごとの一族。複製 `f{H}` と、それを作るときに作った継続の関数 `f{H}$hN`、合流のブロックの
-    /// 関数 `f{H}$hjJ`、節の写しの複製 `<g>{k}{…}` である。どれも `f{H}` の名前で決まるので、一族も名前で決まる。
-    /// `k` として渡す継続の関数の値の参照は、この一族の中にしか生まれない (`direct::type_direct_only`)。
+    /// 末尾の経路の形の複製ごとの一族。複製`f{H}`と、それを作るときに作った継続の関数`f{H}$hN`、合流のブロックの
+    /// 関数`f{H}$hjJ`、節の関数の複製`<g>{…}`である。どれも`f{H}`の名前で決まるので、一族も名前で決まる。
+    /// `k`として渡す継続の関数の値の参照は、この一族の中にしか生まれない (`direct::type_direct_only`)。
     families: Vec<Vec<FnIdx>>,
 }
 
 /// 成分`members`(番号の順)のhandleを決め、特殊化してよいものを特殊化する。返すのは特殊化したhandleである。判断は
 /// どれも、書き換える前のコードと、`settle`が落ち着かせた印とHに触れるかで行う。複製と継続の関数は番号を先に取り、
-/// handleを含む関数を書き換えてから組む。節gがそのhandlerと同じ成分にあっても、写し`<g>{k}`を、g自身のhandleを
+/// handleを含む関数を書き換えてから組む。節gがそのhandlerと同じ成分にあっても、複製`<g>{…}`を、g自身のhandleを
 /// 決めた後のgから作るためである(docs/spec/core-ir.mdの「入れ子の handler」)。
 fn step(
     program: &mut Program,
@@ -495,6 +419,11 @@ fn step(
         let owner = group[0].site.owner;
         replace_sites(&mut program.functions[owner.0 as usize], group);
     }
+    // 節の値の参照はhandleの`closure`だけだったので、これより後は直接呼ばれるだけである。型どおりのABIにする
+    // (docs/spec/core-ir.mdの「handler の複製」)
+    for clause in handlers.iter().flat_map(|handler| &handler.clauses) {
+        program.functions[clause.function.0 as usize].split = None;
+    }
     let mut copies = Copies {
         program,
         table,
@@ -584,9 +513,7 @@ fn site_stmts(
     let call = |function, args| Rhs::call(Call::Direct(function, args));
     if handler.form == Form::Tail {
         args.extend(handler.clauses.iter().flat_map(|clause| &clause.captures));
-        if handler.stateful() {
-            args.push(handler.init);
-        }
+        args.extend(handler.init);
         return vec![StmtKind::Let {
             var: x,
             rhs: call(copy, args),
@@ -594,9 +521,7 @@ fn site_stmts(
     }
     args.extend(operations.iter().flat_map(|clause| &clause.captures));
     let stateful = handler.stateful();
-    if stateful {
-        args.push(handler.init);
-    }
+    args.extend(handler.init);
     let base = passing::returned(table, handler.body.function, program, None);
     let state = stateful.then(|| passing::state_info(program.function(ret.function)));
     let body = program.function(handler.body.function);
@@ -758,7 +683,7 @@ fn eligible(
     if ret_fn.params().len() != ret.captures.len() + 2 {
         return None;
     }
-    let stateful = *init != Atom::Unit;
+    let stateful = init.is_some();
     let state = &ret_fn.vars[ret_fn.params()[ret_fn.params().len() - 1].0 as usize];
     let mut form = Form::Passing;
     for (clause, operation) in operations.iter().zip(&info.operations) {
@@ -777,7 +702,7 @@ fn eligible(
         }
         // すぐに再開する節だけのhandlerは、経路がすべて末尾の呼び出しでも状態を渡す形にする。1つのhandlerに2つの
         // 形を持たないためである
-        if !operation.resumable || !resumes_at_once(function, &program.c_functions) {
+        if !operation.resumable || !resumes_at_once(function, stateful, &program.c_functions) {
             form = Form::Tail;
         }
     }
@@ -868,7 +793,8 @@ fn clause_use(
     state: Option<&VarInfo>,
 ) -> Option<ClauseUse> {
     let function = program.function(clause.function);
-    let at_once = operation.resumable && resumes_at_once(function, &program.c_functions);
+    let stateful = state.is_some();
+    let at_once = operation.resumable && resumes_at_once(function, stateful, &program.c_functions);
     let use_ = if at_once && copyable(function, performs.len()) {
         ClauseUse::Inlined
     } else if form == Form::Passing {
@@ -893,9 +819,7 @@ fn clause_use(
         ClauseUse::Inlined => true,
         // 節の結果は、そのまま複製の結果になる
         ClauseUse::Continued { .. } => {
-            function.ret == ret.ret
-                && Mark::passes_to(function.ret_mark, ret.ret_mark)
-                && (!operation.resumable || keeps_k(program, function, state.is_some()))
+            function.ret == ret.ret && Mark::passes_to(function.ret_mark, ret.ret_mark)
         }
     };
     (fits && performs_fit(function, clause, operation, performs, use_)).then_some(use_)
@@ -946,7 +870,7 @@ fn path(
                     return None;
                 }
                 match call {
-                    Call::Handle { .. } | Call::Resume { .. } | Call::Clause { .. } => return None,
+                    Call::Handle { .. } | Call::Clause { .. } => return None,
                     Call::Apply { yields: true, .. } => return None,
                     Call::Direct(target, _)
                         if touching.map_or(program.function(*target).yields, |touching| {
@@ -977,7 +901,8 @@ fn path(
 /// `perform`の引数が、節の引数と同じReprで、印も受け渡せる。節の本体は引数を置き換えて展開するので、Reprが違うと、boxの
 /// 挿入が直す呼び出しの境目がないまま、違うReprの値を使うことになるためである。展開する節では、引数の印が節の引数の印を
 /// 超えないことも求める。`unr`の引数の所に`poly`の値を置くと、展開した本体がその値を何度も使い、`unr`でない値を写す
-/// ことになるためである(docs/spec/lir.mdの「Kind の印の検査」のV1)。ほかの節は呼び出しで引数を渡すので、印は
+/// ことになるためである(docs/spec/lir.mdの「Kind の印の検査」のV1)。節の引数を分解して得るどの変数の印よりも小さくない
+/// ことも求める(`blocks::taken_marks`)。ほかの節は呼び出しで引数を渡すので、印は
 /// 受け渡せれば足りる。
 fn performs_fit(
     function: &CoreFn,
@@ -987,16 +912,21 @@ fn performs_fit(
     use_: ClauseUse,
 ) -> bool {
     let params = &function.params()[clause.captures.len()..];
+    let taken = (use_ == ClauseUse::Inlined).then(|| blocks::taken_marks(function));
     performs.iter().all(|perform| {
         perform.args.len() + usize::from(operation.resumable) + 1 == params.len()
             && perform.args.iter().zip(params).all(|(&arg, &param)| {
                 let info = &function.vars[param.0 as usize];
                 arg.fits(&perform.function.vars, info.repr)
-                    && match arg {
-                        Atom::Var(var) if use_ == ClauseUse::Inlined => {
-                            info.mark.at_least(perform.function.mark(var))
+                    && match (arg, &taken) {
+                        (Atom::Var(var), Some(taken)) => blocks::replaces(
+                            perform.function.mark(var),
+                            info.mark,
+                            taken[param.0 as usize],
+                        ),
+                        (Atom::Var(var), None) => {
+                            Mark::passes_to(perform.function.mark(var), info.mark)
                         }
-                        Atom::Var(var) => Mark::passes_to(perform.function.mark(var), info.mark),
                         _ => true,
                     }
             })
@@ -1082,57 +1012,43 @@ impl Copies<'_> {
         copy
     }
 
-    /// 節の関数`clause`の、どの地点も分け合う写し`<g>{k}`の番号。本体を地点ごとに写してよい節(`copyable`)では
-    /// `None`である。節の関数はちょうど1つのhandleに属するので、写しの鍵は節の関数だけで、状態つきかどうかも`perform`の
-    /// 数もそれで決まる。答えを節ごとに1度だけ決めるのは、地点ごとに節の大きさを数えると、手間が節の大きさと地点の数の
-    /// 積になるためである。
-    fn shared(&mut self, clause: FnIdx, stateful: bool, performs: usize) -> Option<FnIdx> {
-        if let Some(&copy) = self.table.clause_copies.get(&clause) {
-            return copy;
-        }
-        let program = self.program;
-        let function = program.function(clause);
-        let copy = (!copyable(function, performs)).then(|| {
-            let copy = self.reserve(clause);
-            let name = limited(&function.name, format!("{}{{k}}", function.name));
-            let code = piece::clause_with_k(function, name, stateful, |wrapper| {
-                resumes(program, wrapper).is_some()
-            });
-            self.place(copy, code);
-            copy
-        });
-        self.table.clause_copies.insert(clause, copy);
-        copy
+    /// 節の関数`clause`の本体を地点ごとに写すか(`copyable`)。写さない節は、どの地点もその関数自身を呼ぶ。節の関数は
+    /// ちょうど1つのhandleに属するので、`perform`の数も節の関数で決まる。答えを節ごとに1度だけ決めるのは、地点ごとに
+    /// 節の大きさを数えると、手間が節の大きさと地点の数の積になるためである。
+    fn copied(&mut self, clause: FnIdx, performs: usize) -> bool {
+        let function = self.program.function(clause);
+        *self
+            .table
+            .copied
+            .entry(clause)
+            .or_insert_with(|| copyable(function, performs))
     }
 
-    /// 節の関数`clause`の写し`<g>{k}`を、`k`に渡す継続の関数`continuation`の閉包について開いた複製
-    /// `<g>{k}{<位置>=<継続の関数>/<捕獲の数>}` (`piece::clause_with_continuation`)。`resume k(v, s)`は継続の関数の
-    /// 直接の呼び出しになる。継続の関数は`perform`の地点ごとに1つなので、複製もその地点だけから呼ばれる。名前は既知の
-    /// 閉包の複製と同じ書き方で、写しと継続の関数の名前で決まり、コードもそれだけで決まる。複製するのは、本体を
-    /// 地点ごとに写してよい節(`copyable`)だけである(docs/spec/core-ir.mdの「節の写しの、継続についての複製」)。
+    /// 節の関数`clause`を、`k`に渡す継続の関数`continuation`の閉包について開いた複製`<g>{<位置>=<継続の関数>/<捕獲の数>}`
+    /// (`piece::clause_with_continuation`)。`k`への`apply`は継続の関数の直接の呼び出しになる。継続の関数は`perform`の
+    /// 地点ごとに1つなので、複製もその地点だけから呼ばれる。名前は既知の閉包の複製と同じ書き方で、節と継続の関数の
+    /// 名前で決まり、コードもそれだけで決まる(docs/spec/core-ir.mdの「節の関数の、継続についての複製」)。
     fn continued(
         &mut self,
         clause: FnIdx,
-        stateful: bool,
         continuation: FnIdx,
         callee: &Callee,
         count: usize,
     ) -> FnIdx {
         let program = self.program;
         let function = program.function(clause);
-        let base = limited(&function.name, format!("{}{{k}}", function.name));
-        let with_k = piece::clause_with_k(function, base.clone(), stateful, |wrapper| {
-            resumes(program, wrapper).is_some()
-        });
-        let position = with_k.params().len() - 2;
+        let position = function.params().len() - 2;
         let closure = match count {
             0 => callee.name.clone(),
             count => format!("{}/{count}", callee.name),
         };
-        let name = limited(&base, format!("{base}{{{position}={closure}}}"));
+        let name = limited(
+            &function.name,
+            format!("{}{{{position}={closure}}}", function.name),
+        );
         let code = piece::clause_with_continuation(
             &program.structs,
-            &with_k,
+            function,
             name,
             continuation,
             callee,
@@ -1162,9 +1078,9 @@ impl Copies<'_> {
     /// 順にする。
     ///
     /// H宛ての`perform`は、どれもそこで複製を終える。再開する操作では、`perform`より後ろを継続の関数`f{H}$hN`
-    /// に切り出す。すぐに再開する節は本体を展開して、その`resume`を`f{H}$hN`の末尾呼び出しにする。それ以外の節は、
-    /// 節の写し`<g>{k}`を`f{H}$hN`の閉包について複製したものに、閉包の捕獲を渡して末尾で呼ぶ(`continued`)。本体を
-    /// 地点ごとに写さない節(`copyable`)は、`f{H}$hN`の閉包を`k`として1つの`<g>{k}`に渡す。`never`の操作は後ろを捨て、
+    /// に切り出す。すぐに再開する節は本体を展開して、その再開を`f{H}$hN`の末尾呼び出しにする。それ以外の節は、
+    /// 節の関数を`f{H}$hN`の閉包について複製したものに、閉包の捕獲を渡して末尾で呼ぶ(`continued`)。本体を
+    /// 地点ごとに写さない節(`copyable`)は、`f{H}$hN`の閉包を`k`として節の関数に渡す。`never`の操作は後ろを捨て、
     /// 節の関数を末尾で呼ぶ。状態をいつも関数の引数で渡すので、ブロックの間で状態を持ち回る必要がなく、組も確保しない。
     /// 展開した節の費用は`perform`ごとの末尾呼び出し1回である。
     ///
@@ -1364,9 +1280,9 @@ impl Copies<'_> {
             ClauseUse::Called(..) => unreachable!("only the passing form calls `<g>{{r}}`"),
         };
         body.internal = continued.is_some();
-        // `k` として渡す継続の関数は値として生まれるので、捕獲 (生きている変数) より後ろの再開の値と状態を一様に
-        // 受ける (docs/spec/core-ir.md の「handler の複製」)。節の写しの複製が直接呼ぶだけになれば、optimize の最後に
-        // `direct::type_direct_only` が `split` を外す
+        // `k`として渡す継続の関数は値として生まれるので、捕獲 (生きている変数) より後ろの再開の値と状態を一様に
+        // 受ける (docs/spec/core-ir.mdの「handler の複製」)。節の関数の複製が直接呼ぶだけになれば、optimizeの最後に
+        // `direct::type_direct_only`が`split`を外す
         if body.internal {
             body.split = Some(live.len() as u32);
         }
@@ -1374,13 +1290,12 @@ impl Copies<'_> {
         self.place(continuation, body);
         let live: Vec<Atom> = live.into_iter().map(Atom::Var).collect();
         if let Some(performs) = continued {
-            // 続きの閉包を`k`にして節の写しを末尾で呼ぶ。閉包の印は、節の`k`の印と捕獲の印の結びである。`multi`の継続の
+            // 続きの閉包を`k`にして節の関数を末尾で呼ぶ。閉包の印は、節の`k`の印と捕獲の印の結びである。`multi`の継続の
             // 捕獲はKindが`Unr`でも、印は`poly`でありうる (docs/spec/core-ir.mdの「handler の複製」)
             let source = program.function(clause);
             let k = source.vars[source.params()[source.params().len() - 2].0 as usize].mark;
             let mark = k.join(captured_mark(|var| copy.code.mark(var), &live));
-            let shared = self.shared(clause, shape.stateful, performs);
-            let (target, closure) = if let Some(target) = shared {
+            let (target, closure) = if !self.copied(clause, performs) {
                 // 捕獲のない閉包は関数の値で書く(docs/spec/core-ir.md)
                 let closure = (!live.is_empty()).then(|| {
                     let var = push_var(
@@ -1397,11 +1312,10 @@ impl Copies<'_> {
                     .as_ref()
                     .map_or(Atom::Fn(continuation), |&(var, _)| Atom::Var(var));
                 clause_args.push(value);
-                (target, closure)
+                (clause, closure)
             } else {
-                // 継続の閉包は作らず、その捕獲を写しの複製へそのまま渡す
-                let target =
-                    self.continued(clause, shape.stateful, continuation, &callee, live.len());
+                // 継続の閉包は作らず、その捕獲を複製へそのまま渡す
+                let target = self.continued(clause, continuation, &callee, live.len());
                 clause_args.extend(live.iter().copied());
                 (target, None)
             };
@@ -1409,7 +1323,7 @@ impl Copies<'_> {
             let mut passed = live;
             passed.extend(clause_args.iter().copied());
             let released = dead(&copy.code, &copy.captures, &[], &passed);
-            // 写しの戻り値は節の関数の戻り値のままである
+            // 複製の戻り値は節の関数の戻り値のままである
             let call = Call::Direct(target, clause_args);
             end(
                 &mut copy.code,
@@ -1441,6 +1355,7 @@ impl Copies<'_> {
             clause,
             &clause_args,
             state_atom,
+            stateful,
             &program.c_functions,
             |value, state| {
                 let mut args = live.clone();

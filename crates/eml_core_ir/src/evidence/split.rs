@@ -155,7 +155,7 @@ fn yield_points(
                 // 子の`evv`は空で子の外の操作を起こさず、`Panic`の中断はyieldでなく、親では継続も作らないので、`par`も地点にしない
                 // (docs/spec/core-ir.md の「Core IR の命令」)
                 Call::Par { .. } => false,
-                Call::Handle { .. } | Call::Perform { .. } | Call::Resume { .. } => false,
+                Call::Handle { .. } | Call::Perform { .. } => false,
             };
             if tail == Some(at) || annotations.not_yield_points.contains(&(id, at)) {
                 continue;

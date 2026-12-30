@@ -144,10 +144,10 @@ fn bound_args(args: &[Atom], fields: &Fields) -> Vec<Atom> {
     fields.bound().map(|(slot, _)| args[slot]).collect()
 }
 
-/// 同じ関数の中の既知の `con` への `switch` と `unpack` を解く。`switch` は選ばれる行き先への `jump` にし、行き先の
-/// ブロックの引数を case のフィールドにする。`unpack` はブロックをそこで分け、残りを `con` の引数を受ける新しい
-/// ブロックにする。値の置き換えは `merge_jumps` に任せる。Repr と印が同じでない引数は置き換えずに `jump` で渡す
-/// ので、どちらの形も verifier の検査をそのまま通る。開いた `con` の `let` は消す。何か解いたかを返す。
+/// 同じ関数の中の既知の`con`への`switch`と`unpack`を解く。`switch`は選ばれる行き先への`jump`にし、行き先の
+/// ブロックの引数をcaseのフィールドにする。`unpack`はブロックをそこで分け、残りを`con`の引数を受ける新しい
+/// ブロックにする。値の置き換えは`merge_jumps`に任せる。Reprが違うか、印が仮引数の印を超えるか、仮引数を分解して
+/// 得る変数の印より小さい引数は、置き換えずに`jump`で渡すので、どちらの形もverifierの検査をそのまま通る。開いた`con`の`let`は消す。何か解いたかを返す。
 ///
 /// `switch` の値は、jump threading と同じく、選ばれない行き先のブロックで使われていてもよい (`scrutinee_skipped`)。
 /// `merge_jumps` は jump threading より先に動くので、`jump` の側で解くはずだった `switch` は、合流のブロックを

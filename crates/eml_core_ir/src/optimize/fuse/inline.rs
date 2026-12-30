@@ -10,10 +10,10 @@ use eml_extern::CFunction;
 use eml_lir::origins::Scope;
 use eml_lir::{At, Atom, BlockId, FnIdx, Mark, Repr, ScopeId, Structs, VarId, VarInfo};
 
-use crate::optimize::blocks::Renamer;
+use crate::optimize::blocks::{self, Renamer};
 
 /// 書き換えた後の`function`を、ほかの関数に展開してよいか。大きさが上限以下で、スコープの鎖が予算より浅く
-/// (`shallow`)、handle、`resume`、`clause`を持たない関数である。再帰しないことは呼ぶ側が確かめる。handleを
+/// (`shallow`)、handleと`clause`を持たない関数である。再帰しないことは呼ぶ側が確かめる。handleを
 /// 持つ関数を展開しないのは、EPが節の関数がちょうど1つのhandleに属することを前提にするためである
 /// (`crates/eml_core_ir/src/evidence/handlers.rs`の`entries`)。
 pub(super) fn inlinable(function: &CoreFn) -> bool {
@@ -29,7 +29,7 @@ pub(super) fn inlinable(function: &CoreFn) -> bool {
                     StmtKind::Let {
                         var: _,
                         rhs: Rhs::Call {
-                            call: Call::Handle { .. } | Call::Resume { .. } | Call::Clause { .. },
+                            call: Call::Handle { .. } | Call::Clause { .. },
                             mask: _,
                         },
                     }
@@ -215,9 +215,8 @@ fn sites(
 ///
 /// - yield しうる本体は yield しうる関数にだけ展開する。`yields` の付け直しは、印の立っていない関数を yield しない
 ///   ものとして扱うためである (`crate::optimize::yields::recompute_yields`)
-/// - 引数を置き換えるので、変数の実引数は引数と同じ Repr と印を持たなければならない。印を下げて置き換えると、本体が
-///   その引数を `lin` の受け手に渡す所で `unr` と `lin` が出会う (docs/spec/lir.md の「Kind の印の検査」の V2)。
-///   定数は、引数の Repr の値になれればよい
+/// - 引数を置き換えるので、変数の実引数は、引数と同じReprで、`blocks::replaces`を満たす印を持たなければならない
+///   (docs/spec/lir.mdの「Kind の印の検査」の分解する所の検査)。定数は、引数のReprの値になれればよい
 /// - 本体の `return` の値は、呼び出しの結果の変数へ渡す `jump` の実引数になる。末尾の位置の呼び出しなら、呼ぶ側の
 ///   `return` の値にしてもよい。どちらかの受け手と互換でなければ展開しない
 fn fits(
@@ -231,10 +230,14 @@ fn fits(
     if callee.yields && !function.yields {
         return false;
     }
+    let taken = blocks::taken_marks(callee);
     let params_fit = callee.params().iter().zip(args).all(|(&param, &arg)| {
         let info = &callee.vars[param.0 as usize];
         match arg {
-            Atom::Var(var) => function.repr(var) == info.repr && function.mark(var) == info.mark,
+            Atom::Var(var) => {
+                function.repr(var) == info.repr
+                    && blocks::replaces(function.mark(var), info.mark, taken[param.0 as usize])
+            }
             constant => constant.fits(&callee.vars, info.repr),
         }
     });
@@ -250,7 +253,6 @@ fn fits(
         args,
         (function.repr(result), function.mark(result)),
         structs,
-        c_functions,
     ) || stays_tail(function, at, callee, args, structs, c_functions)
 }
 
@@ -270,29 +272,24 @@ fn stays_tail(
             args,
             (function.ret, function.ret_mark),
             structs,
-            c_functions,
         )
 }
 
-/// 本体のどの `return` の値も、Repr が `repr`、印が `mark` の受け手に渡せるか (R7 と V2)。戻らない呼び出しの束縛は、
-/// verifier と同じくどの受け手にも渡せる (docs/spec/lir.md の「Kind の印の検査」)。構造体は verifier と同じく
-/// `Structs::compatible` で比べる。
+/// 本体のどの`return`の値も、Reprが`repr`、印が`mark`の受け手に渡せるか (R7とV2)。構造体はverifierと同じく
+/// `Structs::compatible`で比べる。
 fn returns_pass(
     function: &CoreFn,
     callee: &CoreFn,
     args: &[Atom],
     (repr, mark): (Repr, Mark),
     structs: &Structs,
-    c_functions: &[CFunction],
 ) -> bool {
     let params = callee.params();
-    let never = never_bound(callee, c_functions);
     callee.blocks.iter().all(|block| {
         let TermKind::Return(returned) = block.term.kind else {
             return true;
         };
         match returned {
-            Atom::Var(var) if never.contains(&var) => true,
             Atom::Var(var) => match params.iter().position(|&param| param == var) {
                 Some(position) => match args[position] {
                     Atom::Var(arg) => {
@@ -309,33 +306,6 @@ fn returns_pass(
             constant => constant.fits_compatible(&callee.vars, structs, repr),
         }
     })
-}
-
-/// 戻らない呼び出し (`never` の操作の `perform` と、戻らない extern) が束縛する変数。
-fn never_bound(function: &CoreFn, c_functions: &[CFunction]) -> Vec<VarId> {
-    function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.stmts)
-        .filter_map(|stmt| match &stmt.kind {
-            StmtKind::Let {
-                var,
-                rhs:
-                    Rhs::Call {
-                        call:
-                            Call::Perform {
-                                resumable: false, ..
-                            },
-                        mask: _,
-                    },
-            } => Some(*var),
-            StmtKind::Let {
-                var,
-                rhs: Rhs::Extern { ext, .. },
-            } if ext.row(c_functions).ret == eml_extern::OpRet::Never => Some(*var),
-            _ => None,
-        })
-        .collect()
 }
 
 /// `callee` の本体を、`vars` に新しい変数を足して写す。写したブロックは `first` から順に番号を振る。エントリのブロックは

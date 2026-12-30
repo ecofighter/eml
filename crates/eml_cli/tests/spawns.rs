@@ -25,7 +25,10 @@ use std::path::Path;
 /// `eml build`はシグナルのハンドラを入れず、塞ぎも変えないので、子もスレッドもOSの既定のままのシグナルを受ける
 /// (docs/spec/build.mdの「コマンド」)。`eml_cli`の`front.rs`の1つは、`--front`がフロントエンドを子のプロセスとして
 /// 作る所である。フロントエンドは呼んだスレッドから起こし、`front.rs`は`Masked`を持たず、フロントエンドは呼び手のマスクを受け継ぐ
-/// (docs/spec/seam.mdの「`--front`」)。
+/// (docs/spec/seam.mdの「`--front`」)。`eml_fuzz`の`main.rs`の2つは、並べて動かすプロセスごとの受け持ちのスレッドを作る所で、
+/// `worker.rs`の2つは、emlのプログラムを動かす子のプロセスを作る所と、その出力を読むスレッドを作る所である。親のプロセスは
+/// emlのプログラムを動かさず、シグナルのハンドラも入れないので、どれもOSの既定のままのシグナルを受ける
+/// (docs/implementation/testing.mdの「生成したプログラムの比較」)。
 const EXPECTED: &[(&str, &str, usize)] = &[
     ("eml_cli/src/build/tool.rs", "command.spawn", 1),
     (
@@ -37,6 +40,9 @@ const EXPECTED: &[(&str, &str, usize)] = &[
     ("eml_cli/src/lib.rs", "Masked::new", 1),
     ("eml_cli/src/lib.rs", "threads.spawn", 1),
     ("eml_cli/src/main.rs", "Masked::new", 1),
+    ("eml_fuzz/src/main.rs", "scope.spawn", 2),
+    ("eml_fuzz/src/worker.rs", "Command::new.spawn", 1),
+    ("eml_fuzz/src/worker.rs", "thread::spawn", 1),
     ("eml_io/src/driver/pool.rs", "backend.spawn", 1),
     ("eml_io/src/driver/resolve.rs", "backend.spawn", 1),
     ("eml_io/src/hosts.rs", "Unmasked::new", 1),

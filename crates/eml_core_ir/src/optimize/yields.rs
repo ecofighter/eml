@@ -70,9 +70,9 @@ fn value_references(program: &Program) -> FxHashSet<FnIdx> {
     values
 }
 
-/// `yields` を最小の固定点で付け直す。translate の印が立ち、本体に yield の地点 (再開できる `perform`、`yields` の
-/// `apply`、`resume`、`handle`、yield しうる関数の直接の呼び出し) が残る関数だけが yield しうる。印を付け直さない
-/// 関数は translate の印のままにする (`kept_marks`)。印は立つ方へだけ動くので、呼ばれる側が立つたびに呼ぶ側を見直せば、関数と呼び出しの
+/// `yields`を最小の固定点で付け直す。translateの印が立ち、本体にyieldの地点 (再開できる`perform`、`yields`の
+/// `apply`、`handle`、yieldしうる関数の直接の呼び出し)が残る関数だけがyieldしうる。印を付け直さない
+/// 関数はtranslateの印のままにする (`kept_marks`)。印は立つ方へだけ動くので、呼ばれる側が立つたびに呼ぶ側を見直せば、関数と呼び出しの
 /// 数に比例する手間で済む。
 pub(crate) fn recompute_yields(program: &mut Program) {
     let yields = fixpoint(program);
@@ -181,7 +181,7 @@ fn call_yields(call: &Call, marked: impl FnOnce(FnIdx) -> bool) -> bool {
         Call::Direct(target, _) => marked(*target),
         Call::Perform { resumable, .. } => *resumable,
         Call::Apply { yields, .. } => *yields,
-        Call::Resume { .. } | Call::Handle { .. } => true,
+        Call::Handle { .. } => true,
         Call::Clause { .. } | Call::Par { .. } => false,
     }
 }

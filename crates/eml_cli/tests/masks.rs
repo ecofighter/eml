@@ -4,9 +4,10 @@
 
 use std::fmt::Write;
 
-use eml_cli::{Clock, CompileMode, RunConfig};
-use eml_core_ir::{Pass, Program, evidence, optimize, to_lir};
-use eml_test_support::{capture, core_until, execute, link};
+use eml_core_ir::{Pass, optimize};
+use eml_test_support::core_until;
+
+use crate::common::core_output;
 
 /// S、Tは再開する操作だけ、Nは`never`の操作だけ、Mは両方を持つ。
 const HEAD: &str = "\
@@ -130,28 +131,12 @@ deep{index} p =
     (format!("{HEAD}{functions}{main}"), expected)
 }
 
-fn output(mut program: Program) -> String {
-    evidence(&mut program);
-    let mut lir = to_lir(program);
-    eml_lir::passes_until(&mut lir, eml_lir::Pass::Reuse);
-    eml_lir::canonical(&mut lir);
-    // SAFETY: 誤りのないソースからtranslateが作ったCore IRを、パイプラインと同じパスで下ろしたLIRである。飛ばすのは
-    // 意味を変えない`optimize`だけである
-    let program = unsafe { eml_lir::Trusted::new(lir) }.unwrap_or_else(|error| panic!("{error}"));
-    let host = capture();
-    let out = host.output();
-    let config = RunConfig::new(Clock::virtual_time()).with_mode(CompileMode::Debug);
-    execute(&program, &link(&program), &config, host.into_ref())
-        .unwrap_or_else(|error| panic!("{}\n{error:?}", out.contents()));
-    out.contents()
-}
-
 #[test]
 fn an_operation_reaches_the_handler_its_row_names() {
     let (text, expected) = program();
     let translated = core_until(&text, Pass::Translate);
     let mut optimized = translated.clone();
     optimize(&mut optimized);
-    assert_eq!(output(translated), expected, "without optimize");
-    assert_eq!(output(optimized), expected, "with optimize");
+    assert_eq!(core_output(translated), expected, "without optimize");
+    assert_eq!(core_output(optimized), expected, "with optimize");
 }

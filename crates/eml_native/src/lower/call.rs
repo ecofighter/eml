@@ -23,7 +23,17 @@ impl<M: Module> FnLower<'_, '_, M> {
             self.bind(var, value);
         }
         let point = self.point(block, position);
-        self.after_unwind_point(&Point::from(point), After::Call);
+        let after = self.after_call(call);
+        self.after_unwind_point(&Point::from(point), after);
+    }
+
+    /// 着地の印のない呼び出しの後の確かめ。
+    pub(super) fn after_call(&self, call: &Call) -> After {
+        if eml_lir::reuse::may_yield(self.callees.program, self.function, call) {
+            After::Call
+        } else {
+            After::Quiet
+        }
     }
 
     /// 末尾呼び出し。呼ぶ側のフレームは呼ぶ先に置き換わるので、呼んだ後に確かめることはない。呼ぶ先が戻ったときに、

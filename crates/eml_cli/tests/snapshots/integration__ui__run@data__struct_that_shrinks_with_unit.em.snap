@@ -1,0 +1,8 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/data/struct_that_shrinks_with_unit.em
+---
+--- stdout ---
+(6, False, 1, 2)
+--- stderr ---

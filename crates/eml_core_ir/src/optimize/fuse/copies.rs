@@ -10,6 +10,7 @@
 use super::known_con::{known_cons, uses};
 use super::{Fuser, Status};
 use crate::bound::listable;
+use crate::evidence::captured_mark;
 use crate::optimize::known::{Callee, KnownClosure, known_closures};
 use crate::optimize::specialize::{
     ArgShape, ClosureShape, FieldShape, Key, MAX_KEY_DEPTH, copy_name, key_depth,
@@ -541,9 +542,9 @@ impl Fuser<'_> {
     }
 
     /// 呼び出し先の書き換えた後のコードの、鍵の位置の引数を開いた複製。開いた引数の印は、捕獲の位置の印ともとの引数の
-    /// 印の小さい方にする。作り直す閉包と `con` は、もとの引数の印を持つ。開いた引数の印はそれを超えないので、組み立ての
-    /// 検査を通る (docs/spec/lir.md の「Kind の印の検査」)。複製は呼び出し先の `internal` の印を写す
-    /// (docs/spec/core-ir.md の「鍵と名前」)。
+    /// 印の小さい方にする。作り直す`con`はもとの引数の印を持ち、作り直す閉包は捕獲の印の結びを持つ。どちらも組み立ての
+    /// 検査を通る (docs/spec/lir.mdの「Kind の印の検査」)。複製は呼び出し先の`internal`の印を写す
+    /// (docs/spec/core-ir.mdの「鍵と名前」)。
     fn build(&self, key: &Key, name: String) -> CoreFn {
         let mut function = self.functions[key.callee.0 as usize].clone();
         function.name = name;
@@ -591,12 +592,13 @@ impl Fuser<'_> {
                             atoms.push(Atom::Fn(shape.function));
                             continue;
                         }
+                        let mark = captured_mark(|var| function.mark(var), &captures);
                         let closure = push_var(
                             &mut function.vars,
                             VarInfo {
                                 name: "c".to_string(),
                                 repr,
-                                mark: limit,
+                                mark,
                             },
                         );
                         rebuilt.push(StmtKind::Let {

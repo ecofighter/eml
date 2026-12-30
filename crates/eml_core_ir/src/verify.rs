@@ -1,23 +1,23 @@
-//! Core IR の不変条件の検査 (docs/spec/core-ir.md の「verifier」)。ブロックの列の形 (R1〜R4)、変数の定義と支配 (R5、R6)、
-//! `unpack` の Repr、`jump` と `return` の Repr の互換、extern の引数と結果の Repr (R7)、データの配置 (R8) と、
-//! 引き継いだ検査 (直接呼び出しと extern の引数の数、case の種類) を確かめる。境界 (呼び出しの引数と結果、`tobj` の
-//! フィールド) は、box の挿入の後の LIR の段だけで比べる。
-//! 段は2つある。translate の直後は、EP が作る基本操作、節の呼び出し、`clause` の印がまだないことと、エフェクトの
-//! 命令の形 (`mask` の順、`handle` の節の数、再開できるかどうか) を確かめる (`verify_translated`)。EP の後は、
-//! `handle`、`perform`、`resume`、`mask` が残っていないことと、基本操作と節の呼び出しの形を確かめる
-//! (`verify_evidence`)。段の分け方は docs/spec/core-ir.md の「verifier」による。
-//! 印はどちらの段でも、`jump` と `return` だけで比べる (V2)。`con` と `closure` が束縛する変数の印が、引数の印の
-//! 結び以上であることも確かめる (docs/spec/lir.md の「Kind の印の検査」)。
-//! LIR の verifier と共有する部品は `eml_lir::check` にある。
+//! Core IRの不変条件の検査 (docs/spec/core-ir.mdの「verifier」)。ブロックの列の形 (R1〜R4)、変数の定義と支配 (R5、R6)、
+//! `unpack`のRepr、`jump`と`return`のReprの互換、externの引数と結果のRepr (R7)、データの配置 (R8) と、
+//! 引き継いだ検査 (直接呼び出しとexternの引数の数、caseの種類) を確かめる。境界 (呼び出しの引数と結果、`tobj`の
+//! フィールド) は、boxの挿入の後のLIRの段だけで比べる。
+//! 段は2つある。translateの直後は、EPが作る基本操作、節の呼び出し、`clause`の印がまだないことと、エフェクトの
+//! 命令の形 (`mask`の順、`handle`の節の数、再開できるかどうか) を確かめる (`verify_translated`)。EPの後は、
+//! `handle`、`perform`、`mask`が残っていないことと、基本操作と節の呼び出しの形を確かめる
+//! (`verify_evidence`)。段の分け方はdocs/spec/core-ir.mdの「verifier」による。
+//! 印はどちらの段でも、`jump`と`return`だけで比べる (V2)。`con`と`closure`が束縛する変数の印が、引数の印の
+//! 結び以上であることも確かめる (docs/spec/lir.mdの「Kind の印の検査」)。
+//! LIRのverifierと共有する部品は`eml_lir::check`にある。
 //!
-//! R8 は、`con`、タグの `switch`、`unpack` を、その命令が指す配置と比べる。配置を持つ `switch` はタグの case を
-//! 持つものだけで、リテラルの `switch` では scrutinee の Repr を比べる。値がどの配置で作られたかは追わない。それを
-//! 保証するのは translate の型なので、配置の違う値を読む IR もこの検査を通りうる (docs/spec/lir.md の
+//! R8は、`con`、タグの`switch`、`unpack`を、その命令が指す配置と比べる。配置を持つ`switch`はタグのcaseを
+//! 持つものだけで、リテラルの`switch`ではscrutineeのReprを比べる。値がどの配置で作られたかは追わない。それを
+//! 保証するのはtranslateの型なので、配置の違う値を読むIRもこの検査を通りうる (docs/spec/lir.mdの
 //! 「データの配置」)。
 //!
 //! 辺の検査、支配木、本体の検査は、それぞれブロックを番号の順に1回たどるだけで、反復も生存解析も使わない。辺は
 //! 前向きなので、ブロックに着いたときには入る辺がすべて出そろっている。支配木は辺1本につき深さの対数の手間で
-//! 育つ (docs/spec/core-ir.md の「verifier」)。
+//! 育つ (docs/spec/core-ir.mdの「verifier」)。
 
 use crate::liveness;
 use crate::tail::tail_position_call;
@@ -32,8 +32,8 @@ use eml_lir::{
     Atom, CasePattern, EffectInfo, MaskRef, OpRet, Prim, Repr, VarId, VerifyError, operation,
 };
 
-/// EP の後の IR を確かめる。変換の段と同じ形と範囲を確かめ、`handle`、`perform`、`resume`、`mask` が残っていない
-/// ことと、基本操作と節の呼び出しの形を確かめる (docs/spec/core-ir.md の「verifier」)。
+/// EPの後のIRを確かめる。変換の段と同じ形と範囲を確かめ、`handle`、`perform`、`mask`が残っていない
+/// ことと、基本操作と節の呼び出しの形を確かめる (docs/spec/core-ir.mdの「verifier」)。
 pub fn verify_evidence(program: &Program) -> Result<(), VerifyError> {
     verify_at(program, Level::Evidence)
 }
@@ -279,6 +279,7 @@ impl<'a> Checker<'a> {
                 fields,
             } => {
                 self.cx.check_unpack(*value, *ctor, fields)?;
+                self.cx.field_marks(*value, fields.vars().iter().copied())?;
                 self.cx.visible(*value)?;
                 self.define_all(fields.vars(), self.cx.at)
             }
@@ -419,13 +420,12 @@ impl<'a> Checker<'a> {
 
     /// 呼び出しは、形を確かめた後に範囲を確かめる (docs/spec/lir.md の「verifier」)。
     fn check_call(&self, call: &Call) -> Result<(), String> {
-        // EP は `handle`、`perform`、`resume` を基本操作と節の呼び出しに置き換える
-        // (docs/spec/core-ir.md の「verifier」)
+        // EPは`handle`と`perform`を基本操作と節の呼び出しに置き換える
+        // (docs/spec/core-ir.mdの「verifier」)
         if self.level != Level::Translated {
             let remains = match call {
                 Call::Handle { .. } => Some("a handler"),
                 Call::Perform { .. } => Some("a perform"),
-                Call::Resume { .. } => Some("a resume"),
                 Call::Direct(_, _)
                 | Call::Apply { .. }
                 | Call::Clause { .. }
@@ -512,11 +512,6 @@ impl<'a> Checker<'a> {
             Call::Apply { args, .. } => {
                 self.cx.apply_arguments(args, || "an apply".to_string())?;
             }
-            Call::Resume {
-                k: _,
-                arg: _,
-                state: _,
-            } => {}
         }
         self.use_all(|f| call.for_each_atom(f))
     }
@@ -577,11 +572,9 @@ impl<'a> Checker<'a> {
             Call::Clause { effect, op, .. } => {
                 operation(&self.program.effects, *effect, *op).ret == OpRet::Never
             }
-            Call::Direct(_, _)
-            | Call::Apply { .. }
-            | Call::Handle { .. }
-            | Call::Resume { .. }
-            | Call::Par { .. } => false,
+            Call::Direct(_, _) | Call::Apply { .. } | Call::Handle { .. } | Call::Par { .. } => {
+                false
+            }
         }
     }
 
@@ -611,14 +604,7 @@ impl<'a> Checker<'a> {
                 resumable: _,
                 args: _,
             } => return Err("a mask on perform".to_string()),
-            Call::Direct(_, _)
-            | Call::Apply { .. }
-            | Call::Par { .. }
-            | Call::Resume {
-                k: _,
-                arg: _,
-                state: _,
-            } => {}
+            Call::Direct(_, _) | Call::Apply { .. } | Call::Par { .. } => {}
         }
         self.cx.known_mask(mask)
     }

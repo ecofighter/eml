@@ -35,7 +35,7 @@ effect Done {}
 entry h
 fn h(s.0: int, b.1: tobj, a.2: tobj, x.3: tobj, r.4: tobj) -> int {
   let t.5: int = handle Ask(s.0, b.1) { ask: a.2, stop: x.3 } return r.4
-  let t.6: int = handle Done((), b.1) {} return r.4
+  let t.6: int = handle Done(b.1) {} return r.4
   return t.6
 }
 ",
@@ -50,7 +50,7 @@ fn h(s.0: int, b.1: tobj, a.2: tobj, x.3: tobj, r.4: tobj) -> int {
                 rhs: Rhs::Call {
                     call: Call::Handle {
                         effect: 0,
-                        init: v(0),
+                        init: Some(v(0)),
                         body: v(1),
                         clauses: vec![v(2), v(3)],
                         ret: v(4),
@@ -188,8 +188,8 @@ effect State { get(tobj) -> tobj, put(tobj) -> tobj }
 mask #0 = [State]
 entry f
 fn f(k.0: tobj, s.1: int) -> int {
-  let t.2: int = mask #0 resume k.0(1, s.1)
-  let t.3: int = resume ()(t.2, ())
+  let t.2: int = mask #0 yields apply k.0(1, s.1)
+  let t.3: int = yields apply ()(t.2)
   return t.3
 }
 ",
@@ -202,10 +202,11 @@ fn f(k.0: tobj, s.1: int) -> int {
             StmtKind::Let {
                 var: VarId(2),
                 rhs: Rhs::Call {
-                    call: Call::Resume {
-                        k: v(0),
-                        arg: Atom::Int(1),
-                        state: v(1),
+                    call: Call::Apply {
+                        callee: v(0),
+                        args: vec![Atom::Int(1), v(1)],
+                        prompt: None,
+                        yields: true,
                     },
                     mask: Some(MaskRef(0)),
                 },
@@ -237,7 +238,7 @@ mask #1 = [Main.State]
 entry f
 fn f(c.0: tobj, k.1: tobj) -> int {
   let t.2: int = mask #0 call f(c.0, k.1)
-  let t.3: int = mask #1 resume k.1(t.2, ())
+  let t.3: int = mask #1 yields apply k.1(t.2)
   let t.4: int = mask #1 call f(c.0, t.3)
   return t.4
 }
@@ -266,7 +267,7 @@ fn the_return_after_the_return_clause_is_the_terminator() {
 effect Ask { ask(tobj) -> tobj }
 entry h
 fn h(b.0: tobj, a.1: tobj, r.2: tobj) -> int {
-  let t.3: int = handle Ask((), b.0) { ask: a.1 } return r.2
+  let t.3: int = handle Ask(b.0) { ask: a.1 } return r.2
   return t.3
 }
 ",
@@ -276,7 +277,7 @@ fn h(b.0: tobj, a.1: tobj, r.2: tobj) -> int {
 #[test]
 fn a_handle_without_a_return_clause_is_an_error() {
     let error = parse_error(
-        "effect Ask { ask(tobj) -> tobj }\nentry h\nfn h(b.0: tobj, a.1: tobj) -> int {\n  let t.2: int = handle Ask((), b.0) { ask: a.1 }\n  return t.2\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nentry h\nfn h(b.0: tobj, a.1: tobj) -> int {\n  let t.2: int = handle Ask(b.0) { ask: a.1 }\n  return t.2\n}\n",
     );
     assert_eq!(error.line, 4);
     assert_eq!(
@@ -294,7 +295,7 @@ fn malformed_declarations_names_and_strings_are_errors_with_their_lines() {
             "unknown effect `B`",
         ),
         (
-            "effect A { a(tobj) -> tobj, b(tobj) -> tobj }\nentry f\nfn f(x.0: tobj, y.1: tobj, r.2: tobj) -> int {\n  let t.3: int = handle A((), x.0) { b: y.1, a: y.1 } return r.2\n  return t.3\n}\n",
+            "effect A { a(tobj) -> tobj, b(tobj) -> tobj }\nentry f\nfn f(x.0: tobj, y.1: tobj, r.2: tobj) -> int {\n  let t.3: int = handle A(x.0) { b: y.1, a: y.1 } return r.2\n  return t.3\n}\n",
             4,
             "the clause for `b` is out of order; clauses follow the operations of `A`",
         ),
@@ -317,7 +318,7 @@ effect Ask { ask() -> tobj }
 entry f
 fn f(b.0: tobj, a.1: tobj, c.2: tobj, r.3: tobj) -> int {
   let t.4: int = perform never Ask.#3()
-  let t.5: int = handle Ask((), b.0) { ask: a.1, #1: c.2 } return r.3
+  let t.5: int = handle Ask(b.0) { ask: a.1, #1: c.2 } return r.3
   return t.5
 }
 ",
@@ -327,31 +328,22 @@ fn f(b.0: tobj, a.1: tobj, c.2: tobj, r.3: tobj) -> int {
 #[test]
 fn a_mask_on_handle_perform_or_a_non_call_is_an_error() {
     let error = parse_error(
-        "effect Ask { ask(tobj) -> tobj }\nmask #0 = [Ask]\nentry f\nfn f(b.0: tobj, a.1: tobj, r.2: tobj) -> int {\n  let t.3: int = mask #0 handle Ask((), b.0) { ask: a.1 } return r.2\n  return t.3\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nmask #0 = [Ask]\nentry f\nfn f(b.0: tobj, a.1: tobj, r.2: tobj) -> int {\n  let t.3: int = mask #0 handle Ask(b.0) { ask: a.1 } return r.2\n  return t.3\n}\n",
     );
     assert_eq!(error.line, 5);
-    assert_eq!(
-        error.message,
-        "a mask is only on call, apply, resume and par"
-    );
+    assert_eq!(error.message, "a mask is only on call, apply and par");
 
     let error = parse_error(
         "effect Ask { ask(tobj) -> tobj }\nmask #0 = [Ask]\nentry f\nfn f() -> int {\n  let t.0: int = mask #0 perform Ask.ask(1)\n  return t.0\n}\n",
     );
     assert_eq!(error.line, 5);
-    assert_eq!(
-        error.message,
-        "a mask is only on call, apply, resume and par"
-    );
+    assert_eq!(error.message, "a mask is only on call, apply and par");
 
     let error = parse_error(
         "effect Ask { ask(tobj) -> tobj }\nmask #0 = [Ask]\nentry f\nfn f() -> obj {\n  let s.0: obj = mask #0 const \"a\"\n  return s.0\n}\n",
     );
     assert_eq!(error.line, 5);
-    assert_eq!(
-        error.message,
-        "a mask is only on call, apply, resume and par"
-    );
+    assert_eq!(error.message, "a mask is only on call, apply and par");
 }
 
 /// `pretty` は空の `mask` を書かないので、読み直した表示が元と変わる形は読まない。
@@ -472,15 +464,6 @@ fn a_yields_mark_on_anything_but_apply_is_an_error() {
         error.message,
         "expected `apply` after `yields`, found `call`"
     );
-
-    let error = parse_error(
-        "effect Ask { ask(unit) -> tobj }\nmask #0 = [Ask]\nentry f\nfn f(k.0: tobj) -> int {\n  let t.1: int = mask #0 yields resume k.0(1, ())\n  return t.1\n}\n",
-    );
-    assert_eq!(error.line, 5);
-    assert_eq!(
-        error.message,
-        "expected `apply` after `yields`, found `resume`"
-    );
 }
 
 #[test]
@@ -490,7 +473,7 @@ fn a_clause_call_takes_no_mask() {
             "effect State { get(unit) -> tobj }\nmask #0 = [State]\nentry f\nfn f() -> tobj {\n  let t.2: tobj = mask #0 clause State.get(())\n  return t.2\n}\n"
         )
         .to_string(),
-        "line 5: a mask is only on call, apply, resume and par"
+        "line 5: a mask is only on call, apply and par"
     );
 }
 
@@ -549,7 +532,7 @@ yields fn f(s.0: tobj, o.1: tobj, c.2: tobj, k.3: tobj) -> tobj {
   let t.8: tobj = mask #1 yields apply c.2(r.7)
   let p.9: tobj = perform State.get(())
   let q.10: tobj = perform never Fail.fail(p.9)
-  let v.11: tobj = resume k.3(q.10, ())
+  let v.11: tobj = yields apply k.3(q.10)
   let h.12: tobj = handle State(s.0, c.2) { get: c.2, put: c.2 } return c.2
   let n.13: tobj = con Option #1(h.12)
   let x.14: tobj = closure g(n.13)

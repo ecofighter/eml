@@ -1,10 +1,11 @@
-//! 検査モードが報告する誤り (docs/spec/object-model.md の「報告する誤り」)。速いモードが返すのは、`foreign` の
-//! `WrongKind`、空の token を受けた `reuse_in_place` の `StaleToken`、根の読み書きの `RootMisuse`、回復の
-//! `Unrecoverable` だけである (docs/spec/object-model.md の「核の操作」)。
+//! 検査モードが報告する誤り (docs/spec/object-model.mdの「報告する誤り」)。速いモードが返すのは、`foreign`の
+//! `WrongKind`、空のtokenを受けた`reuse_in_place`の`StaleToken`、根の読み書きの`RootMisuse`、回復の
+//! `Unrecoverable`、`ev_lookup`と`evv_mask`の`NoHandler`、`ev_retire`の`BadEvidence`だけである
+//! (docs/spec/object-model.mdの「核の操作」、docs/spec/native.mdの「エントリ」)。
 //!
-//! 腕の欄は `u32` までにして、`HeapError` を 12 バイトに保つ。語を返す操作の `Result<Word, HeapError>` を
-//! 16 バイトに収め、レジスタで返せるようにするためである。`u64` の欄を1つ足すだけで `HeapError` は 16 バイトに
-//! なるので、数は `u32` に切り詰めて持つ (`TransferLeak` の `live`)。
+//! 腕の欄は`u32`までにして、`HeapError`を12バイトに保つ。語を返す操作の`Result<Word, HeapError>`を
+//! 16バイトに収め、レジスタで返せるようにするためである。`u64`の欄を1つ足すだけで`HeapError`は16バイトに
+//! なるので、数は`u32`に切り詰めて持つ (`TransferLeak`の`live`)。
 
 use std::fmt;
 use vstd::prelude::*;

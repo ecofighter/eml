@@ -1,0 +1,8 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/effects/outer_continuation_from_a_never_clause_on_tail_paths.em
+---
+--- stdout ---
+5009
+--- stderr ---

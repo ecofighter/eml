@@ -3290,6 +3290,172 @@ pub(super) proof fn lemma_mask_full(items: Seq<MaskItem>, s: Seq<(u16, Word)>, i
     }
 }
 
+/// `n`個の合う組のうち、`keep`個を残して続く`skip`個を除く項目が除く数。
+pub(super) open spec fn clamp(n: int, keep: int, skip: int) -> int {
+    if n <= keep {
+        0
+    } else if n >= keep + skip {
+        skip
+    } else {
+        n - keep
+    }
+}
+
+/// 先頭の`i`個の節点から各項目が除く数の和。`skip_total`と同じ形で項目をたどる。
+pub(super) open spec fn taken<M: Mode>(items: Seq<MaskItem>, h: Heap<M>, w: Word, i: nat) -> int
+    decreases items.len(),
+{
+    if items.len() == 0 {
+        0
+    } else {
+        taken(items.drop_last(), h, w, i) + if repeated(items, items.len() - 1) {
+            0int
+        } else {
+            clamp(
+                wseen(h, w, i, effect_tag(items.last().effect)),
+                items.last().keep as int,
+                items.last().skip as int,
+            )
+        }
+    }
+}
+
+proof fn lemma_taken_bound<M: Mode>(items: Seq<MaskItem>, h: Heap<M>, w: Word, i: nat)
+    ensures
+        taken(items, h, w, i) <= skip_total(items),
+    decreases items.len(),
+{
+    if items.len() > 0 {
+        lemma_taken_bound(items.drop_last(), h, w, i);
+    }
+}
+
+proof fn lemma_taken_zero<M: Mode>(items: Seq<MaskItem>, h: Heap<M>, w: Word)
+    ensures
+        taken(items, h, w, 0) == 0,
+    decreases items.len(),
+{
+    if items.len() > 0 {
+        lemma_taken_zero(items.drop_last(), h, w);
+    }
+}
+
+/// 項目の並びの最後を除いても、除いた項目のほかの最初の項目は変わらない。
+proof fn lemma_item_last(items: Seq<MaskItem>, t: u16)
+    requires
+        items.len() > 0,
+    ensures
+        item_of(items, t) == match item_of(items.drop_last(), t) {
+            Some(it) => Some(it),
+            None => if effect_tag(items.last().effect) == t {
+                Some(items.last())
+            } else {
+                None
+            },
+        },
+        item_of(items.drop_last(), t) is Some <==> exists|k: int|
+            0 <= k < items.len() - 1 && effect_tag((#[trigger] items[k]).effect) == t,
+    decreases items.len(),
+{
+    let p = items.drop_last();
+    if items.len() == 1 {
+        assert(p.len() == 0);
+        assert(item_of(items.drop_first(), t) is None);
+    } else {
+        let r = items.drop_first();
+        lemma_item_last(r, t);
+        assert(r.drop_last() =~= p.drop_first());
+        assert(p[0] == items[0]);
+        if effect_tag(items[0].effect) != t {
+            if item_of(p, t) is Some {
+                let k = choose|k: int|
+                    0 <= k < r.len() - 1 && effect_tag((#[trigger] r[k]).effect) == t;
+                assert(items[k + 1] == r[k]);
+            }
+            if exists|k: int|
+                0 <= k < items.len() - 1 && effect_tag((#[trigger] items[k]).effect) == t {
+                let k = choose|k: int|
+                    0 <= k < items.len() - 1 && effect_tag((#[trigger] items[k]).effect) == t;
+                assert(r[k - 1] == items[k]);
+            }
+        }
+    }
+}
+
+proof fn lemma_taken_step<M: Mode>(items: Seq<MaskItem>, h: Heap<M>, w: Word, i: nat)
+    ensures
+        taken(items, h, w, i + 1) == taken(items, h, w, i) + if wkept(items, h, w, i) {
+            0int
+        } else {
+            1int
+        },
+    decreases items.len(),
+{
+    if items.len() > 0 {
+        let p = items.drop_last();
+        let n = items.len() - 1;
+        let t = h.tag_of(nth(h, w, i));
+        let u = effect_tag(items.last().effect);
+        lemma_taken_step(p, h, w, i);
+        lemma_item_last(items, t);
+        assert(wseen(h, w, i + 1, u) == wseen(h, w, i, u) + if t == u {
+            1int
+        } else {
+            0int
+        });
+        if t == u {
+            if repeated(items, n) {
+                let k = choose|k: int| 0 <= k < n && #[trigger] items[k].effect == items[n].effect;
+                assert(effect_tag(items[k].effect) == t);
+                assert(item_of(p, t) is Some);
+            } else {
+                if item_of(p, t) is Some {
+                    let k = choose|k: int|
+                        0 <= k < n && effect_tag((#[trigger] items[k]).effect) == t;
+                    assert(items[k].effect == items[n].effect);
+                }
+                assert(item_of(p, t) is None);
+            }
+        }
+    }
+}
+
+/// maskが除く組は、項目の`skip`の和を超えない。
+pub(super) proof fn lemma_dropped_bound<M: Mode>(items: Seq<MaskItem>, h: Heap<M>, w: Word, i: nat)
+    ensures
+        wdropped(items, h, w, i) == taken(items, h, w, i),
+        wdropped(items, h, w, i) <= skip_total(items),
+    decreases i,
+{
+    if i == 0 {
+        lemma_taken_zero(items, h, w);
+    } else {
+        lemma_dropped_bound(items, h, w, (i - 1) as nat);
+        lemma_taken_step(items, h, w, (i - 1) as nat);
+    }
+    lemma_taken_bound(items, h, w, i);
+}
+
+/// 除く組の数は、先へ進むほど減らない。
+pub(super) proof fn lemma_dropped_grows<M: Mode>(
+    items: Seq<MaskItem>,
+    h: Heap<M>,
+    w: Word,
+    i: nat,
+    n: nat,
+)
+    requires
+        i <= n,
+    ensures
+        wdropped(items, h, w, i) <= wdropped(items, h, w, n),
+    decreases n - i,
+{
+    if i < n {
+        lemma_dropped_grows(items, h, w, i + 1, n);
+        assert(wdropped(items, h, w, i + 1) >= wdropped(items, h, w, i));
+    }
+}
+
 /// 除く組がちょうど尽きる最初の節点。除く数は1歩に1つまでしか増えないので、全体で `m` 除くなら、どこかで初めて
 /// `m` になる。
 pub(super) proof fn lemma_cut<M: Mode>(
@@ -3830,6 +3996,27 @@ pub(super) proof fn lemma_copy_close<M: Mode>(
 }
 
 impl<M: Mode> Ctx<M> {
+    /// 参照の数を変えずにヒープだけが動いた文脈は、持つ語を持ったままである。
+    pub(super) proof fn lemma_mask_stopped(&self, s0: Ctx<M>)
+        requires
+            s0.held_ok(),
+            self.evv == s0.evv,
+            self.native.yielding == s0.native.yielding,
+            self.max_evv == s0.max_evv,
+            self.heap.consistent(),
+            self.heap.settleable(),
+            moved(self.heap, s0.heap, |b: usize| 0int, Set::empty()),
+        ensures
+            self.held_ok(),
+    {
+        assert forall|b: usize| #[trigger] self.need(seq![], b) > 0 implies s0.need(seq![], b) + 0
+            >= self.need(seq![], b) by {
+            lemma_points_in(seq![], b);
+        }
+        self.lemma_holds_moved(s0, seq![], seq![], |b: usize| 0int, Set::empty());
+        self.lemma_evv_kept(s0, |b: usize| 0int, Set::empty());
+    }
+
     /// `evv_mask` の、モデルが合っている道。写しの列を `rest` につないだ (写しがなければ `rest` を `dup` した) 後の
     /// ヒープで、結果 `r` は mask した列のリストである。
     pub(super) proof fn lemma_evv_mask_ok(

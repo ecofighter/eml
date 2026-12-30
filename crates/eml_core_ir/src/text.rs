@@ -192,10 +192,12 @@ impl<'p> Printer<'p> {
             } => {
                 // 変数の番号はテキストに現れた順に振るので、書く順に作る
                 let head = format!(
-                    "handle {}({}, {})",
+                    "handle {}({})",
                     effect_text(&self.program.effects, *effect),
-                    w.atom(vars, init),
-                    w.atom(vars, body)
+                    w.atoms(
+                        vars,
+                        &init.iter().chain([body]).copied().collect::<Vec<_>>()
+                    )
                 );
                 let clauses: Vec<String> = clauses
                     .iter()
@@ -229,11 +231,6 @@ impl<'p> Printer<'p> {
                     w.atoms(vars, args)
                 )
             }
-            Call::Resume { k, arg, state } => format!(
-                "resume {}({})",
-                w.atom(vars, k),
-                w.atoms(vars, &[*arg, *state])
-            ),
             Call::Clause { effect, op, args } => format!(
                 "clause {}({})",
                 operation_text(&self.program.effects, *effect, *op),
@@ -382,7 +379,6 @@ impl Parser<'_> {
                 | "apply"
                 | "handle"
                 | "perform"
-                | "resume"
                 | "clause"
                 | "par"
         ) {
@@ -440,16 +436,16 @@ impl Parser<'_> {
         self.reader.mask_ref().map(Some)
     }
 
-    /// `mask`を前に付けてよい呼び出し。`mask`はcall、apply、resume、parにだけ付く(docs/spec/core-ir.md)。
+    /// `mask`を前に付けてよい呼び出し。`mask`はcall、apply、parにだけ付く(docs/spec/core-ir.md)。
     fn masked_call(&mut self, state: &mut FnState) -> Result<(Option<MaskRef>, Call), ReadError> {
         let line = self.reader.line();
         let mask = self.mask()?;
         if mask.is_some()
-            && !["call", "yields", "apply", "resume", "par"]
+            && !["call", "yields", "apply", "par"]
                 .iter()
                 .any(|w| self.reader.at_word(w))
         {
-            return Err(error(line, "a mask is only on call, apply, resume and par"));
+            return Err(error(line, "a mask is only on call, apply and par"));
         }
         Ok((mask, self.call(state)?))
     }
@@ -492,19 +488,6 @@ impl Parser<'_> {
                     args,
                 })
             }
-            "resume" => {
-                let k = self.reader.atom(state)?;
-                self.reader.expect_punct('(')?;
-                let arg = self.reader.atom(state)?;
-                self.reader.expect_punct(',')?;
-                let next = self.reader.atom(state)?;
-                self.reader.expect_punct(')')?;
-                Ok(Call::Resume {
-                    k,
-                    arg,
-                    state: next,
-                })
-            }
             "clause" => {
                 let (effect, op) = self.reader.operation_ref()?;
                 let args = self.reader.list('(', ')', |p| p.atom(state))?;
@@ -523,15 +506,18 @@ impl Parser<'_> {
         }
     }
 
-    /// `handle E(init, body) { op: clause, .. } return ret`。
+    /// `handle E(init, body) { op: clause, .. } return ret`。状態のないhandlerは`init`を書かない。
     fn handle(&mut self, state: &mut FnState) -> Result<Call, ReadError> {
         let line = self.reader.line();
         let name = self.reader.word()?;
         let effect = self.reader.effect_id(&name, line)?;
         self.reader.expect_punct('(')?;
-        let init = self.reader.atom(state)?;
-        self.reader.expect_punct(',')?;
-        let body = self.reader.atom(state)?;
+        let first = self.reader.atom(state)?;
+        let (init, body) = if self.reader.eat_punct(',') {
+            (Some(first), self.reader.atom(state)?)
+        } else {
+            (None, first)
+        };
         self.reader.expect_punct(')')?;
         self.reader.expect_punct('{')?;
         let mut clauses = Vec::new();

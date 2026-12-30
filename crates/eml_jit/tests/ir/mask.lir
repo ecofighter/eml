@@ -42,7 +42,7 @@ yields fn rehandle(p.0: unit) -> unit {
   let w.5: evv = prim evv_enter(w.2, ev.3)
   let u.6: unit = prim evv_set(w.5)
   let x.7: tobj poly = yields apply &rehandle$handle0(()) prompt ev.3
-  tail call prompt$(ev.3, &rehandle$handle0$return, x.7)
+  tail call prompt$state(ev.3, &rehandle$handle0$return, x.7)
 }
 yields fn "resumer<e>"(body.0: tobj poly, after.1: tobj) -> unit {
   let c.2: tobj poly = closure "resumer<e>$handle1"(body.0)
@@ -52,7 +52,7 @@ yields fn "resumer<e>"(body.0: tobj poly, after.1: tobj) -> unit {
   let w.8: evv = prim evv_enter(w.5, ev.6)
   let u.9: unit = prim evv_set(w.8)
   let x.10: tobj poly = yields apply c.2(()) prompt ev.6
-  tail call prompt$(ev.6, &"resumer<e>$handle1$return", x.10)
+  tail call prompt$state(ev.6, &"resumer<e>$handle1$return", x.10)
 }
 yields fn yielder(p.0: unit) -> unit {
   let t.1: unit = clause Yield.yield(())
@@ -103,7 +103,7 @@ yields fn main(p.0: unit) -> unit {
   let w.5: evv = prim evv_enter(w.2, ev.3)
   let u.6: unit = prim evv_set(w.5)
   let x.7: tobj poly = yields apply &main$handle1(()) prompt ev.3
-  tail call prompt$(ev.3, &main$handle1$return, x.7)
+  tail call prompt$state(ev.3, &main$handle1$return, x.7)
 }
 internal yields fn rehandle$handle0(p.0: unit) -> unit {
   tail call asker(())
@@ -129,7 +129,7 @@ internal yields fn "resumer<e>$handle1$yield"(after.0: tobj, p.1: unit, k.2: tob
   let w.10: evv = prim evv_enter(w.7, ev.8)
   let u.11: unit = prim evv_set(w.10)
   let x.12: tobj poly = yields apply c.4(()) prompt ev.8
-  let t.5: unit = call prompt$(ev.8, &"resumer<e>$handle0$return", x.12)
+  let t.5: unit = call prompt$state(ev.8, &"resumer<e>$handle0$return", x.12)
   let y.13: int = prim yielding()
   switch y.13 { 0 -> b2, _ -> b1 }
 b1:
@@ -179,7 +179,7 @@ internal yields fn main$handle1(p.0: unit) -> unit {
   let w.5: evv = prim evv_enter(w.2, ev.3)
   let u.6: unit = prim evv_set(w.5)
   let x.7: tobj poly = yields apply &main$handle0(()) prompt ev.3
-  tail call prompt$(ev.3, &main$handle0$return, x.7)
+  tail call prompt$state(ev.3, &main$handle0$return, x.7)
 }
 internal yields fn main$handle0(p.0: unit) -> unit {
   tail call body(())
@@ -258,7 +258,7 @@ b2:
   let u.13: unit = prim evv_set(w.3)
   return r.6
 }
-yields fn prompt$(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
+yields fn prompt$state(ev.0: ev lin, ret.1: tobj poly, x.2: tobj poly) -> tobj poly {
   let w.3: evv = prim ev_take_evv(ev.0)
   let u.4: unit = prim evv_set(w.3)
   let s.5: int = prim yield_status(ev.0)
@@ -273,7 +273,7 @@ b2:
   let c.10: tobj poly = prim yield_finish()
   let st.11: tobj poly = prim ev_last_state(ev.0)
   let h.28: rev = prim ev_retire(ev.0)
-  let k.12: tobj poly = closure resume$(h.28, ret.1, k.9)
+  let k.12: tobj poly = closure resume$state(h.28, ret.1, k.9)
   tail yields apply c.10(k.12, st.11)
 b3:
   let u.14: unit = drop ret.1
@@ -287,22 +287,22 @@ b4:
   let st.22: tobj poly = prim ev_last_state(ev.0)
   let k.23: tobj poly = prim yield_cont_take()
   let h.30: rev = prim ev_retire(ev.0)
-  let k.24: tobj poly = closure rewind$(h.30, ret.1, st.22, k.23)
+  let k.24: tobj poly = closure rewind$state(h.30, ret.1, st.22, k.23)
   let u.25: unit = prim yield_cont_set(k.24)
   let d.26: obj poly = prim dummy()
   return d.26
 }
-yields fn resume$(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
+yields fn resume$state(h.0: rev, ret.1: tobj poly, k.2: tobj poly, v.3: tobj poly, s.4: tobj poly) -> tobj poly {
   let e.5: ev lin = prim ev_renew(h.0, s.4)
   decref h.0
   let w.6: evv = prim evv_get()
   let w.7: evv = prim evv_enter(w.6, e.5)
   let u.8: unit = prim evv_set(w.7)
   let x.9: tobj poly = yields apply k.2(v.3) prompt e.5
-  tail call prompt$(e.5, ret.1, x.9)
+  tail call prompt$state(e.5, ret.1, x.9)
 }
-yields fn rewind$(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
-  tail call resume$(h.0, ret.1, k.3, v.4, s.2)
+yields fn rewind$state(h.0: rev, ret.1: tobj poly, s.2: tobj poly, k.3: tobj poly, v.4: tobj poly) -> tobj poly {
+  tail call resume$state(h.0, ret.1, k.3, v.4, s.2)
 }
 internal yields fn yielder$k0(t.0: unit) -> unit {
   tail call asker(())

@@ -22,6 +22,7 @@ use eml_lir::{
 };
 use eml_types::TypeId;
 
+use super::types::mark;
 use super::{Ctx, CtxId, Exit, FnLowering, lifted_captures};
 use crate::builder::Label;
 
@@ -298,8 +299,9 @@ struct Leaf {
 }
 
 /// 決定木を出している道 (docs/spec/core-ir.mdの「変換の規則」)。今のブロックまでに`switch`の場合と`unpack`で分けた
-/// 開ける変数と、その構築子と欄の変数を、外から順に持つ。部分木の前に積み、後で降ろす。`open`は、ガードの節点が
-/// 開いた道の長さである。開いた道の上の変数を名指すのは葉の`drop`だけで、枝が受け取る値は欄から組み直す。開ける変数は、
+/// 開ける変数と、その構築子と欄の変数を、外から順に持つ。部分木の前に積み、後で降ろす。`open`は、ガードの節点より
+/// 前に積んだ段の数である。ガードの後の`unr`でない値は、値か欄のどちらか一方だけで表す。両方が生きると、ガードがyieldした
+/// ときの継続が、同じ値を2つの変数で捕まえるためである (docs/spec/core-ir.mdの「変換の規則」)。開ける変数は、
 /// 欄の変数を持つ`unr`でない変数である。`unr`の変数は、2つの列に現れて1本の道で2度分けられうるので、道に積まない。
 /// 葉の`drop`も道を読み、分けた値の欄から分けた値へさかのぼり、この道で分けた構造体と、枝が一部だけを受け取る値を、
 /// 欄ごとに扱う。
@@ -316,10 +318,10 @@ pub(super) struct Path {
     open: usize,
 }
 
-/// 道の1段。分けた値の欄の変数と、ガードの節点がその値を開いたときに使う構築子の出現。
+/// 道の1段。分けた値の欄の変数と、欄からその値を組み直す構築子の出現。`unr`でない欄がなければ、出現はない。
 struct Step {
     fields: Vec<VarId>,
-    opened: OccId,
+    opened: Option<OccId>,
 }
 
 /// 欄の先頭の形。ワイルドカードが束縛する名前は`Binders`が持つ。`Or`は選択肢である。`decide`は列を選んだら
@@ -1112,7 +1114,7 @@ impl<'a> FnLowering<'a> {
                 self.ctx.hir[ctor].tag,
                 &fields,
                 ConValue::Data(ctor, ty),
-                self.program.mark(self.ctx.hir, self.ctx.store, ty),
+                mark(self.ctx.store, ty),
             );
         }
         match &body.exprs[id].kind {
@@ -1127,7 +1129,7 @@ impl<'a> FnLowering<'a> {
                     TUPLE,
                     &fields,
                     ConValue::Tuple(ty),
-                    self.program.mark(self.ctx.hir, self.ctx.store, ty),
+                    mark(self.ctx.store, ty),
                 )
             }
             _ => {
@@ -1673,12 +1675,17 @@ impl<'a> FnLowering<'a> {
             self.path.owner.insert(field, value);
         }
         let mark = self.builder.mark(value);
-        let opened = self.occs.con_of_atoms(
-            ctor.tag,
-            fields.iter().map(|&field| Atom::Var(field)),
-            ConValue::Opened(ctor, value),
-            mark,
-        );
+        let owns = fields
+            .iter()
+            .any(|&field| self.builder.mark(field) != Mark::Unr);
+        let opened = owns.then(|| {
+            self.occs.con_of_atoms(
+                ctor.tag,
+                fields.iter().map(|&field| Atom::Var(field)),
+                ConValue::Opened(ctor, value),
+                mark,
+            )
+        });
         self.path.steps.push(Step { fields, opened });
         Some(value)
     }
@@ -1696,11 +1703,13 @@ impl<'a> FnLowering<'a> {
         self.path.index.remove(&value);
     }
 
-    /// ガードの節点で開いた変数なら、その構築子の出現。欄はアトムのまま持ち、読む所がまたこの関数で開く
-    /// (docs/spec/core-ir.mdの「変換の規則」)。
+    /// ガードより前に分けた、`unr`でない欄を持つ変数なら、その構築子の出現。ガードの後は、この値を欄だけで表す。欄は
+    /// アトムのまま持ち、読む所がまたこの関数で開く (docs/spec/core-ir.mdの「変換の規則」)。
     fn opened(&self, var: VarId) -> Option<OccId> {
         let &at = self.path.index.get(&var)?;
-        (at < self.path.open).then(|| self.path.steps[at].opened)
+        (at < self.path.open)
+            .then(|| self.path.steps[at].opened)
+            .flatten()
     }
 
     /// 葉。枝の名前 (パターンの変数と、枝が使えば`alias`)の値を作り、使わない値をdropして、枝のラベルへ向かう。
@@ -1725,9 +1734,8 @@ impl<'a> FnLowering<'a> {
         }
         built.truncate(outer);
         self.path.built = built;
-        // 値全体を受ける枝は値を使い切るので、dropするものはなく、根をたどる手間を省ける。ガードの節点が値を開いた後は、
-        // 枝が受け取るのは組み直した値なので、元の値を手放すかを確かめる
-        if !aliased || self.path.open > 0 {
+        // 値全体を受ける枝は値を使い切るので、dropするものはなく、根をたどる手間を省ける
+        if !aliased {
             self.drop_matched_away(root, bound, leaf.bound);
         }
         self.builder.jump(label, args);
@@ -1827,11 +1835,8 @@ impl<'a> FnLowering<'a> {
                     .unwrap_or("x");
                 let ty = self.pat_type(pat);
                 let repr = self.type_repr(ty);
-                self.builder.var(VarInfo::new(
-                    name,
-                    repr,
-                    self.program.mark(self.ctx.hir, self.ctx.store, ty),
-                ))
+                self.builder
+                    .var(VarInfo::new(name, repr, mark(self.ctx.store, ty)))
             })
             .collect()
     }
@@ -1914,7 +1919,7 @@ impl<'a> FnLowering<'a> {
     /// 一部を受け取るので、この道で`v`を分けた欄に同じ規則を当てる。`None`や`[]`と照合した欄は、ここでdropする。
     /// 残すと、最適化が`v`の`con`を開いた後に欄が持ち主のない変数になり、Perceusはそれを`decref`できない
     /// (docs/spec/core-ir.mdの「既知のコンストラクタ」)。枝が値全体を受け取るときは呼ばない。
-    /// この道で分けた構造体は、枝が何も受け取らなくても欄ごとにたどる。構造体は開いた後に葉の変数の並びになり、
+    /// この道で分けた構造体は、枝が何も受け取らなくても欄ごとにたどる。ガードの前に開いた値も同じである。構造体は開いた後に葉の変数の並びになり、
     /// `release`で解く物体がないためである (docs/spec/lir.mdの「構造体の形」)。
     fn drop_matched_away(&mut self, root: OccId, bound: &[Bound], chain: Option<BoundId>) {
         let mut whole = FxHashSet::default();
@@ -1951,8 +1956,7 @@ impl<'a> FnLowering<'a> {
                 OccNode::Atom(_) => {}
             }
         }
-        // 左のフィールドからdropするよう、積む順を逆にする。ガードの節点が開いた値もここでは開かず、変数のまま扱う。
-        // 開いた値を受け取る枝は欄から組み直した別の`con`を受け取るので、`unr`でない欄を渡さなければ、元の値が残る
+        // 左のフィールドからdropするよう、積む順を逆にする
         let mut work = vec![Item::Occ(root)];
         while let Some(item) = work.pop() {
             match self.occs.view(item) {
@@ -1970,12 +1974,13 @@ impl<'a> FnLowering<'a> {
                     Some(known) if self.opens(var) => {
                         work.extend(known.args.iter().rev().map(|&arg| Item::Atom(arg)));
                     }
-                    // この道で分けた値のうち、枝が一部を受け取るものと構造体。道に積むのは`unr`でない値だけだが、
+                    // この道で分けた値のうち、枝が一部を受け取るものと構造体と、ガードの後は欄だけで表す値。道に積むのは`unr`でない値だけだが、
                     // `unr`の構造体は`unr`の欄しか持たず、手放すものがない
                     _ if !whole.contains(&var)
                         && self.path.index.contains_key(&var)
                         && (matches!(self.builder.repr(var), Repr::Struct(_))
-                            || kept.contains(&var)) =>
+                            || kept.contains(&var)
+                            || self.opened(var).is_some()) =>
                     {
                         let fields = &self.path.steps[self.path.index[&var]].fields;
                         work.extend(

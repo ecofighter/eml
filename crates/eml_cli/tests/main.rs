@@ -31,3 +31,4 @@ mod terminal;
 #[cfg(feature = "tls")]
 mod tls;
 mod ui;
+mod unoptimized;

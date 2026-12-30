@@ -2754,7 +2754,7 @@ fn unwind_points() {
     scripts/grep: 61
     scripts/logstat: 125
     scripts/csv2jsonl: 174
-    scripts/deploy: 139
+    scripts/deploy: 140
     ");
 }
 
@@ -2855,7 +2855,7 @@ fn owned_variants() {
     scripts/wc:
     scripts/grep:
     scripts/logstat:
-    scripts/csv2jsonl: convert$handle0$yield@#c81e0c50e090d076bad92b61ce29c12e$owned convert$handle0$yield@#d0303c006a32e94aa7a5e6a665293645$owned rows$let$after_quote{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$h0$owned rows$let$after_quote{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$owned rows$let$field{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$h0$owned rows$let$field{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$hj13$owned rows$let$field{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$owned rows$let$in_quotes{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$owned rows$let$row_start{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$owned
+    scripts/csv2jsonl: convert$handle0$yield@#178054f73881de515411cddf652a8b10$owned convert$handle0$yield@#3c79bc02270e2d29822f0e0234cccc4b$owned rows$let$after_quote{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$h0$owned rows$let$after_quote{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$owned rows$let$field{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$h0$owned rows$let$field{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$hj13$owned rows$let$field{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$owned rows$let$in_quotes{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$owned rows$let$row_start{H=convert$handle0$return@{} via convert{1=main$lambda0/1}}$owned
     scripts/deploy:
     total: 9
     ");

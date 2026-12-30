@@ -1,0 +1,61 @@
+# 流すものと理由はdocs/implementation/testing.mdの「生成したプログラムの比較」にある
+name: Fuzz
+
+on:
+  # 日本時間の4時
+  schedule:
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 種。空なら実行の番号
+        default: ''
+      seconds:
+        description: 流す秒数
+        default: '1300'
+  workflow_call:
+    inputs:
+      seconds:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      SEED: ${{ inputs.seed || github.run_id }}
+      SECONDS_TO_RUN: ${{ inputs.seconds || '1300' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build
+        run: cargo build --profile fuzz -p eml_fuzz
+      - name: Compare generated programs
+        id: campaign
+        # 止まったときもfuzz-outを残せるように、ジョブより先に切る
+        timeout-minutes: 45
+        run: >-
+          target/fuzz/eml_fuzz run --seed "$SEED" --seconds "$SECONDS_TO_RUN" --jobs 4 --shrink 120 --out fuzz-out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && steps.campaign.outcome != 'success' }}
+        with:
+          name: fuzz-out
+          path: fuzz-out

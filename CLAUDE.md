@@ -36,6 +36,7 @@ cargo nextest run                    # the same tests as CI runs them, one proce
 cargo nextest run -p eml_syntax --test integration parser::empty_file   # a single test
 cargo nextest run -p eml_cli --test integration -E 'test(ui::)'   # UI tests
 cargo insta review                   # accept snapshots
+cargo run --profile fuzz -p eml_fuzz -- run --seed N --seconds 60   # random programs, run in several ways that have to agree; exits 1 on a finding (docs/implementation/testing.md の「生成したプログラムの比較」)
 cargo clippy --all-targets -- -D warnings && cargo fmt
 bash nix/crate-graph.sh [--check]    # the crate graph: --check compares the edges, the `[features]` sections and the re-exports with the script's tables (CI's step `crate graph`); without an argument it prints the tables to paste in after a change
 bash nix/recursion.sh [--check]   # the recursion registry of the seven front-end crates (docs/implementation/architecture.md の「各段階の規律」)
@@ -82,6 +83,7 @@ eml_hir          module loading, CST -> HIR, name resolution
 eml_syntax       logos lexer, layout stage, event-based parser, rowan CST, typed AST wrappers
 eml_diagnostics  Diagnostic, FileId / SourceFiles, the renderer that follows docs/implementation/diagnostics.md の「表示」
 eml_extern       dependency-free extern row types, the built-in table and the description of user C functions
+eml_fuzz         development-only binary: random well-typed programs, compiled with and without `optimize`, run in both modes and compared (docs/implementation/testing.md の「生成したプログラムの比較」); no crate depends on it
 ```
 
 These invariants hold across crates; keep them when you change anything:
@@ -154,7 +156,7 @@ The rules are in docs/implementation/testing.md; where a new test goes is docs/i
 - Every test in the ordinary run is independent of machine speed and finishes within 1 s when run alone (`cargo nextest run -j 1`); the tests that run a directory of files (listed in `.config/nextest.toml`) get 1 s per file and 5 s in all; a test that cannot meet this gets `#[ignore = "<reason>"]` (docs/implementation/testing.md の「性能のテスト」).
 - The depth corpus (`depth::`): docs/implementation/testing.md の「深さのコーパス」. Its flat shapes and the `cat_` rows of `bench/compile.sh` come from one table, `crates/eml_cli/tests/depth/shapes/mod.rs`.
 - Each crate's integration tests build into one binary, `integration` (`autotests = false`; `tests/main.rs` declares every file as a module). A file not declared there does not run.
-- `eml_test_support` (dev-only; stage features `hir` < `types` < `core` < `run`) wraps `eml_cli::Session` for integration tests. Use it only from `tests/`, never from `#[cfg(test)]` in `src/`: the crate under test would be linked twice.
+- `eml_test_support` (dev-only; stage features `hir` < `types` < `core` < `run`) wraps `eml_cli::Session` for integration tests. Use it only from `tests/` and from `eml_fuzz`, never from `#[cfg(test)]` in `src/`: the crate under test would be linked twice.
 - When a stage that touched `eml_heap`, `eml_lir`, `eml_core_ir`, `core/`, `std/` or `bench/` (except `bench/compile/`, `bench/compiler/` and `bench/compiler.sh`) closes, remeasure with `bench/run.sh`, `bench/heap.sh` and `bench/scripts.sh` and replace the tables in docs/implementation/benchmarks.md の「今の数値」, as docs/future/roadmap.md の「進め方」 says. A stage that touched `eml_syntax`, `eml_hir`, `eml_types`, `eml_core_ir`, `eml_lir`, `eml_native`, `eml_jit`, `core/`, `std/`, `bench/compile.sh`, `bench/compile/` or `bench/compiler/` also runs `bench/compile.sh`, which must exit 0, and puts its table there. A stage that touched `eml_heap`, `eml_lir`, `eml_core_ir`, `eml_native`, `eml_runtime`, `eml_sched`, `core/`, `std/`, `bench/compiler/`, `bench/compiler.sh` or `bench/measure.sh` also runs `bench/compiler.sh`, which must exit 0, and puts its tables there; a failing gate blocks the Close (docs/implementation/benchmarks.md の「小さなコンパイラの計測」).
 - A change to `eml_heap` has a gate of its own: see `crates/eml_heap/CLAUDE.md`.
 

@@ -22,15 +22,15 @@ const K: &str = "fn k(a.0: int) -> int {\n  return a.0\n}\n";
 
 const ASK: &str = "effect Ask { ask(tobj) -> tobj }\n";
 
-/// `handle ask 1 with | ctl ask x k -> resume k x` を持ち上げた translate の出力の形。`effects` は先頭のエフェクトの行。
-/// box の挿入の前なので、捕まえる `Int` と handle の結果は `int` のままである。
+/// `handle ask 1 with | ctl ask x k -> k x`を持ち上げたtranslateの出力の形。`effects`は先頭のエフェクトの行。
+/// boxの挿入の前なので、捕まえる`Int`とhandleの結果は`int`のままである。
 fn handler_program(effects: &str) -> String {
     format!(
         "{effects}entry main
 fn main() -> int {{
   let c.0: tobj = closure main$handle0(1)
   let c.1: tobj = closure main$handle0$ask(2)
-  let r.2: int = handle Ask((), c.0) {{ ask: c.1 }} return &main$handle0$return
+  let r.2: int = handle Ask(c.0) {{ ask: c.1 }} return &main$handle0$return
   return r.2
 }}
 fn main$handle0(n.0: int, p.1: unit) -> tobj {{
@@ -38,7 +38,7 @@ fn main$handle0(n.0: int, p.1: unit) -> tobj {{
   return t.2
 }}
 fn main$handle0$ask(m.0: int, x.1: tobj, k.2: tobj, s.3: unit) -> tobj {{
-  let t.4: tobj = resume k.2(x.1, s.3)
+  let t.4: tobj = yields apply k.2(x.1, s.3)
   return t.4
 }}
 fn main$handle0$return(x.0: tobj, s.1: unit) -> tobj {{
@@ -352,7 +352,7 @@ b1:
 
 // エフェクト
 //
-// `handle`、`perform`、`resume`、`mask` は translate の出力にだけ現れる。EP がそれを消すので、この規則は変換の段で
+// `handle`、`perform`、`mask`はtranslateの出力にだけ現れる。EPがそれを消すので、この規則は変換の段で
 // 確かめる
 
 #[test]
@@ -375,14 +375,14 @@ fn a_clause_receives_the_arguments_k_and_the_state_after_its_captures() {
 effect Ask { ask(tobj) -> tobj }
 entry f
 fn f() -> int {
-  let t.0: int = handle Ask((), &body) { ask: &clause } return &ret
+  let t.0: int = handle Ask(&body) { ask: &clause } return &ret
   return t.0
 }
 fn body(u.0: unit) -> int {
   return 1
 }
 fn clause(x.0: int, k.1: tobj) -> int {
-  let t.2: int = resume k.1(x.0, ())
+  let t.2: int = yields apply k.1(x.0)
   return t.2
 }
 fn ret(x.0: int, s.1: unit) -> int {
@@ -402,7 +402,7 @@ effect Fail { never fail(tobj) -> never }
 entry f
 fn f(n.0: tobj) -> int {
   let c.1: tobj = closure clause(n.0)
-  let t.2: int = handle Fail((), &body) { fail: c.1 } return &ret
+  let t.2: int = handle Fail(&body) { fail: c.1 } return &ret
   return t.2
 }
 fn body(u.0: unit) -> int {
@@ -428,14 +428,14 @@ effect Ask { ask(tobj) -> tobj }
 entry f
 fn f(n.0: tobj) -> int {
   let c.1: tobj = closure ret(n.0)
-  let t.2: int = handle Ask((), &body) { ask: &clause } return c.1
+  let t.2: int = handle Ask(&body) { ask: &clause } return c.1
   return t.2
 }
 fn body(u.0: unit) -> int {
   return 1
 }
 fn clause(x.0: int, k.1: tobj, s.2: unit) -> int {
-  let t.3: int = resume k.1(x.0, s.2)
+  let t.3: int = yields apply k.1(x.0, s.2)
   return t.3
 }
 fn ret(n.0: tobj, x.1: tobj) -> tobj {
@@ -463,7 +463,7 @@ b1:
 b2:
   jump b3()
 b3:
-  let t.2: int = handle Ask((), &body) { ask: c.1 } return &ret
+  let t.2: int = handle Ask(&body) { ask: c.1 } return &ret
   return t.2
 }
 fn g(y.0: unit, x.1: tobj) -> tobj {
@@ -511,7 +511,7 @@ fn a_perform_must_agree_with_the_effect_on_resuming() {
 #[test]
 fn a_mask_on_handle_or_perform_is_rejected() {
     let texts = [
-        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f(b.0: tobj, c.1: tobj, r.2: tobj) -> tobj {\n  let t.3: tobj = handle Ask((), b.0) { ask: c.1 } return r.2\n  return t.3\n}\n",
+        "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f(b.0: tobj, c.1: tobj, r.2: tobj) -> tobj {\n  let t.3: tobj = handle Ask(b.0) { ask: c.1 } return r.2\n  return t.3\n}\n",
         "effect Ask { ask(tobj) -> tobj }\nentry f\nfn f() -> tobj {\n  let t.0: tobj = perform Ask.ask(1)\n  return t.0\n}\n",
     ];
     let errors: Vec<String> = texts
@@ -759,7 +759,7 @@ fn prims_and_clauses_are_accepted_after_the_evidence_pass() {
 }
 
 /// EP の後の段が拒むエフェクトの命令と、その文言。
-fn effect_instructions() -> [(String, &'static str); 4] {
+fn effect_instructions() -> [(String, &'static str); 3] {
     [
         (
             format!(
@@ -769,14 +769,9 @@ fn effect_instructions() -> [(String, &'static str); 4] {
         ),
         (
             format!(
-                "{ASK}entry f\nfn f(b.0: tobj, c.1: tobj, r.2: tobj) -> tobj {{\n  let t.3: tobj = handle Ask((), b.0) {{ ask: c.1 }} return r.2\n  return t.3\n}}\n"
+                "{ASK}entry f\nfn f(b.0: tobj, c.1: tobj, r.2: tobj) -> tobj {{\n  let t.3: tobj = handle Ask(b.0) {{ ask: c.1 }} return r.2\n  return t.3\n}}\n"
             ),
             "a handler remains after the evidence pass in `f`",
-        ),
-        (
-            "entry f\nfn f(k.0: tobj) -> tobj {\n  let t.1: tobj = resume k.0((), ())\n  return t.1\n}\n"
-                .to_string(),
-            "a resume remains after the evidence pass in `f`",
         ),
         (
             format!(
@@ -1076,6 +1071,47 @@ fn g(h.0: obj lin, u.1: unit) -> tobj lin {
                 .to_string()
         )
     );
+}
+
+/// 分解した値より大きい印の変数は、caseでも`unpack`でも束縛できない (docs/spec/lir.mdの「Kind の印の検査」の
+/// 分解する所の検査)。
+#[test]
+fn a_variable_taken_out_of_a_value_has_at_most_its_mark() {
+    let case = |mark: &str| {
+        format!(
+            "\
+layout L {{ N, C(tobj, tobj) }}
+entry f
+fn f(r.0: tobj{mark}) -> int {{
+  switch r.0 L {{ #0 -> b1, #1(y.1: tobj poly, ys.2: tobj) -> b2 }}
+b1:
+  return 0
+b2:
+  return 1
+}}
+"
+        )
+    };
+    let unpack = |mark: &str| {
+        format!(
+            "\
+layout (,) {{ (,)(tobj, tobj) }}
+entry f
+fn f(r.0: obj{mark}) -> int {{
+  unpack r.0 (,) #0(y.1: tobj poly, z.2: tobj)
+  return 0
+}}
+"
+        )
+    };
+    let message = Err("`y.1` (poly) is taken out of `r.0` (unr) in `f`".to_string());
+    for text in [case(""), unpack("")] {
+        assert_eq!(check_translated(&text), message);
+        assert_eq!(check_evidence(&text), message);
+    }
+    for text in [case(" poly"), unpack(" poly"), case(" lin")] {
+        assert_eq!(check_translated(&text), Ok(()));
+    }
 }
 
 // 着地の印 `prompt v`

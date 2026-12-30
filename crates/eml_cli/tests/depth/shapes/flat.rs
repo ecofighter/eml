@@ -143,7 +143,7 @@ pub fn shared_clause(n: usize) -> Source {
     long_clause(n, "fn op x", &format!("y{} % 7", n - 1))
 }
 
-/// `k`を末尾でなく呼ぶ大きい節。どの地点も1つの写し`<g>{k}`を呼ぶ。
+/// `k`を末尾でなく呼ぶ大きい節。どの地点も節の関数そのものを呼ぶ。
 pub fn shared_ctl_clause(n: usize) -> Source {
     long_clause(n, "ctl op x k", &format!("k (y{} % 7) + 1", n - 1))
 }

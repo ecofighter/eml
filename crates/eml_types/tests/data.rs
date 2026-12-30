@@ -1,3 +1,7 @@
+use eml_hir::ValueItem;
+use eml_test_support::{check, short_text};
+use eml_types::{Lin, TypeKind};
+
 use crate::common::{check_short, check_text};
 
 #[test]
@@ -254,4 +258,145 @@ fn a_containers_element_arrow_is_not_widened() {
     };
     assert_eq!(codes_of(&widen("Array")), ["E2001"]);
     assert_eq!(codes_of(&widen("Chan.Chan")), ["E2001"]);
+}
+
+/// 資源は、注記`: Lin`ではなくフィールドだけで決まる(docs/spec/types.mdの「資源」)。コンストラクタが1つの型では、フィールドの資源の
+/// 結びに等しいので、型が`unr`でなければ`unr`でないフィールドがある。射影、更新、ローカル関数の環境が、元の値の後始末を足さない
+/// ことは、これに依る(docs/spec/core-ir.mdの「変換の規則」)。フィールドの型は、フィールドをすべて受ける
+/// パターンの変数の型から読む。
+#[test]
+fn the_resource_of_a_single_constructor_type_is_the_join_of_its_fields() {
+    let decls = "data Ghost a =\n  | Ghost Int\n\ndata Under a =\n  | Under Int (a -> Int)\n\ndata Once a =\n  | Once a (once Int -> Int)\n\ndata Job a : Lin =\n  | Job { input : a, name : String }\n\ndata Outer a =\n  | Outer Int (Job (a, Int))\n\ndata Loop a =\n  | Loop a (List (Loop a))";
+    let file = "MutArray Int";
+    let array = "(MutArray Int)";
+    let rows = [
+        (
+            format!("Ghost {array}"),
+            "(Ghost n)",
+            "n",
+            "Int".to_string(),
+            Lin::Unr,
+        ),
+        (
+            format!("Under {array}"),
+            "(Under n f)",
+            "(n, f)",
+            format!("(Int, {file} -> Int)"),
+            Lin::Unr,
+        ),
+        (
+            "Once Int".to_string(),
+            "(Once x f)",
+            "(x, f)",
+            "(Int, once Int -> Int)".to_string(),
+            Lin::Lin,
+        ),
+        (
+            "Once a".to_string(),
+            "(Once x f)",
+            "(x, f)",
+            "(a, once Int -> Int)".to_string(),
+            Lin::Lin,
+        ),
+        (
+            "Job Int".to_string(),
+            "(Job { input, name })",
+            "(input, name)",
+            "(Int, String)".to_string(),
+            Lin::Unr,
+        ),
+        (
+            "Job a".to_string(),
+            "(Job { input, name })",
+            "(input, name)",
+            "(a, String)".to_string(),
+            Lin::Poly,
+        ),
+        (
+            format!("Job {array}"),
+            "(Job { input, name })",
+            "(input, name)",
+            format!("({file}, String)"),
+            Lin::Lin,
+        ),
+        (
+            "Outer Int".to_string(),
+            "(Outer n job)",
+            "(n, job)",
+            "(Int, Job (Int, Int))".to_string(),
+            Lin::Unr,
+        ),
+        (
+            format!("Outer {array}"),
+            "(Outer n job)",
+            "(n, job)",
+            format!("(Int, Job ({file}, Int))"),
+            Lin::Lin,
+        ),
+        (
+            "Loop a".to_string(),
+            "(Loop x rest)",
+            "(x, rest)",
+            "(a, List (Loop a))".to_string(),
+            Lin::Poly,
+        ),
+        (
+            format!("Loop {array}"),
+            "(Loop x rest)",
+            "(x, rest)",
+            format!("({file}, List (Loop {array}))"),
+            Lin::Lin,
+        ),
+        (
+            format!("(Int, ({file}, Int))"),
+            "(n, (a, m))",
+            "(n, a, m)",
+            format!("(Int, {file}, Int)"),
+            Lin::Lin,
+        ),
+        (
+            "(Int, (String, Int))".to_string(),
+            "(n, (a, m))",
+            "(n, a, m)",
+            "(Int, String, Int)".to_string(),
+            Lin::Unr,
+        ),
+    ];
+    for (ty, pattern, fields, result, expected) in rows {
+        let checked = check(&format!(
+            "{decls}\n\nopen : {ty} -> {result}\nopen {pattern} = {fields}"
+        ));
+        assert_eq!(
+            short_text(checked.files(), &checked.diagnostics),
+            "",
+            "{ty}"
+        );
+        let open = checked
+            .program
+            .functions()
+            .find(|(id, def)| {
+                checked.program.modules[id.module].name == "Main" && def.name == "open"
+            })
+            .map(|(id, _)| id)
+            .expect("the function `open`");
+        let types = &checked.typed.types;
+        let TypeKind::Fn { param, .. } =
+            types.kind(checked.typed.decls[&ValueItem::Function(open)].ty)
+        else {
+            panic!("`open` is not a function");
+        };
+        assert_eq!(types.resource(*param), expected, "{ty}");
+        let locals = &checked.typed.bodies[open].locals;
+        assert_eq!(locals.iter().count(), fields.split(',').count(), "{ty}");
+        let has = |lin| {
+            locals
+                .iter()
+                .any(|(_, &field)| types.resource(field) == lin)
+        };
+        let join = [Lin::Lin, Lin::Poly]
+            .into_iter()
+            .find(|&lin| has(lin))
+            .unwrap_or(Lin::Unr);
+        assert_eq!(join, expected, "the fields of {ty}");
+    }
 }

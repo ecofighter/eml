@@ -19,10 +19,10 @@ use eml_lir::origins::SourceKind;
 use eml_lir::{Atom, Ctor, Fields, FnIdx, Mark, MaskRef, Prim, Repr, TUPLE, VarId, VarInfo};
 
 use super::instances::WrapperKey;
-use super::pattern::{Known, destructures};
+use super::pattern::Known;
 use super::program::{ProgramBuilder, VarOp, perform_call, var_perform_call, wrapper_base};
-use super::types::{skip_arrows, split_arrows};
-use super::{ContinuationForm, Exit, FnLowering, Param};
+use super::types::{mark, skip_arrows, split_arrows};
+use super::{Exit, FnLowering, Param};
 
 /// リストのリテラルが、要素を変数に持ったまま組む、数える要素の数の上限 (docs/spec/core-ir.mdの「変換の規則」)。
 const COUNTED_ABOVE: usize = 8;
@@ -92,11 +92,6 @@ enum Callee {
     Constructor {
         ctor: ConstructorId,
         callee: ExprId,
-    },
-    /// 直接の形の節の `k`。`k` は生の継続で、`arity` は状態のない handler で1、状態のある handler で2である。
-    Continuation {
-        k: Atom,
-        arity: usize,
     },
     /// 持ち上げたローカル関数 `local`。`arity` は宣言した引数の数で、持ち上げの捕まえる変数は呼ぶ位置で先に足す
     /// (docs/spec/core-ir.md の「ローカル関数の持ち上げ」)。
@@ -193,21 +188,7 @@ impl FnLowering<'_> {
             ctor,
             fields: Fields::every(fields.clone()),
         });
-        self.drop_unbound(value, &fields);
         fields
-    }
-
-    /// `unr`でない値から、`unpack`が束縛したフィールドのうち`unr`でないものを1つも取り出さないと、Perceusは
-    /// フィールドの消費でこの値を`release`で解かず、残る`decref`はV1に反する。`Lin`と宣言した型のフィールドが
-    /// `unr`だけの値である。決定木の葉の`drop`と同じく、分解した直後に手放す(docs/spec/core-ir.mdの「変換の規則」)。
-    pub(super) fn drop_unbound(&mut self, value: VarId, fields: &[VarId]) {
-        let linear = |var: VarId| self.builder.mark(var) != Mark::Unr;
-        if linear(value)
-            && self.program.rc_target(self.builder.repr(value))
-            && !fields.iter().any(|&field| linear(field))
-        {
-            self.bind("u", Repr::Unit, Mark::Unr, Rhs::Drop(Atom::Var(value)));
-        }
     }
 
     /// 式`id`が道なら、その道。持ち上げたローカル関数は使う所で閉包を作るので、道の根にならない
@@ -320,7 +301,7 @@ impl FnLowering<'_> {
     /// 型 `ty` の値を束縛する `bind`。
     fn bind_typed(&mut self, name: &str, ty: TypeId, rhs: Rhs) -> Atom {
         let repr = self.type_repr(ty);
-        let mark = self.program.mark(self.ctx.hir, self.ctx.store, ty);
+        let mark = mark(self.ctx.store, ty);
         self.bind(name, repr, mark, rhs)
     }
 
@@ -439,9 +420,7 @@ impl FnLowering<'_> {
                         self.ctx
                             .check_captures(closure_ty, rest, &captured, "partial application");
                     }
-                    Callee::Extern { .. }
-                    | Callee::Operation { .. }
-                    | Callee::Continuation { .. } => {}
+                    Callee::Extern { .. } | Callee::Operation { .. } => {}
                 }
             }
             let wrapper = self.callee_wrapper(callee);
@@ -449,7 +428,7 @@ impl FnLowering<'_> {
                 Callee::Local { local, .. } => self.lifted_args(local, args),
                 _ => args,
             };
-            let closure_mark = self.program.mark(self.ctx.hir, self.ctx.store, closure_ty);
+            let closure_mark = mark(self.ctx.store, closure_ty);
             return self.closure(wrapper, args, closure_mark);
         }
         let rest = args.split_off(arity);
@@ -527,7 +506,6 @@ impl FnLowering<'_> {
             Callee::Extern { row, callee: _ } => self.program.row(row).params.len(),
             Callee::Operation { op, .. } => self.ctx.hir[op].arity,
             Callee::Constructor { ctor, .. } => self.ctx.hir[ctor].fields.len(),
-            Callee::Continuation { arity, .. } => arity,
             Callee::Local { arity, .. } => arity,
         }
     }
@@ -551,10 +529,6 @@ impl FnLowering<'_> {
             Callee::Constructor { ctor, callee } => {
                 self.item_wrapper(ValueItem::Constructor(ctor), callee)
             }
-            // 引数の足りない `k` の呼び出しは `k` を関数の値として使うことになり、節を包む形にする (`continuation_forms`)
-            Callee::Continuation { .. } => {
-                unreachable!("a continuation in the direct form is always saturated")
-            }
             Callee::Local { target, .. } => target,
         }
     }
@@ -568,10 +542,7 @@ impl FnLowering<'_> {
         debug_assert!(
             matches!(
                 callee,
-                Callee::Function(_)
-                    | Callee::Continuation { .. }
-                    | Callee::Local { .. }
-                    | Callee::Extern { .. }
+                Callee::Function(_) | Callee::Local { .. } | Callee::Extern { .. }
             ) || (0..args.len()).all(|arrow| self.mask(id, arrow).is_none()),
             "an operation or constructor call has no recorded mask"
         );
@@ -615,16 +586,6 @@ impl FnLowering<'_> {
                 "t",
                 Rhs::call(perform_call(self.ctx.hir, self.ctx.effects, op, args)),
             ),
-            // 状態ありの最初の矢印は row が空の部分適用なので、関数と同じく最後の矢印の `mask` を使う
-            Callee::Continuation { k, arity: _ } => {
-                let mask = self.mask(id, args.len() - 1);
-                // 状態のない handler の状態は `()` である
-                let mut args = args.into_iter();
-                let arg = args.next().expect("a continuation takes a value");
-                let state = args.next().unwrap_or(Atom::Unit);
-                let call = Call::Resume { k, arg, state };
-                ("t", Rhs::Call { call, mask })
-            }
             Callee::Constructor { ctor, .. } => (
                 "d",
                 Rhs::Con {
@@ -702,23 +663,30 @@ impl FnLowering<'_> {
         function.expect("a call has at least one argument")
     }
 
-    /// 戻らない呼び出し `call` の前で、型検査が記録した変数 (`BodyTypes::implicit_drops`) のうち印が `unr` でないものを
-    /// 変数の番号の順に手放す。引数をすべて評価した後に置くので、引数の評価の間はまだ持っている。持ち越しのパスも
-    /// 同じ範囲で持つものとして数える。持ち上げたローカル関数は変数を持たないので、その捕まえる変数を手放す
-    /// (docs/spec/core-ir.md の「戻らない呼び出しの前の `drop`」と「ローカル関数の持ち上げ」)。
-    #[inline(never)]
+    /// 戻らない呼び出し`call`の前で手放す変数。型検査が記録した変数 (`BodyTypes::implicit_drops`) のうち、このinstance
+    /// での型の印が`unr`でないものである。印が`unr`の変数はPerceusが手放す。調べる値と融合した変数はこの場所で値を
+    /// 持たないことがあり、そうした変数の印はいつも`unr`である
+    /// (docs/spec/core-ir.mdの「戻らない呼び出しの前の `drop`」)。
+    fn dropped_before(&self, call: ExprId) -> Vec<LocalId> {
+        let recorded = self.ctx.types.implicit_drops.get(&call);
+        recorded
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&local| mark(self.ctx.store, self.ctx.types.locals[local]) != Mark::Unr)
+            .collect()
+    }
+
+    /// `dropped_before`の変数を、変数の番号の順に手放す。
     fn implicit_drops(&mut self, call: ExprId) {
-        let Some(locals) = self.ctx.types.implicit_drops.get(&call) else {
-            return;
-        };
         let mut vars: Vec<VarId> = Vec::new();
-        for &local in locals {
+        for local in self.dropped_before(call) {
             let atoms = if self.ctx.lifted.functions.contains_idx(local) {
                 self.lifted_args(local, Vec::new())
             } else {
                 debug_assert!(
                     self.locals.contains_key(&local),
-                    "internal error: in `{}`, an implicitly dropped local `{}` has no value",
+                    "internal error: in `{}`, the local `{}`, whose mark is not `unr`, has no value to drop",
                     self.ctx.root_name,
                     self.ctx.body.locals[local].name,
                 );
@@ -780,21 +748,45 @@ impl FnLowering<'_> {
                 }
             }
             ExprKind::Path(Res::Local(local)) => {
-                let k = self.locals[local];
-                match self.ctx.continuation_forms[*local] {
-                    ContinuationForm::Direct => Callee::Continuation {
-                        k,
-                        arity: self.ctx.body.continuations[*local],
-                    },
-                    // 包んだ `k` はクロージャなので、ほかの関数値と同じく矢印ごとの `mask` で `apply` する
-                    ContinuationForm::Wrapped => {
-                        return self.apply(id, callee_ty, k, 0, args, ty);
-                    }
-                }
+                return self.resumption(id, *local, callee_ty, args, ty);
             }
             _ => unreachable!("only a known callee is called without evaluating it"),
         };
         self.saturate(id, head, callee_ty, args, ty)
+    }
+
+    /// 節の`k`の呼び出し。`k`は関数の値だが、引数の数が分かっているので、状態の矢印と再開の矢印を1つの`apply`で渡す。
+    /// 状態のある`k`の最初の矢印は何も起こさない部分適用なので、関数の呼び出しと同じく最後の矢印の`mask`だけを使う。
+    #[inline(never)]
+    fn resumption(
+        &mut self,
+        id: ExprId,
+        k: LocalId,
+        callee_ty: TypeId,
+        mut args: Vec<Atom>,
+        ty: TypeId,
+    ) -> Atom {
+        let arity = self.ctx.body.continuations[k];
+        let callee = self.locals[&k];
+        if args.len() < arity {
+            return self.apply(id, callee_ty, callee, 0, args, ty);
+        }
+        let rest = args.split_off(arity);
+        let function_ty = skip_arrows(self.ctx.store, callee_ty, arity);
+        let rhs = Rhs::Call {
+            call: Call::Apply {
+                callee,
+                args,
+                yields: self.arrow_yields(id, arity - 1),
+                prompt: None,
+            },
+            mask: self.mask(id, arity - 1),
+        };
+        if rest.is_empty() {
+            return self.bind_typed("t", ty, rhs);
+        }
+        let function = self.bind_typed("t", function_ty, rhs);
+        self.apply(id, function_ty, function, arity, rest, ty)
     }
 
     /// 値の `if` と `match` の値。続きをラベルにして、枝からそこへ向かう。続きに向かうブロックが1本なら、そのブロック
@@ -910,9 +902,7 @@ impl FnLowering<'_> {
     fn lifted_value(&mut self, local: LocalId) -> Atom {
         let target = self.ctx.lifted.functions[local].target;
         let args = self.lifted_args(local, Vec::new());
-        let local_mark =
-            self.program
-                .mark(self.ctx.hir, self.ctx.store, self.ctx.types.locals[local]);
+        let local_mark = mark(self.ctx.store, self.ctx.types.locals[local]);
         self.closure(target, args, local_mark)
     }
 
@@ -978,20 +968,14 @@ impl FnLowering<'_> {
         let effect = effect.expect("a program without errors handles a known effect");
         let ty = self.ty(id);
         // 初期値は本体と節を持ち上げる前に評価する(docs/spec/expressions.mdのパラメータ付きhandler)
-        let init_atom = match init {
-            Some(init) => self.atom(init),
-            None => Atom::Unit,
-        };
+        let init_atom = init.map(|init| self.atom(init));
         let prefix = format!(
             "{}$handle{}",
             self.ctx.root_name, self.ctx.numbering.handlers[id]
         );
         let unit = [(None, Repr::Unit, Mark::Unr)];
         let handled_ty = self.ty(handled.body);
-        let handled_ret = (
-            self.type_repr(handled_ty),
-            self.program.mark(self.ctx.hir, self.ctx.store, handled_ty),
-        );
+        let handled_ret = (self.type_repr(handled_ty), mark(self.ctx.store, handled_ty));
         let source = self.ctx.nested_source(
             self.program,
             SourceKind::Handle,
@@ -1020,21 +1004,15 @@ impl FnLowering<'_> {
             let clause = *written
                 .get(&op)
                 .expect("a program without errors has a clause for every operation");
-            // 生の継続に結ぶ名前が`continuations`から漏れると、その名前を閉包として`apply`してしまう。
-            // 記憶の安全を守るため、debugでないビルドでも節ごとに確かめる(docs/spec/core-ir.mdの「変換の規則」)
-            if let Some(k) = clause.k() {
-                let body = self.ctx.body;
-                assert!(
-                    !destructures(body, self.ctx.hir, k),
-                    "the continuation pattern of a clause does not destructure"
-                );
-                assert!(
-                    body.pat_bindings(k)
-                        .into_iter()
-                        .all(|local| body.continuations.contains_idx(local)),
-                    "every name of a continuation is in the continuation table"
-                );
-            }
+            // `k`として渡す関数の値の引数の数を、EPと`optimize`は`init`の有無から決める。型の矢印の数と違えば、
+            // `apply`が部分適用か適用のしすぎになり、verifierは見つけられない(docs/spec/core-ir.mdの「変換の規則」)
+            debug_assert!(
+                clause.k().is_none_or(|k| {
+                    let arity = 1 + usize::from(!stateless);
+                    skip_arrows(self.ctx.store, self.pat_type(k), arity) == ty
+                }),
+                "`k` takes a state exactly when its handler has one"
+            );
             let name = format!("{prefix}${}", self.ctx.hir[op].name);
             let kind = SourceKind::Clause(format!(
                 "{}.{}",
@@ -1157,18 +1135,17 @@ impl FnLowering<'_> {
             unreachable!("a value with fields is a variable")
         };
         let ty = self.ty(id);
-        let info = VarInfo::new(
-            "f",
-            self.type_repr(ty),
-            self.program.mark(self.ctx.hir, self.ctx.store, ty),
-        );
+        // 読む式の矢印は広がるので、式の型の印は`unr`の値のフィールドでも`poly`か`lin`になる(docs/spec/types.mdの
+        // 「値を読む式の矢印の線形性」)。広がった分は資源を表さないので、取り出す変数の印は値の印までに抑える
+        // (docs/spec/core-ir.mdの「translate が決める印」)
+        let taken = mark(self.ctx.store, ty).meet(self.builder.mark(value));
+        let info = VarInfo::new("f", self.type_repr(ty), taken);
         let field = self.builder.var(info);
         self.builder.emit(StmtKind::Unpack {
             value,
             ctor,
             fields: Fields::at(index, field),
         });
-        self.drop_unbound(value, &[field]);
         Atom::Var(field)
     }
 
@@ -1187,7 +1164,7 @@ impl FnLowering<'_> {
         let marks: Vec<Mark> = update
             .fields
             .iter()
-            .map(|&ty| self.program.mark(self.ctx.hir, self.ctx.store, ty))
+            .map(|&ty| mark(self.ctx.store, ty))
             .collect();
         let written = update.written.clone();
         let mut values = Vec::with_capacity(fields.len());
@@ -1248,10 +1225,7 @@ impl FnLowering<'_> {
             VarClass::Array => VarOp::Take,
         };
         let ty = self.ty(id);
-        let result = (
-            self.type_repr(ty),
-            self.program.mark(self.ctx.hir, self.ctx.store, ty),
-        );
+        let result = (self.type_repr(ty), mark(self.ctx.store, ty));
         self.var_perform(id, var, op, vec![Atom::Unit], result)
     }
 
@@ -1285,7 +1259,7 @@ impl FnLowering<'_> {
                 .get(id)
                 .expect("every lambda has its row classified"),
         );
-        let lambda_mark = self.program.mark(self.ctx.hir, self.ctx.store, lambda_ty);
+        let lambda_mark = mark(self.ctx.store, lambda_ty);
         let source = self
             .ctx
             .nested_source(self.program, SourceKind::Lambda, body.exprs[id].range);
@@ -1329,11 +1303,7 @@ impl FnLowering<'_> {
             .iter()
             .map(|&pat| {
                 let ty = self.pat_type(pat);
-                (
-                    Some(pat),
-                    self.type_repr(ty),
-                    self.program.mark(self.ctx.hir, self.ctx.store, ty),
-                )
+                (Some(pat), self.type_repr(ty), mark(self.ctx.store, ty))
             })
             .collect();
         if stateless {
@@ -1343,10 +1313,7 @@ impl FnLowering<'_> {
         let ret_ty = self.ty(closure.body);
         let (kind, range) = source;
         let source = self.ctx.nested_source(self.program, kind, range);
-        let ret = (
-            self.type_repr(ret_ty),
-            self.program.mark(self.ctx.hir, self.ctx.store, ret_ty),
-        );
+        let ret = (self.type_repr(ret_ty), mark(self.ctx.store, ret_ty));
         self.lift(
             name,
             self.yields,
@@ -1382,7 +1349,9 @@ impl FnLowering<'_> {
         let body = self.lift(
             prefix.clone(),
             true,
-            self.ctx.body.scope_captures(scope),
+            self.ctx
+                .body
+                .scope_captures_and(scope, |id| self.dropped_before(id)),
             &[(None, Repr::Unit, Mark::Unr)],
             scope,
             scope_ret,
@@ -1404,7 +1373,7 @@ impl FnLowering<'_> {
         let ret = self.var_return(format!("{prefix}$return"), class, scope_ret, state, result);
         let call = Call::Handle {
             effect: self.ctx.effects.of(self.ctx.body.vars[var].effect),
-            init: init_atom,
+            init: Some(init_atom),
             body,
             clauses,
             ret,
@@ -1438,9 +1407,9 @@ impl FnLowering<'_> {
         Atom::Fn(function)
     }
 
-    /// 変数の操作 `op` の節。引数は操作の引数、`k`、状態の順で、本体は `mask` のない末尾の `resume k(v, s)` で
-    /// 終わる。状態を渡す形の特殊化が「すぐに再開する節」として受け付ける形である。節は `Panic` を起こさない。
-    /// 添字の範囲は使う所の `check_index` が確かめてある (docs/spec/core-ir.md の「`var` の変換」)。
+    /// 変数の操作`op`の節。引数は操作の引数、`k`、状態の順で、本体は末尾の再開`apply k(v, s)`で
+    /// 終わる。状態を渡す形の特殊化が「すぐに再開する節」として受け付ける形である。節は`Panic`を起こさない。
+    /// 添字の範囲は使う所の`check_index`が確かめてある (docs/spec/core-ir.mdの「`var` の変換」)。
     fn var_clause(
         &mut self,
         name: String,
@@ -1460,6 +1429,7 @@ impl FnLowering<'_> {
         // 変数の操作はどれも1回だけ再開する
         params.push(("k", (Repr::TObj, Mark::Lin)));
         params.push(("st", state));
+        let yields = self.yields;
         self.synthesized(name, &params, result, |builder, program, args| {
             let (k, st) = (args[args.len() - 2], args[args.len() - 1]);
             let (value, next) = match op {
@@ -1514,10 +1484,11 @@ impl FnLowering<'_> {
                     (Atom::Unit, written)
                 }
             };
-            let call = Call::Resume {
-                k,
-                arg: value,
-                state: next,
+            let call = Call::Apply {
+                callee: k,
+                args: vec![value, next],
+                yields,
+                prompt: None,
             };
             Atom::Var(builder.bind(VarInfo::new("t", result.0, result.1), Rhs::call(call)))
         })
@@ -1584,10 +1555,7 @@ impl FnLowering<'_> {
     #[inline(never)]
     fn index(&mut self, id: ExprId, base: IndexBase, index: ExprId) -> Atom {
         let ty = self.ty(id);
-        let element = (
-            self.type_repr(ty),
-            self.program.mark(self.ctx.hir, self.ctx.store, ty),
-        );
+        let element = (self.type_repr(ty), mark(self.ctx.store, ty));
         match (self.ctx.types.indexes[id], base) {
             (IndexTarget::ArrayVar, IndexBase::Var(var)) => {
                 let index = self.atom(index);
