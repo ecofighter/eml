@@ -3124,16 +3124,16 @@ impl<M: Mode> Ctx<M> {
         Ok(e)
     }
 
-    /// 今の `evv` を先頭からたどり、エフェクト `effect` の最初の evidence を `dup` して返す。速いモードの1歩は、
-    /// 節点の `meta` を作っておいた値と1回比べ、次の節点を読むだけである (docs/spec/lir.md の「evidence を探す」)。
+    /// 今の`evv`を先頭からたどり、エフェクト`effect`の最初のevidenceを`dup`して返す。なければ`NoHandler`を返す。
+    /// 速いモードの1歩は、リストの終わりかを確かめ、節点の`meta`を作っておいた値と1回比べ、次の節点を読むだけである
+    /// (docs/spec/lir.mdの「evidence を探す」)。
     ///
     /// # Safety
-    /// `heap_mut` の前提を守っている。速いモードでは、`evv` にエフェクト `effect` の evidence がある。検査モードは、
-    /// なければ `NoHandler` を、形の違う節点や上限を超える長さには `BadEvidence` を返す。
+    /// `heap_mut`の前提を守っている。検査モードは、形の違う節点や上限を超える長さには`BadEvidence`を返す。
     pub unsafe fn ev_lookup(&mut self, effect: u16) -> (r: Result<Word, HeapError>)
         requires
             old(self).wf(),
-            !M::CHECKED ==> old(self).lookup(effect) is Some,
+            !M::CHECKED ==> old(self).held_ok(),
         ensures
             final(self).wf(),
             r is Err ==> final(self).heap_spec().settled_heap() == old(
@@ -3141,7 +3141,7 @@ impl<M: Mode> Ctx<M> {
             ).heap_spec().settled_heap(),
             final(self).evv_spec() == old(self).evv_spec(),
             final(self).yield_spec() == old(self).yield_spec(),
-            !M::CHECKED ==> r is Ok,
+            !M::CHECKED ==> r is Ok || r == Err::<Word, HeapError>(HeapError::NoHandler),
             old(self).held_ok() && old(self).lookup(effect) is Some ==> (r matches Ok(e) && {
                 &&& e == old(self).lookup(effect)->0
                 &&& final(self).held_ok()
@@ -3150,10 +3150,9 @@ impl<M: Mode> Ctx<M> {
                 &&& final(self).ev_tag(e) == effect + 1
                 &&& final(self).evolved_by(*old(self), |b: usize| points(e, b), Set::empty())
             }),
-            M::CHECKED && old(self).held_ok() && old(self).lookup(effect) is None ==> r == Err::<
-                Word,
-                HeapError,
-            >(HeapError::NoHandler),
+            old(self).held_ok() && old(self).lookup(effect) is None ==> r == Err::<Word, HeapError>(
+                HeapError::NoHandler,
+            ),
     {
         let ghost s0 = *self;
         let ghost c = s0.held_ok();
@@ -3201,7 +3200,7 @@ impl<M: Mode> Ctx<M> {
                     &&& M::CHECKED ==> steps == i
                     &&& s.len() <= self.max_evv
                 },
-                !M::CHECKED ==> c && find(s.subrange(i, s.len() as int), tag) is Some,
+                !M::CHECKED ==> c,
             ensures
                 self.wf(),
                 self.heap == s0.heap,
@@ -3248,15 +3247,15 @@ impl<M: Mode> Ctx<M> {
                 }
                 lemma_unit_bits();
             }
-            if M::CHECKED {
-                if node.bits() == 1 {
-                    proof {
-                        if c {
-                            assert(rest.len() == 0);
-                        }
+            if node.bits() == 1 {
+                proof {
+                    if c {
+                        assert(rest.len() == 0);
                     }
-                    return Err(HeapError::NoHandler);
                 }
+                return Err(HeapError::NoHandler);
+            }
+            if M::CHECKED {
                 if steps >= self.max_evv || !node.is_ptr() {
                     return Err(HeapError::BadEvidence);
                 }
@@ -3498,23 +3497,25 @@ impl<M: Mode> Ctx<M> {
     ///
     /// # Safety
     /// `heap_mut`の前提を守っている。`w`は即値か、このヒープか付けた塊の生きている物体を指す。速いモードでは、`w`は
-    /// `evv`のリストで、各エフェクトの最初の項目について合うevidenceを`keep + skip`個以上持つ (`mask_spec`と
-    /// `skip_total`)。同じエフェクトの後の項目は使わないので、その数は求めない。検査モードは写す前にリストをたどって
-    /// 確かめ、合うevidenceが足りなければ`NoHandler`を、形の違う節点や上限を超える長さには`BadEvidence`を
-    /// 返す。
+    /// `evv`のリストである。各エフェクトの最初の項目について、合うevidenceが`keep + skip`個に足りなければ`NoHandler`を
+    /// 返す (`mask_spec`と`skip_total`)。同じエフェクトの後の項目は使わないので、その数は見ない。速いモードは写し
+    /// ながら気づくので、`Err`のときに途中までの写しが残る。呼ぶ側はrunを終える。検査モードは写す前にリストをたどって
+    /// 確かめ、形の違う節点や上限を超える長さには`BadEvidence`を返す。
     #[verifier::spinoff_prover]
+    #[verifier::rlimit(40)]
     pub unsafe fn evv_mask(&mut self, items: &[MaskItem], w: Word) -> (r: Result<Word, HeapError>)
         requires
             old(self).wf(),
             old(self).heap_spec().word_in(w),
-            !M::CHECKED ==> old(self).evv_wf(w) && mask_spec(items@, old(self).evv_seq(w)).len()
-                + skip_total(items@) == old(self).evv_seq(w).len(),
+            !M::CHECKED ==> old(self).held_ok() && old(self).evv_wf(w),
         ensures
             final(self).wf(),
-            r is Err ==> *final(self) == *old(self),
+            M::CHECKED && r is Err ==> *final(self) == *old(self),
             final(self).evv_spec() == old(self).evv_spec(),
             final(self).yield_spec() == old(self).yield_spec(),
-            !M::CHECKED ==> r is Ok,
+            !M::CHECKED ==> r is Ok || r == Err::<Word, HeapError>(HeapError::NoHandler),
+            !M::CHECKED && mask_spec(items@, old(self).evv_seq(w)).len() + skip_total(items@)
+                != old(self).evv_seq(w).len() ==> r == Err::<Word, HeapError>(HeapError::NoHandler),
             old(self).held_ok() && old(self).evv_wf(w) && mask_spec(
                 items@,
                 old(self).evv_seq(w),
@@ -3533,8 +3534,8 @@ impl<M: Mode> Ctx<M> {
         let ghost m = skip_total(items@);
         let ghost f = choose|f: nat| #[trigger] path(hs, w, f) is Some;
         let ghost s = seq_of(hs, w);
-        let ghost c = s0.held_ok() && s0.evv_wf(w) && mask_spec(items@, s0.evv_seq(w)).len() + m
-            == s0.evv_seq(w).len();
+        let ghost enough = mask_spec(items@, s0.evv_seq(w)).len() + m == s0.evv_seq(w).len();
+        let ghost c = s0.held_ok() && s0.evv_wf(w) && (M::CHECKED ==> enough);
         let ghost z = |b: usize| 0int;
         let ghost none = Set::<usize>::empty();
         let ghost mut bound: nat = 0;
@@ -3553,7 +3554,12 @@ impl<M: Mode> Ctx<M> {
                 lemma_path_walkable(hs, w, f, s);
                 lemma_mask_count(items@, s, hs, w, 0);
                 if !M::CHECKED {
-                    bound = lemma_cut(items@, hs, w, s.len(), 0);
+                    bound =
+                    if enough {
+                        lemma_cut(items@, hs, w, s.len(), 0)
+                    } else {
+                        s.len()
+                    };
                 }
             }
         }
@@ -3597,6 +3603,10 @@ impl<M: Mode> Ctx<M> {
                 self.heap.wf(),
                 self.heap.safe_settleable(),
                 !M::CHECKED ==> c,
+                c ==> s0.held_ok(),
+                s0.native.yielding.wf(),
+                s0 == *old(self),
+                enough == (mask_spec(items@, s0.evv_seq(w)).len() + m == s0.evv_seq(w).len()),
                 self.evv == s0.evv,
                 self.native.yielding == s0.native.yielding,
                 self.max_evv == s0.max_evv,
@@ -3605,7 +3615,9 @@ impl<M: Mode> Ctx<M> {
                 total as int == m,
                 none == Set::<usize>::empty(),
                 z == (|b: usize| 0int),
-                mask_walk(items@, hs, w, bound),
+                walkable(hs, w, bound),
+                M::CHECKED || enough ==> mask_walk(items@, hs, w, bound),
+                !M::CHECKED && !enough ==> bound == s.len(),
                 M::CHECKED ==> mask_dups(items@, hs, w, bound),
                 bound <= s0.max_evv,
                 i <= bound,
@@ -3640,9 +3652,28 @@ impl<M: Mode> Ctx<M> {
         {
             let ghost h0 = self.heap;
             proof {
-                if i as nat == bound {
-                    assert(false);
+                lemma_unit_bits();
+                if M::CHECKED || enough {
+                    if i as nat == bound {
+                        assert(false);
+                    }
+                    assert(walk_node(hs, nth(hs, w, i as nat)));
+                    assert(node.is_ptr_spec());
+                    assert(node.bits_spec() != 1);
                 }
+                if c {
+                    lemma_path_nth(hs, w, f, s, i as nat);
+                }
+            }
+            if node.bits() == 1 {
+                proof {
+                    if !M::CHECKED {
+                        self.lemma_mask_stopped(s0);
+                    }
+                }
+                return Err(HeapError::NoHandler);
+            }
+            proof {
                 lemma_walk_kept(h0, hs, w, bound);
                 assert(walk_node(hs, nth(hs, w, i as nat)));
                 assert(nth(h0, w, i as nat) == node);
@@ -3781,6 +3812,12 @@ impl<M: Mode> Ctx<M> {
         }
         let ghost h5 = self.heap;
         proof {
+            if !M::CHECKED && !enough {
+                lemma_dropped_grows(items@, hs, w, i as nat, s.len());
+                lemma_dropped_bound(items@, hs, w, s.len());
+                lemma_mask_count(items@, s, hs, w, 0);
+                assert(false);
+            }
             if (i as nat) < bound {
                 assert(wdropped(items@, hs, w, i as nat) < m);
             }

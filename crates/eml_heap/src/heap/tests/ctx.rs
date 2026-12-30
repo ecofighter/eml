@@ -465,9 +465,22 @@ fn bad_evidence_is_reported_in_checked_mode<M: Mode>() {
             ctx.ev_new(u16::MAX, 1, UNIT, UNIT).unwrap_err(),
             HeapError::BadEvidence
         );
-        // 合う evidence がない
-        assert_eq!(ctx.ev_lookup(7).unwrap_err(), HeapError::NoHandler);
     }
+}
+
+/// 合うevidenceは、空の`evv`にも、ほかのエフェクトのevidenceだけを持つ`evv`にもない。
+fn a_lookup_past_the_end_finds_no_handler<M: Mode>() {
+    let mut ctx = ctx::<M>();
+    unsafe {
+        assert_eq!(ctx.ev_lookup(7).unwrap_err(), HeapError::NoHandler);
+        let evs = [0, 1].map(|effect| push(&mut ctx, effect, 1));
+        assert_eq!(ctx.ev_lookup(7).unwrap_err(), HeapError::NoHandler);
+        for ev in evs {
+            ctx.heap_mut().decref(ev).unwrap();
+        }
+    }
+    clear(&mut ctx);
+    assert_eq!(super::mortal(&mut ctx), 0);
 }
 
 /// `evv` の長さの上限が 0 なら、空のリストにも節点を足せない (docs/spec/object-model.md の「実行文脈 `Ctx`」)。
@@ -629,9 +642,6 @@ fn a_mask_that_keeps_and_skips_more_evidence_than_the_list_holds<M: Mode>() {
 
 /// evv は先頭から 1、0 のエフェクトの evidence で、`items` には合う evidence が足りない。
 fn a_refused_mask<M: Mode>(items: &[MaskItem]) {
-    if !M::CHECKED {
-        return;
-    }
     let mut ctx = ctx::<M>();
     let _e0 = push(&mut ctx, 0, 1);
     let _e1 = push(&mut ctx, 1, 1);
@@ -639,9 +649,11 @@ fn a_refused_mask<M: Mode>(items: &[MaskItem]) {
         let list = ctx.evv_get().unwrap();
         let before = super::mortal(&mut ctx);
         assert_eq!(ctx.evv_mask(items, list).unwrap_err(), HeapError::NoHandler);
-        // 確保の前に断るので、写しは残らず、たどった数も数えない
-        assert_eq!(super::mortal(&mut ctx), before);
-        assert_eq!(ctx.stats().evidence_steps, 0);
+        // 検査モードは確保の前に断るので、写しは残らず、たどった数も数えない
+        if M::CHECKED {
+            assert_eq!(super::mortal(&mut ctx), before);
+            assert_eq!(ctx.stats().evidence_steps, 0);
+        }
     }
 }
 
@@ -1032,6 +1044,7 @@ both_modes!(
     a_mask_skips_the_first_matches_of_each_item,
     a_mask_keeps_the_first_matches_before_it_skips,
     a_second_item_of_the_same_effect_is_ignored,
+    a_lookup_past_the_end_finds_no_handler,
     a_mask_that_skips_more_evidence_than_the_list_holds,
     a_mask_that_keeps_and_skips_more_evidence_than_the_list_holds,
     a_cyclic_evv_stops_at_the_limit,

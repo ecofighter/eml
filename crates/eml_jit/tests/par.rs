@@ -13,7 +13,7 @@ use eml_sched::config::Sched;
 use eml_test_support::{capture, execute, link};
 
 use crate::common::native::{
-    clif, interrupting_host, machine, program, run_lir, run_shallow, run_unverified,
+    agree, clif, interrupting_host, machine, native, program, run_lir, run_shallow, run_unverified,
 };
 
 /// 組の構築子、`Panic`と`Fail`のエフェクト、`prompt$`とその補助の関数である。
@@ -1003,7 +1003,7 @@ fn noisy(p.0: unit) -> tobj {
     #[test]
     fn a_child_operation_finds_no_evidence_of_the_parents_handler() {
         for (left, right) in [("fail7", "two"), ("one", "fail7")] {
-            let (out, result) = run_par(&format!(
+            let text = with_prelude(&format!(
                 "\
 entry main
 fn main() -> unit {{
@@ -1016,9 +1016,11 @@ fn body(p.0: unit) -> tobj {{
 }}
 "
             ));
+            agree(&text);
+            let (out, result) = native(&text);
             assert_eq!(out, "", "{left}, {right}");
             assert_eq!(
-                error_text(result),
+                result.unwrap_err(),
                 "no evidence of the effect is in the evv in `<native code>`",
                 "{left}, {right}"
             );

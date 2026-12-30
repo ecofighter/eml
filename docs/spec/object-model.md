@@ -846,7 +846,7 @@ token (`Token`) はどちらのモードでも1語である。ネイティブの
 - 添字の範囲の外 (`OutOfBounds`)。`field` と `set_field` は、添字が走査する語を指さないことを断る。`raw` と `set_raw` は、添字が走査する語の後のブロックの中の語を指さないことを断り、ペイロードが不透明な物体 (`Foreign`、`String`、`Bytes`、`Raw`) を `WrongKind` で断る。`scanned` は、添字が走査する語の数以上であることを断る。`unboxed_word` と `unboxed_put` は添字が要素の数以上であることを、`unboxed_copy` は写す数がどちらかの要素の数を超えることを断る。走査する語に生の値を書くと、解放の連鎖がその値をポインタとして読み、`Foreign` の破棄処理の表を上書きすると、破棄処理が正しくない関数のポインタを呼ぶ。`String` と `Bytes` の長さの語と `Raw` の要素の数を書き換えると、`string`、`bytes`、`unboxed_word` が容量の外を読む。どれも検査モードの安全を崩すので、断る
 - `Ctx` の基本操作の誤り (下の「実行文脈 `Ctx`」)
   - 節点、evidence、エントリの表の形が違うこと、エントリの欄の番号がエントリの数以上であること、エントリの欄に2回入れること、`evv` の長さが上限を超えること、`ev_new` のエフェクトの番号が 65535 であること、`ev_set_clause` で `lin` ビットの立った節の本体を入れること (`BadEvidence`)
-  - `ev_lookup` と `evv_mask` で、合う evidence が `evv` にないこと (`NoHandler`)
+  - `ev_lookup`と`evv_mask`で、合うevidenceが`evv`にないこと (`NoHandler`)。速いモードでも返す (下の「速いモードと検査モード」)
   - 空の根を読むことと、空でない根に置くこと (`RootMisuse`)。速いモードでも返す (下の「セッションの根」)
   - yield の状態についての前提を破ること (`YieldMisuse`)。yield 中の `yield_to` と `yield_abort`、物体でない宛先、yield していないときの `yield_cont_take`、`yield_cont_set`、`yield_finish`、κ の欄が空でないときの `yield_cont_set` と `yield_finish` がこれに当たる
 - 退かせる ID (`par` の子、タスク、channel) の物体が残っていること (`TransferLeak`)。移し戻しの漏れである。誤りが持つ `live` は残った物体の数で、`u32` に収まらなければ `u32::MAX` にする。見つかるのは、子の ID が持つ rc が正の物体が残るときだけである。子が確保した物体と、`share` で子へ所有を移した物体がこれに当たる。fork で共有にした物体だけから成る値の移し戻しの漏れは見つからない。上の「論理的な worker ID」
@@ -1069,12 +1069,12 @@ verifierが確かめるReprが、どの基本操作でも`ev_shape`と`evv_wf`�
 | `switch_task(l, worker)` | 切り替えた後の文脈(`evv`がl、workerが`worker`)で`held_ok()` | `evv`をlに、workerを`worker`にし、元の`evv`を返す。RCに触れない(上の「タスクの切り替え」) |
 | `evv_push(l, e)` | `evv_wf(l)`、l の長さが `max_evv` より小さい、`ev_shape(e)` | e と同じ tag の新しい節点を返す。結果の `evv_seq` は、(tag, e) の後に `evv_seq(l)` を続けた列である |
 | `evv_enter(l, e)` | `evv_wf(l)`、lの長さが`max_evv`より小さい、`ev_shape(e)` | `evv_push`と同じだが、eは借りる。節点はeの新しい参照を持ち、呼ぶ側は自分の参照を持ったままである。eは`ev_shape`を満たしたままで、tag、エントリの表、状態、外側とrcの符号は変わらない。検査モードは、何も変える前にeの形とlの長さとeの`dup`を確かめる |
-| `evv_mask(items, w)` | `evv_wf(w)`、どの項目についても合う組が n + m 個以上ある (`mask_spec(items, evv_seq(w))` の長さに、各エフェクトの先の項目の m を足すと、`evv_seq(w)` の長さになる) | 結果の `evv_seq` は `mask_spec(items, evv_seq(w))` である。除いた最後の節点までに残す節点を写し、その後ろは元のリストを共有する |
+| `evv_mask(items, w)` | `evv_wf(w)` | どの項目についても合う組がn + m個以上あれば (`mask_spec(items, evv_seq(w))`の長さに、各エフェクトの先の項目のmを足すと、`evv_seq(w)`の長さになる)、結果の`evv_seq`は`mask_spec(items, evv_seq(w))`である。除いた最後の節点までに残す節点を写し、その後ろは元のリストを共有する。足りなければ`NoHandler`を返す |
 | `ev_new(effect, n_ops, state, outer)` | `evv_wf(outer)`、effect が 65535 より小さい | 欄が `n_ops` 個でどれも `()` のエントリの表と、それを指す tag が effect + 1 の evidence を作る |
 | `ev_set_clause(ev, op, c)` | `ev_shape(ev)`、op がエントリの数より小さい、欄が `()`、エントリの表の rc が正、c が `lin` ビットを持たない | エントリの欄 op を c にする |
 | `ev_renew(ev, state)` | `ev_shape(ev)` | ev と同じエントリの表と tag を持ち、状態を state に、外側を今の `evv` にした新しい evidence を作る |
 | `ev_retire(ev)` | `ev_shape(ev)` | どちらのモードも、初めにevの状態と外側の`evv`が`()`かを確かめ、そうでなければ何も変えずに`BadEvidence`を返す。evが一意 (rcが1) なら、RCに触れずにそのまま返す。そうでなければ、evのtagとエントリの表を持ち、状態と外側を`()`にした新しい局所のevidenceを作り、evを手放す。新しいevidenceは表の参照を1つ多く持つ。どちらの道でも、結果は`ev_shape`を満たす局所のevidenceである。確かめる前には何も手放さないので、この操作で`Lin`の値の後始末は起きない。検査モードは、evidenceでない物体にも`BadEvidence`を返す。写す道の検査モードでは、evの`decref`が誤り (`UnknownPage`、`UseAfterFree`、`WrongOwner`、`CountedImmortal`、`ImmortalOverRelease`、`LinShared`、手放す連鎖の誤り) を返すと、表の`dup`と新しいevidenceの確保の後で`Err`を返す。その後は`Ctx`を落とすことしかできない |
-| `ev_lookup(effect)` | `evv` に tag が effect + 1 の組がある | `evv_seq(evv)` で tag が effect + 1 の最初の evidence を `dup` して返す |
+| `ev_lookup(effect)` | - | `evv_seq(evv)`でtagがeffect + 1の最初のevidenceを`dup`して返す。なければ`NoHandler`を返す |
 | `ev_clause(ev, op)` | `ev_shape(ev)`、op がエントリの数より小さい | エントリの欄 op を `dup` して返す |
 | `ev_evv(ev)` | `ev_shape(ev)` | 外側の `evv` を `dup` して返す |
 | `ev_take_state(ev)` | `ev_shape(ev)`、ev の rc が正 | 状態を返し、欄を `()` にする |
@@ -1094,18 +1094,19 @@ verifierが確かめるReprが、どの基本操作でも`ev_shape`と`evv_wf`�
 - `ev_set_state` が ev の参照を s と別に求めるのは、元の状態を手放す連鎖が ev 自身に届いても、ev を空けないためである。EP が出すコードでは、状態は退いた evidence にしか届かないので (上の「evidence の3つの物体」)、連鎖は走っている ev に届かない。契約は、この不変条件がなくても ev を空けない形にしてある
 - `ev_new`はエントリの数を引数で受ける。ネイティブのコードは、エフェクトの操作の数をコードの定数として持つためである
 - evidence (3語) と節点 (2語) は、`field`と`set_field`で読み書きする。速いモードで1回の読み込みで済むためである。エントリの表は、欄が255個以上なら先頭に数の語があるので (上の「ヘッダ」)、`scanned`で読み、書くときは`scan_first(scan) + op`の位置に書く (上の「語の位置」)
-- `perform` の道は `ev_lookup` と `ev_clause` である。速いモードの `ev_lookup` の1歩は、節点の `meta` を、作っておいた値 (tag が effect + 1、走査する語が2つ、`Data`、`lin` ビットなし) と1回比べ、次の節点を1回読むだけである
+- `perform`の道は`ev_lookup`と`ev_clause`である。速いモードの`ev_lookup`の1歩は、リストの終わり (`()`) かを1回確かめ、節点の`meta`を、作っておいた値 (tagがeffect + 1、走査する語が2つ、`Data`、`lin`ビットなし) と1回比べ、次の節点を1回読むだけである
 - `evv_mask`の`items`は`&[MaskItem]`である。`MaskItem`は、n (`keep`) とm (`skip`) (どちらも`u32`) とエフェクトの番号`effect` (`u16`) をこの順に持つ、`#[repr(C)]`で`Copy`の構造体である。ネイティブのコードは`Image`の行をその場で読ませるので、並びを固定する。項目の昇順と重なりのなさとmが1以上であることはverifierが確かめ、`evv_mask`の前提には入れない。コードを追記するエンジンはセッションでエフェクトの番号を引き直すので ([LIR](lir.md)の「追記」)、`evv_mask`に届く並びはverifierを通った並びそのものでないためである。写す節点は先頭から順に作り、1つ前の写しの次の欄を`set_field`で書く。除いた数を配列にも`Vec`にも持たず、tagに合う項目のある節点ごとに、それより前の節点を先頭からたどり直して数える。たどり直しは、合う節点をn個見つけるまでとn + m個見つけるまでの高々2回で、n + mは桁があふれないよう`u64`で比べる。節点ごとに`items`も見直す。そのため、たどった先頭のi個の節点のうち、tagに合う項目のある節点がp個で、項目の数がqなら、費用はO(i·q + p·i) である。`evv_mask`を通るのは`mask`の包みと`mask$`だけで ([Core IR](core-ir.md)の「`mask`の包み」)、`perform`の道にはない
 - evidenceと節点は不死の物体にしない。`freeze`はヒープを消費し、evidenceは定数にしないためである
 
 ### 速いモードと検査モード
 
-- 核の操作と同じ分け方にする。速いモードは上の表の前提を安全の前提にし、検査モードは確かめて `Err` を返す (上の「報告する誤り」)
+- 核の操作と同じ分け方にする。速いモードは上の表の前提を安全の前提にし、検査モードは確かめて`Err`を返す (上の「報告する誤り」)
+- 合うevidenceがあることは、どちらのモードでも前提にしない。`ev_lookup`と`evv_mask`は、なければ`NoHandler`を返す。それはrowか`mask`を扱うパスの誤りで、前提にすると、`unsafe`を書かないプログラムが無関係の記憶を読むためである。見つけたevidenceが、型と`mask`の選ぶhandlerのものであることは確かめない ([LIR](lir.md)の「実行の前提」)
 - 検査モードは、各操作が読む所だけを確かめる。`ev_lookup` と `evv_mask` は、たどる節点ごとに形と tag を確かめ、`ev_*` は evidence の形を確かめる。`evv_set` はリストをたどらず、`evv_push` は l の長さを数えるためにたどる
 - 検査モードのリストをたどるループは、`max_evv` 歩を超えたら `BadEvidence` を返す。`evv_wf` が長さを `max_evv` 以下と定めるので、超えるのは前提を破ったとき (輪になったリストなど) だけである。既定の `max_evv` は `usize::MAX` なので、輪になったリストのテストは小さい上限で作る
 - 検査モードは、状態を変える前に、確かめることをすべて確かめる。たとえば `evv_push` は、確保の前に e の形と l の長さを確かめる。`Err` のとき、ヒープと、`Ctx` の `evv` と yield の状態は変わらない。`ev_evv`、`ev_clause`、`ev_take_state`、`ev_take_evv`、`ev_set_clause`、`ev_lookup`、`ev_set_state` は例外で、`Err` を返す前に構築中の物体を書き終えて生きている物体にすることがあり、ヒープはその点だけ変わりうる。仕事の回数は、`ev_lookup` がたどった分だけ増えうる (下の仕事の回数の項)。ただし `evv_set`、`ev_set_state`、`yield_finish` は、状態を変えた後の解放の連鎖で起きた誤りを返しうる。その後は `Ctx` を落とすことしかできない (上の「検査モードの約束」)。extern の誤りのときの約束は、下の「extern」にある
-- 検査モードの `evv_mask` は、確保の前にリストをたどって確かめ、項目ごとに合う evidence が n + m 個に足りなければ `NoHandler` を返す。たどった節点の数は、たどりが通ったときだけ `evidence_steps` に足し、`Err` のときは数えない
-- モデルが合っていて `held_ok()` と表の前提が成り立てば、検査モードの基本操作は `Ok` を返し、結果は速いモードと同じになる。ただし `evv_set`、`ev_set_state`、`yield_finish` の解放の連鎖は、核の `decref` と同じく、モデルが照らさない誤りを返しうる。`evv_mask` が合う evidence の足りないときに `NoHandler` を返すことは、テストで確かめ、Verus では約束しない
+- 検査モードの`evv_mask`は、確保の前にリストをたどって確かめ、項目ごとに合うevidenceがn + m個に足りなければ`NoHandler`を返す。たどった節点の数は、たどりが通ったときだけ`evidence_steps`に足し、`Err`のときは数えない。速いモードの`evv_mask`は、写しながらリストの終わりに着いて足りないことに気づくので、`NoHandler`を返すときに途中までの写しを残す。呼ぶ側はrunを終えるので、写しはヒープと一緒になくなる
+- モデルが合っていて`held_ok()`と表の前提が成り立てば、検査モードの基本操作は`Ok`を返し、結果は速いモードと同じになる。ただし`evv_set`、`ev_set_state`、`yield_finish`の解放の連鎖は、核の`decref`と同じく、モデルが照らさない誤りを返しうる。合うevidenceが足りないときに`evv_mask`が`NoHandler`を返すことは、速いモードではVerusが約束し、検査モードではテストで確かめる
 - 仕事の回数の数え方は、`heap/tests/ctx.rs` の3つのテストが固定する。
 
 ## extern

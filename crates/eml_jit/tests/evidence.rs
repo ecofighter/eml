@@ -5,7 +5,7 @@
 use eml_heap::{Fault, HeapError};
 use eml_runtime::{RunFault, RuntimeError};
 
-use crate::common::native::{run_lir, run_unverified};
+use crate::common::native::{native, run_lir, run_unverified};
 
 const COUNTER: &str = "effect Counter { get(unit) -> tobj, put(tobj) -> unit }\n";
 
@@ -562,20 +562,36 @@ fn main() -> unit {{
         );
     }
 
-    /// 今の`evv`に`Counter`のevidenceがなければ、節の呼び出しは操作のevidenceを探せない。`ev_lookup`は検査モードで
+    /// 今の`evv`に合うevidenceがなければ、節の呼び出しの`ev_lookup`も、項目の数だけ飛ばす`evv_mask`も、どちらのモードでも
     /// `NoHandler`を返す。
     #[test]
-    fn a_lookup_without_evidence_is_an_error() {
-        let text = format!(
-            "{COUNTER}\
+    fn missing_evidence_is_an_error() {
+        let text = |body: &str| {
+            format!(
+                "\
+{COUNTER}\
+mask #0 = [Counter]
 entry main
 fn main() -> unit {{
-  let s.0: tobj = clause Counter.get(())
-  decref s.0
+{body}
   return ()
 }}
 "
-        );
-        assert_eq!(run_lir(&text).1, Err(heap_fault(HeapError::NoHandler)));
+            )
+        };
+        let lookup = "  let s.0: tobj = clause Counter.get(())
+  decref s.0";
+        let mask = "  let w.0: evv = prim evv_get()
+  let w.1: evv = prim evv_mask(mask #0, w.0)
+  decref w.0
+  decref w.1";
+        for body in [lookup, mask] {
+            let text = text(body);
+            assert_eq!(run_lir(&text).1, Err(heap_fault(HeapError::NoHandler)));
+            assert_eq!(
+                native(&text).1,
+                Err("no evidence of the effect is in the evv in `<native code>`".to_string())
+            );
+        }
     }
 }
