@@ -1,5 +1,5 @@
 //! Core IR の verifier と LIR の verifier が共有する部品 (docs/spec/lir.md の「verifier」)。ブロックの列の形
-//! (R1〜R4) と支配木、定義と範囲 (R5、R6)、R7 と R8 の検査、印の検査 (V2 と作る所の検査)、基本操作と `clause` の
+//! (R1〜R4) と支配木、定義と範囲 (R5、R6)、R7とR8の検査、印の検査 (V2と、作る所と分解する所の検査)、基本操作と`clause`の
 //! 検査を、2つの IR が共有する型の上で書く。IR ごとに違うもの (ブロックの終端、関数の型) は、呼ぶ側が形を写して
 //! 渡す。命令の列をたどる部分と所有の検査は、IR ごとの verifier が持つ。
 
@@ -1191,6 +1191,29 @@ impl<'a> Context<'a> {
         }
     }
 
+    /// `switch`のcaseと`unpack`が束縛する変数の印は、分解した値の印を超えない (分解する所の検査)。`unr`の値は何度も
+    /// 使え、貸せるので、Perceusはそこから取り出して消費する変数を`dup`する。Core IRの段だけで確かめる
+    /// (docs/spec/lir.mdの「Kind の印の検査」)。
+    pub fn field_marks(
+        &self,
+        value: VarId,
+        fields: impl Iterator<Item = VarId>,
+    ) -> Result<(), String> {
+        let limit = self.mark(value);
+        for field in fields {
+            if !limit.at_least(self.mark(field)) {
+                return Err(format!(
+                    "`{}` ({}) is taken out of `{}` ({})",
+                    self.name(field),
+                    self.mark(field).name(),
+                    self.name(value),
+                    limit.name()
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// 構造体の`unpack`のフィールドは、形のフィールドと印を除いて同じReprの変数で、葉ごとの印は値の葉の印以上である。
     /// 開くパスはフィールドの変数を値の葉に置き換え、葉の印を使うので、変数の葉の印が小さいと、`unr`だけに許す命令が
     /// `unr`でない葉に当たる。健全さは、開いた後の葉の検査が保証する。ここで確かめるのは、誤りを作ったパスの直後で
@@ -1369,6 +1392,9 @@ impl<'a> Context<'a> {
                 constructor,
                 case.fields.iter().copied().enumerate(),
             )?;
+            if let (Cases::Core, Atom::Var(value)) = (rules, scrutinee) {
+                self.field_marks(value, case.fields.iter().copied())?;
+            }
         }
         // 網羅はCore IRで`default`のないときだけ見る。通るIRではそのときcaseがコンストラクタの数だけあるので、
         // 表の大きさはcaseの数を超えない。LIRでは、合うcaseのない値は内部の誤りで止まる

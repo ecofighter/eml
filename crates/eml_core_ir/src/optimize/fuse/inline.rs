@@ -10,7 +10,7 @@ use eml_extern::CFunction;
 use eml_lir::origins::Scope;
 use eml_lir::{At, Atom, BlockId, FnIdx, Mark, Repr, ScopeId, Structs, VarId, VarInfo};
 
-use crate::optimize::blocks::Renamer;
+use crate::optimize::blocks::{self, Renamer};
 
 /// 書き換えた後の`function`を、ほかの関数に展開してよいか。大きさが上限以下で、スコープの鎖が予算より浅く
 /// (`shallow`)、handleと`clause`を持たない関数である。再帰しないことは呼ぶ側が確かめる。handleを
@@ -215,9 +215,8 @@ fn sites(
 ///
 /// - yield しうる本体は yield しうる関数にだけ展開する。`yields` の付け直しは、印の立っていない関数を yield しない
 ///   ものとして扱うためである (`crate::optimize::yields::recompute_yields`)
-/// - 引数を置き換えるので、変数の実引数は引数と同じ Repr と印を持たなければならない。印を下げて置き換えると、本体が
-///   その引数を `lin` の受け手に渡す所で `unr` と `lin` が出会う (docs/spec/lir.md の「Kind の印の検査」の V2)。
-///   定数は、引数の Repr の値になれればよい
+/// - 引数を置き換えるので、変数の実引数は、引数と同じReprで、`blocks::replaces`を満たす印を持たなければならない
+///   (docs/spec/lir.mdの「Kind の印の検査」の分解する所の検査)。定数は、引数のReprの値になれればよい
 /// - 本体の `return` の値は、呼び出しの結果の変数へ渡す `jump` の実引数になる。末尾の位置の呼び出しなら、呼ぶ側の
 ///   `return` の値にしてもよい。どちらかの受け手と互換でなければ展開しない
 fn fits(
@@ -231,10 +230,14 @@ fn fits(
     if callee.yields && !function.yields {
         return false;
     }
+    let taken = blocks::taken_marks(callee);
     let params_fit = callee.params().iter().zip(args).all(|(&param, &arg)| {
         let info = &callee.vars[param.0 as usize];
         match arg {
-            Atom::Var(var) => function.repr(var) == info.repr && function.mark(var) == info.mark,
+            Atom::Var(var) => {
+                function.repr(var) == info.repr
+                    && blocks::replaces(function.mark(var), info.mark, taken[param.0 as usize])
+            }
             constant => constant.fits(&callee.vars, info.repr),
         }
     });

@@ -279,6 +279,7 @@ impl<'a> Checker<'a> {
                 fields,
             } => {
                 self.cx.check_unpack(*value, *ctor, fields)?;
+                self.cx.field_marks(*value, fields.vars().iter().copied())?;
                 self.cx.visible(*value)?;
                 self.define_all(fields.vars(), self.cx.at)
             }

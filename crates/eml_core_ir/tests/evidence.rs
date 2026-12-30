@@ -826,7 +826,7 @@ fn a_masked_call_restores_the_evidence_list_and_wraps_the_continuation() {
     // 遅い道は κ を `mask$` で包んでから `run$k1` を `compose$` で足す。速い道の先頭で `evv_set(w0)` が
     // `evv` を戻し、`run$k1` の引数に w0 はない
     let text = format!(
-        "effect State s where\n  get : Unit -> s\n  put : s -> Unit\n\n{HIDE}run : (Unit -> <e> String) -> <State Int | e> String\nrun cb =\n  let n = get ()\n  let s = cb ()\n  s ++ show n\n\ncb : Unit -> <State String> String\ncb () = get () ++ \"!\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box f = hide 0 cb\n  let r = handle (handle run f with\n                    | ctl get () k -> k 42\n                    | ctl put _ k -> k ()) with\n            | ctl get () k -> k \"str\"\n            | ctl put _ k -> k ()\n  println r"
+        "effect State s where\n  get : Unit -> s\n  put : s -> Unit\n\n{HIDE}run : (Unit -> <e> String) -> <State Int | e> String\nrun cb =\n  let n = get ()\n  let s = cb ()\n  s ++ show n\n\ncb : Unit -> <State String> String\ncb () = get () ++ \"!\"\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box f = hide 0 cb\n  let Box run = hide 0 run\n  let r = handle (handle run f with\n                    | ctl get () k -> k 42\n                    | ctl put _ k -> k ()) with\n            | ctl get () k -> k \"str\"\n            | ctl put _ k -> k ()\n  println r"
     );
     let shown = core_text(&text, Pass::Evidence);
     let run = instance_name(&shown, "run");
@@ -1195,7 +1195,7 @@ fn an_extern_wrapper_does_not_yield() {
 #[test]
 fn a_masked_call_in_a_non_yielding_function_has_no_slow_path() {
     let text = format!(
-        "effect Fail where\n  never fail : String -> a\n\n{HIDE}run : (Unit -> <e> Int) -> <Fail, Panic | e> Int\nrun cb =\n  let x = cb ()\n  x + 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box cb = hide 0 (fn () -> fail \"outer\")\n  let r = handle (handle run cb with\n                    | ctl fail _ -> 1) with\n            | ctl fail _ -> 2\n  println (show r)"
+        "effect Fail where\n  never fail : String -> a\n\n{HIDE}run : (Unit -> <e> Int) -> <Fail, Panic | e> Int\nrun cb =\n  let x = cb ()\n  x + 1\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let Box cb = hide 0 (fn () -> fail \"outer\")\n  let Box run = hide 0 run\n  let r = handle (handle run cb with\n                    | ctl fail _ -> 1) with\n            | ctl fail _ -> 2\n  println (show r)"
     );
     let shown = core_text(&text, Pass::Evidence);
     insta::assert_snapshot!(function(&shown, "run"), @r#"

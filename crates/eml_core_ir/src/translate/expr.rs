@@ -1135,7 +1135,11 @@ impl FnLowering<'_> {
             unreachable!("a value with fields is a variable")
         };
         let ty = self.ty(id);
-        let info = VarInfo::new("f", self.type_repr(ty), mark(self.ctx.store, ty));
+        // 読む式の矢印は広がるので、式の型の印は`unr`の値のフィールドでも`poly`か`lin`になる(docs/spec/types.mdの
+        // 「値を読む式の矢印の線形性」)。広がった分は資源を表さないので、取り出す変数の印は値の印までに抑える
+        // (docs/spec/core-ir.mdの「translate が決める印」)
+        let taken = mark(self.ctx.store, ty).meet(self.builder.mark(value));
+        let info = VarInfo::new("f", self.type_repr(ty), taken);
         let field = self.builder.var(info);
         self.builder.emit(StmtKind::Unpack {
             value,

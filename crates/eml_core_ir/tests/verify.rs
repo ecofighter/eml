@@ -1073,6 +1073,47 @@ fn g(h.0: obj lin, u.1: unit) -> tobj lin {
     );
 }
 
+/// 分解した値より大きい印の変数は、caseでも`unpack`でも束縛できない (docs/spec/lir.mdの「Kind の印の検査」の
+/// 分解する所の検査)。
+#[test]
+fn a_variable_taken_out_of_a_value_has_at_most_its_mark() {
+    let case = |mark: &str| {
+        format!(
+            "\
+layout L {{ N, C(tobj, tobj) }}
+entry f
+fn f(r.0: tobj{mark}) -> int {{
+  switch r.0 L {{ #0 -> b1, #1(y.1: tobj poly, ys.2: tobj) -> b2 }}
+b1:
+  return 0
+b2:
+  return 1
+}}
+"
+        )
+    };
+    let unpack = |mark: &str| {
+        format!(
+            "\
+layout (,) {{ (,)(tobj, tobj) }}
+entry f
+fn f(r.0: obj{mark}) -> int {{
+  unpack r.0 (,) #0(y.1: tobj poly, z.2: tobj)
+  return 0
+}}
+"
+        )
+    };
+    let message = Err("`y.1` (poly) is taken out of `r.0` (unr) in `f`".to_string());
+    for text in [case(""), unpack("")] {
+        assert_eq!(check_translated(&text), message);
+        assert_eq!(check_evidence(&text), message);
+    }
+    for text in [case(" poly"), unpack(" poly"), case(" lin")] {
+        assert_eq!(check_translated(&text), Ok(()));
+    }
+}
+
 // 着地の印 `prompt v`
 
 fn marked(body: &str, ev: &str, ret: &str) -> String {

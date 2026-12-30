@@ -203,22 +203,23 @@ main () = println (show (go 3 (fn y -> y + 1) 4))
 }
 
 /// 結果の変数がコンストラクタの結果のReprを持つときも、`con`の検査はどれも要る。`List`を包む形では、引数と結果のReprは
-/// どちらも合い、印だけが合わない。`Lin`の値を包む形では、印は合い、引数のReprだけが合わない
+/// どちらも合い、印だけが合わない。資源を包む形では、印は合い、引数のReprだけが合わない
 /// (docs/spec/core-ir.mdの「包む関数」)。
 #[test]
 fn a_constructor_whose_result_fits_still_checks_its_argument() {
     let text = |payload: &str| {
         format!(
             "\
-data Items : Lin =
-  | Last Int
-  | More Int Items
+import std.FileIn (FileIn)
 
 data Box a = | Box a
 
 {payload}
 go : Int -> (a -> <Panic> W) -> a -> <Panic> W
-go n f x = if n == 0 then f x else go (n - 1) (fn (Box y) -> f y) (Box x)
+go n f x =
+  if n == 0 then f x
+  else if n == 1 then go 0 f x
+  else go (n - 1) (fn (Box y) -> f y) (Box x)
 
 main : Unit -> <IO, Panic> Unit
 "
@@ -228,15 +229,9 @@ main : Unit -> <IO, Panic> Unit
         + "main () = match go 3 W [4, 5] with
   | W xs -> println (show xs)
 ";
-    let repr = text("data W : Lin = | W Items\n")
-        + "main () = match go 3 W (Last 4) with
-  | W (Last n) -> println (show n)
-  | W (More n rest) -> count n rest
-
-count : Int -> Items -> <IO, Panic> Unit
-count n items = match items with
-  | Last m -> println (show (n + m))
-  | More m rest -> count (n + m) rest
+    let repr = text("data W = | W FileIn\n")
+        + "main () = match go 3 W (FileIn.open \"in.txt\") with
+  | W f -> FileIn.close f
 ";
     for text in [mark, repr] {
         let shown = core_text(&text, Pass::Optimize);
@@ -287,6 +282,7 @@ go n f x =
     let g = f x
     let h = g 1
     h 10 + h 20
+  else if n == 1 then go 0 f x
   else go (n - 1) (fn (Box y) -> f y) (Box x)
 
 add : List Int -> Int -> Int -> <Panic> Int
@@ -300,10 +296,10 @@ main () = println (show (go 3 add [5]))
     let shown = core_text(text, Pass::Optimize);
     let copy = function(&shown, "go@[_:poly]{1=add}");
     assert!(
-        copy.contains("let t.6: tobj lin = closure add(x.1)\n"),
+        copy.contains("let t.4: tobj lin = closure add(x.1)\n"),
         "{copy}"
     );
-    assert!(copy.contains("let t.7: tobj = apply t.6(1)\n"), "{copy}");
+    assert!(copy.contains("let t.5: tobj = apply t.4(1)\n"), "{copy}");
 }
 
 #[test]
@@ -1616,6 +1612,60 @@ fn a_known_lambda_is_inlined_into_its_copy() {
     "#);
 }
 
+/// `poly`のフィールドを取り出す引数は、`unr`の変数で置き換えない。`match`の値は、ブロックの引数のまま残る
+/// (docs/spec/core-ir.mdの「融合」)。
+#[test]
+fn a_parameter_taken_apart_at_poly_fields_keeps_its_block() {
+    let text = "f : Int -> a -> (Unit -> List a) -> <Panic> a
+f n x k =
+  match k () with
+    | y :: ys ->
+        drop ys
+        drop x
+        drop (k ())
+        y
+    | [] ->
+        if n == 0 then x
+        else
+          let w = f 0 [x] (fn () -> [])
+          drop w
+          panic \"stuck\"
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let r = [1, 2]
+  println (show (f 3 0 (fn () -> r)))
+  println (show r)";
+    let shown = core_text(text, Pass::Optimize);
+    let copy = function(&shown, "f@[_:poly]{2=main$lambda0/1}");
+    assert!(copy.contains("jump b1(r.2)"), "{copy}");
+    assert!(
+        copy.contains("b1(t.3: tobj poly):\n  switch t.3 "),
+        "{copy}"
+    );
+}
+
+/// 射影で取り出した関数の印は`unr`で、`once`の引数の印は`lin`である。引数を分解しないので、呼び出しは展開する
+/// (docs/spec/core-ir.mdの「インライン化」)。
+#[test]
+fn a_projected_function_is_inlined_at_a_once_parameter() {
+    let text = "data P =
+  | P { step : Int -> <Panic> Int, size : Int }
+
+twice_once : (once Int -> <Panic> Int) -> Int -> <Panic> Int
+twice_once f x = f x + 1
+
+go : P -> Int -> Int -> <Panic> Int
+go p i acc = if i == 0 then acc else go p (i - 1) (twice_once p.step acc)
+
+main : Unit -> <IO, Panic> Unit
+main () =
+  let p = P { step = fn x -> x + 2, size = 3 }
+  println (show (go p p.size 0))";
+    let shown = core_text(text, Pass::Optimize);
+    assert!(!calls(&shown, "twice_once"), "{shown}");
+}
+
 /// 名前が `name` で始まる関数の直接の呼び出しが残っているか。
 fn calls(shown: &str, name: &str) -> bool {
     shown.lines().any(|line| {
@@ -2585,7 +2635,8 @@ fn a_long_clause_shares_one_copy_among_its_performs() {
 #[test]
 fn a_shared_continuation_takes_the_marks_of_its_captures() {
     let text = format!(
-        "effect E where
+        "{HIDE}
+effect E where
   multi op : Int -> Int
 
 f : (Int -> <Panic> Int) -> Int -> <E, Panic> Int
@@ -2604,6 +2655,7 @@ run p x =
 main : Unit -> <IO, Panic> Unit
 main () =
   let n = 5
+  let Box run = hide 0 run
   println (show (run (if n > 3 then (fn y -> y + n) else (fn y -> y)) 1))
 ",
         " + 1".repeat(42)

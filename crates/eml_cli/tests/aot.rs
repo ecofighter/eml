@@ -1853,7 +1853,7 @@ pub(super) const SCOPE: &[(&str, usize, usize, usize)] = &[
     ("heap", 9, 9, 0),
     ("http", 10, 0, 0),
     ("io", 20, 20, 0),
-    ("kinds", 22, 22, 0),
+    ("kinds", 24, 24, 0),
     ("linearity", 42, 42, 0),
     ("lists", 7, 7, 0),
     ("modules", 15, 15, 0),

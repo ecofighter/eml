@@ -901,7 +901,8 @@ fn path(
 /// `perform`の引数が、節の引数と同じReprで、印も受け渡せる。節の本体は引数を置き換えて展開するので、Reprが違うと、boxの
 /// 挿入が直す呼び出しの境目がないまま、違うReprの値を使うことになるためである。展開する節では、引数の印が節の引数の印を
 /// 超えないことも求める。`unr`の引数の所に`poly`の値を置くと、展開した本体がその値を何度も使い、`unr`でない値を写す
-/// ことになるためである(docs/spec/lir.mdの「Kind の印の検査」のV1)。ほかの節は呼び出しで引数を渡すので、印は
+/// ことになるためである(docs/spec/lir.mdの「Kind の印の検査」のV1)。節の引数を分解して得るどの変数の印よりも小さくない
+/// ことも求める(`blocks::taken_marks`)。ほかの節は呼び出しで引数を渡すので、印は
 /// 受け渡せれば足りる。
 fn performs_fit(
     function: &CoreFn,
@@ -911,16 +912,21 @@ fn performs_fit(
     use_: ClauseUse,
 ) -> bool {
     let params = &function.params()[clause.captures.len()..];
+    let taken = (use_ == ClauseUse::Inlined).then(|| blocks::taken_marks(function));
     performs.iter().all(|perform| {
         perform.args.len() + usize::from(operation.resumable) + 1 == params.len()
             && perform.args.iter().zip(params).all(|(&arg, &param)| {
                 let info = &function.vars[param.0 as usize];
                 arg.fits(&perform.function.vars, info.repr)
-                    && match arg {
-                        Atom::Var(var) if use_ == ClauseUse::Inlined => {
-                            info.mark.at_least(perform.function.mark(var))
+                    && match (arg, &taken) {
+                        (Atom::Var(var), Some(taken)) => blocks::replaces(
+                            perform.function.mark(var),
+                            info.mark,
+                            taken[param.0 as usize],
+                        ),
+                        (Atom::Var(var), None) => {
+                            Mark::passes_to(perform.function.mark(var), info.mark)
                         }
-                        Atom::Var(var) => Mark::passes_to(perform.function.mark(var), info.mark),
                         _ => true,
                     }
             })

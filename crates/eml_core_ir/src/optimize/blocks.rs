@@ -4,7 +4,7 @@
 
 use crate::{Block, CoreFn, Stmt, StmtKind, Term, TermKind};
 use eml_lir::origins::{self, Scope, Shift};
-use eml_lir::{At, Atom, BlockId, CasePattern, ScopeId, VarId, VarInfo, push_var};
+use eml_lir::{At, Atom, BlockId, CasePattern, Mark, ScopeId, VarId, VarInfo, push_var};
 
 /// エントリから届かないブロックを落とし、残ったブロックに元の順のまま番号を振り直す。展開や `switch` の畳み込みで
 /// 切り離したブロックは辺が入らなくなるので、残すと構造の規則に反する (docs/spec/lir.md の「構造の規則」)。融合の
@@ -106,9 +106,11 @@ pub(crate) fn fold_constant_switches(function: &mut CoreFn) -> bool {
 
 /// 入る辺が1本の`jump`だけのブロックを、その`jump`のブロックの後ろにつなげる。1つでもつなげたかを返す。
 /// ブロックの引数は実引数で置き換える。行き先は`jump`のブロックからしか入れないので、引数を使う所はどれも`jump`の
-/// ブロックの終わりに支配され、実引数がそこで見える。置き換えるのは、実引数が、引数と同じReprで引数の印を超えない印の
-/// 変数か、引数のReprの値になれる定数のときだけである。引数を渡せた使う所には、それより小さい印の変数も渡せるので、
-/// Reprと印の検査に通ったまま変わらない (docs/spec/lir.mdの「構造の規則」のR7と「Kind の印の検査」)。辺は番号の大きいブロックへ向かうので、つなげた後も
+/// ブロックの終わりに支配され、実引数がそこで見える。置き換えるのは、実引数が、引数と同じReprで、引数の印を
+/// 超えず、引数を分解して得るどの変数の印よりも小さくない印の変数か、引数のReprの値になれる定数のときだけである。引数を
+/// 渡せた所には、それより小さい印の変数も渡せる。`switch`のcaseと`unpack`が束縛した変数の印は、分解する値を替えても
+/// 変わらないので、そこだけは替える変数の印がそれ以上であることを求める (docs/spec/lir.mdの「構造の規則」のR7と
+/// 「Kind の印の検査」)。辺は番号の大きいブロックへ向かうので、つなげた後も
 /// 元の順のまま番号を振り直せばR2を保つ。
 ///
 /// 展開した関数の`return`が残りのブロックへの`jump`になる所と、畳んだ`switch`の行き先で、ブロックの境目を消す。
@@ -123,6 +125,7 @@ pub(crate) fn merge_jumps(function: &mut CoreFn) -> bool {
         }
     }
     let mut substitution: Vec<Option<Atom>> = vec![None; function.vars.len()];
+    let taken = taken_marks(function);
     let mut removed = vec![false; count];
     let mut merged = false;
     for index in 0..count {
@@ -142,7 +145,7 @@ pub(crate) fn merge_jumps(function: &mut CoreFn) -> bool {
             if !params
                 .iter()
                 .zip(&args)
-                .all(|(&param, &arg)| substitutable(function, arg, param))
+                .all(|(&param, &arg)| substitutable(function, &taken, arg, param))
             {
                 break;
             }
@@ -209,11 +212,49 @@ fn resolve(substitution: &[Option<Atom>], atom: Atom) -> Atom {
     }
 }
 
-fn substitutable(function: &CoreFn, arg: Atom, param: VarId) -> bool {
+/// 変数ごとの、その変数を分解する`switch`のcaseと`unpack`が束縛した変数の印の結び。分解しない変数は`unr`である。
+/// 変数を印の小さい変数で置き換えてよいかを決める (docs/spec/lir.mdの「Kind の印の検査」の分解する所の検査)。
+pub(crate) fn taken_marks(function: &CoreFn) -> Vec<Mark> {
+    let mut taken = vec![Mark::Unr; function.vars.len()];
+    for block in &function.blocks {
+        for stmt in &block.stmts {
+            if let StmtKind::Unpack { value, fields, .. } = &stmt.kind {
+                for &field in fields.vars() {
+                    taken[value.0 as usize] = taken[value.0 as usize].join(function.mark(field));
+                }
+            }
+        }
+        if let TermKind::Switch {
+            scrutinee: Atom::Var(value),
+            cases,
+            ..
+        } = &block.term.kind
+        {
+            for case in cases {
+                for &field in &case.fields {
+                    taken[value.0 as usize] = taken[value.0 as usize].join(function.mark(field));
+                }
+            }
+        }
+    }
+    taken
+}
+
+/// 印`arg`の変数で、印`param`の変数を置き換えてよいか。`taken`は、置き換えられる変数の`taken_marks`である。ブロックの
+/// 片付け、関数の展開、handlerの節の展開が、どれもこの条件で決める。
+pub(crate) fn replaces(arg: Mark, param: Mark, taken: Mark) -> bool {
+    param.at_least(arg) && arg.at_least(taken)
+}
+
+fn substitutable(function: &CoreFn, taken: &[Mark], arg: Atom, param: VarId) -> bool {
     match arg {
         Atom::Var(var) => {
             function.repr(var) == function.repr(param)
-                && function.mark(param).at_least(function.mark(var))
+                && replaces(
+                    function.mark(var),
+                    function.mark(param),
+                    taken[param.0 as usize],
+                )
         }
         constant => constant.fits(&function.vars, function.repr(param)),
     }
