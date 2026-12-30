@@ -28,11 +28,20 @@ defaults:
 
 jobs:
   test:
-    name: test (${{ matrix.os }})
+    name: test (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) }})
+    # Windowsのrunnerはビルドが遅いので、テスト (`tests`) とそのほかの検査 (`checks`) を2つのジョブに分けて並べる。
+    # ほかのOSは1つのジョブで両方を流す
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-26, windows-2025]
+        include:
+          - os: ubuntu-26.04
+          - os: ubuntu-26.04-arm
+          - os: macos-26
+          - os: windows-2025
+            part: tests
+          - os: windows-2025
+            part: checks
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -52,29 +61,27 @@ jobs:
           test "$(rustc -vV | sed -n 's/^host: //p')" = x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@f7e5d7c961414b23f5b25b2da9294395d08513ad # v2.87.26
+          shared-key: test
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part != 'checks' }}
+      - id: ready
+        uses: taiki-e/install-action@f7e5d7c961414b23f5b25b2da9294395d08513ad # v2.87.26
         with:
           tool: cargo-nextest@0.9.146
           fallback: none
       - name: cargo nextest run
-        id: test
+        if: matrix.part != 'checks'
         run: cargo nextest run --failure-output immediate-final
       # ワークスペースの実行ではeml_cliの既定がtlsとguiを有効にするので、それらを外した処理系の振る舞いは
       # eml_ioとeml_runtimeだけを選んで流す (docs/implementation/testing.mdの「feature の組み合わせの確認」)
       - name: cargo nextest run without tls and gui
-        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        if: ${{ matrix.part != 'tests' && !cancelled() && steps.ready.outcome == 'success' }}
         run: cargo nextest run -p eml_io -p eml_runtime --failure-output immediate-final -E 'test(tls_off::) | test(gui_off::)'
-      # 時間の検査は runner の速さをそろえるため x86_64 の Linux だけで流す。ビルドは前の手順のものを使う
-      - name: cargo nextest run --profile timing -j 1
-        if: ${{ matrix.os == 'ubuntu-26.04' && !cancelled() && steps.test.outcome != 'skipped' }}
-        run: cargo nextest run --profile timing -j 1 --failure-output immediate-final
-      # テストが落ちても lint の結果は見たいので、前の手順が済んでいれば流す
+      # テストが落ちてもlintの結果は見たいので、道具がそろっていれば流す
       - name: cargo clippy --all-targets
-        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        if: ${{ matrix.part != 'tests' && !cancelled() && steps.ready.outcome == 'success' }}
         run: cargo clippy --all-targets -- -D warnings
       - name: cargo clippy of the non-default features
-        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        if: ${{ matrix.part != 'tests' && !cancelled() && steps.ready.outcome == 'success' }}
         run: |
           cargo clippy -p eml_cli --no-default-features -- -D warnings
           cargo clippy -p eml_cli --no-default-features --features types -- -D warnings
@@ -94,7 +101,7 @@ jobs:
       # eml_runtimeとeml_ioだけを選んだ木では、どちらのfeatureも有効にならない
       # (docs/implementation/testing.mdの「feature の組み合わせの確認」)
       - name: feature resolution of tls
-        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        if: ${{ matrix.part != 'tests' && !cancelled() && steps.ready.outcome == 'success' }}
         run: |
           test "$(cargo tree --workspace -e features -i eml_io | grep -c 'eml_io feature "tls"')" -ge 1
           test "$(cargo tree --workspace -e features -i eml_runtime | grep -c 'eml_runtime feature "tls"')" -ge 1
@@ -103,12 +110,12 @@ jobs:
           test "$(cargo tree --workspace --exclude eml_tls --no-default-features --features eml_cli/run,eml_test_support/run -e normal,dev,build --target all | grep -c -E 'eml_tls|aws-lc|ring v')" -eq 0
       # eml_runtimeのTlsの実行時の閉包が、4つのOSでそのまま組める
       - name: cargo build of the Tls runtime closure
-        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        if: ${{ matrix.part != 'tests' && !cancelled() && steps.ready.outcome == 'success' }}
         run: cargo build -p eml_runtime --features eml_runtime/tls
       # 速いモードのエントリと速いモードの実行の駆動だけを名指すプログラムのreleaseの実行ファイルに、検査モードの記号がない
       # (docs/implementation/testing.mdの「`eml_runtime`の検証」)。`Fast`の記号も数えて、`nm`が動いてファイルを読んだことを確かめる
       - name: fast-only code has no checked symbol
-        if: ${{ runner.os != 'Windows' && !cancelled() && steps.test.outcome != 'skipped' }}
+        if: ${{ runner.os != 'Windows' && matrix.part != 'tests' && !cancelled() && steps.ready.outcome == 'success' }}
         run: |
           cargo build --release -p eml_runtime --example fast_only
           test "$(nm -C target/release/examples/fast_only | grep -c 'Fast')" -gt 0
@@ -116,19 +123,19 @@ jobs:
       # crateの依存の辺とfeature、crateの木の閉包を、nix/crate-graph.shの表と検査に照らす
       # (docs/implementation/architecture.md の「crate の依存関係」)
       - name: crate graph
-        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        if: ${{ matrix.part != 'tests' && !cancelled() && steps.ready.outcome == 'success' }}
         run: bash nix/crate-graph.sh --check
       # フロントエンドの7つのcrateの再帰の循環を、nix/recursion.shの登録簿の表に照らす。再帰してよいデータは
       # docs/implementation/architecture.mdの「各段階の規律」が決める。7つのcrateにOSごとのコードはないので、x86_64のLinuxだけで流す
       - name: recursion
-        if: ${{ runner.os == 'Linux' && runner.arch == 'X64' && !cancelled() && steps.test.outcome != 'skipped' }}
+        if: ${{ runner.os == 'Linux' && runner.arch == 'X64' && matrix.part != 'tests' && !cancelled() && steps.ready.outcome == 'success' }}
         run: bash nix/recursion.sh --check
       # eml_guiはワークスペースのどのcrateにも依存せず、既定の依存の木にnativeのtoolkitのcrateは入らない。gui-nativeの木には
       # 3つのtoolkitのcrateがどれも入る。既定の木では、生成したWinUIのbindingだけが使うwindows-collections、windows-reference、
       # windows-timeも見る。gui-nativeの木でのWinUIの印は、windows-collectionsとする
       # (docs/implementation/architecture.mdの「crate の依存関係」)
       - name: dependency edges of eml_gui
-        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        if: ${{ matrix.part != 'tests' && !cancelled() && steps.ready.outcome == 'success' }}
         run: |
           test "$(cargo tree -p eml_gui -e normal --target all --prefix none | grep -v '^eml_gui ' | grep -c '^eml_')" -eq 0
           test "$(cargo tree -p eml_cli -e normal,build --target all | grep -c -E 'cxx v|objc2 v|windows-collections v|windows-reference v|windows-time v|qt-build-utils v')" -eq 0
@@ -160,7 +167,7 @@ jobs:
           test "$(rustc -V | cut -d' ' -f2)" = "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          key: prof
+          shared-key: prof
           workspaces: ". -> target/prof"
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@f7e5d7c961414b23f5b25b2da9294395d08513ad # v2.87.26
@@ -206,10 +213,45 @@ jobs:
           env EML_TEST_PROF="$PWD/target/sampled" cargo test --config .cargo/prof.toml --target-dir target/prof -p eml_jit --test integration -q
           env EML_TEST_PROF="$PWD/target/sampled" cargo test --config .cargo/prof.toml --target-dir target/prof -p eml_cli --test integration -q ui::
           env EML_TEST_PROF="$PWD/target/sampled" cargo test --config .cargo/prof.toml --target-dir target/prof -p eml_test_support --test integration -q -- --ignored --exact sampled::the_sampled_runs_left_samples
-      # 時間の検査は`test`のジョブと同じくx86_64のLinuxだけで流す。ビルドは前の手順のものを使う
-      - name: cargo nextest run --profile timing -j 1 of the profiling build
-        if: ${{ matrix.os == 'ubuntu-26.04' && !cancelled() && steps.test.outcome != 'skipped' }}
-        run: cargo nextest run --config .cargo/prof.toml --target-dir target/prof --profile timing -j 1 -p eml_prof -p eml_sched -p eml_runtime -p eml_native -p eml_jit -p eml_cli -p eml_test_support --failure-output immediate-final
+
+  # 時間の検査は、runnerの速さをそろえるためx86_64のLinuxだけで、テストを1つずつ流す。1つずつ流す時間がビルドより長いので、
+  # `test`と`prof`のジョブと並べて流す (docs/implementation/testing.mdの「性能のテスト」)
+  timing:
+    name: timing (${{ matrix.build }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: default
+            cache: test
+            workspaces: .
+            args: ""
+          - build: prof
+            cache: prof
+            workspaces: ". -> target/prof"
+            args: --config .cargo/prof.toml --target-dir target/prof -p eml_prof -p eml_sched -p eml_runtime -p eml_native -p eml_jit -p eml_cli -p eml_test_support
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: |
+          rustup toolchain install
+          rustc -V
+          test "$(rustc -V | cut -d' ' -f2)" = "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: ${{ matrix.cache }}
+          workspaces: ${{ matrix.workspaces }}
+          save-if: false
+      - uses: taiki-e/install-action@f7e5d7c961414b23f5b25b2da9294395d08513ad # v2.87.26
+        with:
+          tool: cargo-nextest@0.9.146
+          fallback: none
+      - name: cargo nextest run --profile timing -j 1
+        run: cargo nextest run ${{ matrix.args }} --profile timing -j 1 --failure-output immediate-final
 
   # eml_stepsの網羅のexplorerは、CIが`#[ignore]`のテストを流す行の1つで、x86_64のLinuxで自分のジョブとして流す
   # (docs/implementation/testing.mdの「CI」)
@@ -242,7 +284,7 @@ jobs:
   stress:
     name: stress
     runs-on: ubuntu-26.04
-    timeout-minutes: 75
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -255,6 +297,7 @@ jobs:
           test "$(rustc -V | cut -d' ' -f2)" = "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          shared-key: stress
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@f7e5d7c961414b23f5b25b2da9294395d08513ad # v2.87.26
         with:
@@ -264,17 +307,51 @@ jobs:
         run: cargo nextest run -p eml_cli --release --run-ignored only -E 'test(stress::par_at_eight_workers_checked)'
       - name: cargo nextest run of the front-end corpus
         run: cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^front_corpus::/)'
-      - name: cargo nextest run of the depth corpus
-        run: cargo nextest run -p eml_cli --release --run-ignored only -E 'test(/^depth::/) - test(=depth::measure)'
       - name: cargo nextest run of the full differential sets of the type checker
         run: cargo nextest run -p eml_types --release --run-ignored only -E 'not test(/^scaling::/)'
 
-  # `bench/compile.sh`のカタログの行は、フロントエンドの伸び方の門を命令の数と最大のRSSで見るので、CIでも流す。
-  # 実時間の列は参考で、門にしない(docs/implementation/testing.mdの「CI」)
-  scale:
-    name: scale
+  # 深さのコーパスの守りの大きさは、メモリのために同時に3つまでしか流せず、1台では40分を超えるので、5台に分ける。
+  # 台の数は行列の長さから取るので、行列の要素を増減しても、どのテストもちょうど1台が流す
+  # (docs/implementation/testing.mdの「CI」)
+  depth:
+    name: depth (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # rustupはrust-toolchain.tomlのバージョンを入れる。runnerのstableのままでないことをバージョンの比べで確かめる
+      - name: Install the pinned toolchain
+        run: |
+          rustup toolchain install
+          rustc -V
+          test "$(rustc -V | cut -d' ' -f2)" = "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: stress
+          save-if: false
+      - uses: taiki-e/install-action@f7e5d7c961414b23f5b25b2da9294395d08513ad # v2.87.26
+        with:
+          tool: cargo-nextest@0.9.146
+          fallback: none
+      - name: cargo nextest run of the depth corpus
+        run: cargo nextest run -p eml_cli --release --run-ignored only --partition slice:${{ matrix.shard }}/${{ strategy.job-total }} -E 'test(/^depth::/) - test(=depth::measure)'
+
+  # `bench/compile.sh`のカタログの行は、フロントエンドの伸び方の門を命令の数と最大のRSSで見るので、CIでも流す。
+  # 実時間の列は参考で、門にしない。1台では30分を超えるので、行を4台に分ける (docs/implementation/testing.mdの「CI」)
+  scale:
+    name: scale (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -283,7 +360,7 @@ jobs:
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: the growth gates of the catalogue rows
-        run: nix develop .#base -c bash bench/compile.sh --only '^cat_'
+        run: nix develop .#base -c bash bench/compile.sh --only '^cat_' --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   # nativeのGUIのbackendを組み、stubのテストを流す。画面を開くテストはない (docs/implementation/testing.mdの「CI」)
   gui-native:
@@ -405,19 +482,33 @@ jobs:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
       - name: nix build
         run: nix build -L
-      # nixのパッケージはどちらも、nixpkgsのcargoのhookからフレームポインタを得る。`cfg(eml_prof)`を持つのは`eml-prof`だけで、
-      # ここの数は組めたことの確認にとどまる
-      # (docs/implementation/architecture.mdの「リポジトリ」)
-      - name: nix build of the profiling package
-        run: |
-          nix build -L .#eml-prof -o result-prof
-          test "$(nix develop .#base -c objdump -d --no-show-raw-insn result-prof/bin/.eml-wrapped | grep -c 'mov    %rsp,%rbp')" -ge 15000
       # Qtは動的にリンクし、配るものにQtとWindows App SDKのファイルと、実行系のライブラリのプロファイル用の双子を含めない
       # (docs/implementation/distribution.md)
       - name: nix build links Qt dynamically and ships no Qt, Windows App SDK or profiling twin files
         run: |
           readelf -d result/bin/.eml-wrapped | grep -q 'libQt6Widgets.so.6'
-          test "$(find -L result result-prof \( -name 'libQt6*' -o -name '*.dll' -o -name '*.msix' -o -name 'runtime-prof' \) | wc -l)" -eq 0
+          test "$(find -L result \( -name 'libQt6*' -o -name '*.dll' -o -name '*.msix' -o -name 'runtime-prof' \) | wc -l)" -eq 0
+
+  # プロファイル用のパッケージは既定のパッケージと組み立てを共有しないので、並べて組む。nixのパッケージはどちらも、
+  # nixpkgsのcargoのhookからフレームポインタを得る。`cfg(eml_prof)`を持つのは`eml-prof`だけで、ここの数は組めたことの確認に
+  # とどまる (docs/implementation/architecture.mdの「リポジトリ」)
+  nix-build-prof:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: nix build of the profiling package
+        run: |
+          nix build -L .#eml-prof -o result-prof
+          test "$(nix develop .#base -c objdump -d --no-show-raw-insn result-prof/bin/.eml-wrapped | grep -c 'mov    %rsp,%rbp')" -ge 15000
+      - name: the profiling package ships no Qt, Windows App SDK or profiling twin files
+        run: |
+          test "$(find -L result-prof \( -name 'libQt6*' -o -name '*.dll' -o -name '*.msix' -o -name 'runtime-prof' \) | wc -l)" -eq 0
 
   # 報告が1つでもあれば落ちる。変更と関係のない古い誤りも見つける
   # (docs/implementation/testing.mdの「生成したプログラムの比較」)
