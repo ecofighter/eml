@@ -231,9 +231,9 @@ fn runs(
     stage: &mut impl FnMut(&str),
     shapes: &mut BTreeSet<&'static str>,
 ) -> Result<(), Report> {
-    let tasks = text.contains("Async.");
+    let tasks = text.contains("std.Async");
     let mut grid = vec![(1, Sched::InOrder)];
-    if tasks || text.contains("Par.") {
+    if tasks || text.contains("std.Par") {
         grid.push(([2, 4, 8][(mix(state) % 3) as usize], Sched::InOrder));
     }
     if tasks {

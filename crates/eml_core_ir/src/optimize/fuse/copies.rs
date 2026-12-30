@@ -10,6 +10,7 @@
 use super::known_con::{known_cons, uses};
 use super::{Fuser, Status};
 use crate::bound::listable;
+use crate::evidence::captured_mark;
 use crate::optimize::known::{Callee, KnownClosure, known_closures};
 use crate::optimize::specialize::{
     ArgShape, ClosureShape, FieldShape, Key, MAX_KEY_DEPTH, copy_name, key_depth,
@@ -591,12 +592,7 @@ impl Fuser<'_> {
                             atoms.push(Atom::Fn(shape.function));
                             continue;
                         }
-                        let mark = captures
-                            .iter()
-                            .fold(Mark::Unr, |mark, capture| match capture {
-                                Atom::Var(var) => mark.join(function.mark(*var)),
-                                _ => mark,
-                            });
+                        let mark = captured_mark(|var| function.mark(var), &captures);
                         let closure = push_var(
                             &mut function.vars,
                             VarInfo {

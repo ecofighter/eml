@@ -248,7 +248,8 @@ struct Info {
     vars: bool,
     /// 型が宣言の Kind 変数 (`Fn` の `Var` か `Flexible(Var(_))`) を含むか。
     kind_vars: bool,
-    /// 型の値が `Rigid` か `Var` に依存するか。依存する型は宣言に対して相対的で、意味のある線形性を持たない。
+    /// 型の値が `Rigid` か `Var` に依存するか。依存する型は宣言に対して相対的で、`linearity`は`Poly`以上の値になり、
+    /// 型を比べる`walk_lin_pairs`だけがそれを読む。
     relative: bool,
     linearity: Lin,
     resource: Lin,
@@ -418,8 +419,8 @@ impl TypeStore {
         self.info[id.index()].vars
     }
 
-    /// 型の値の線形性 (docs/spec/types.md の「型の線形性」)。宣言に対して相対的な
-    /// 型 (`Rigid` か `Var` に値が依存する型) は意味のある値を持たないので、debug ビルドでは止める。
+    /// 型の値の線形性 (docs/spec/types.mdの「型の線形性」)。宣言に対して相対的な型 (`Rigid`か`Var`に値が依存する型)
+    /// は値が1つに決まらないので、debugビルドでは止める。
     pub fn linearity(&self, ty: TypeId) -> Lin {
         debug_assert!(
             !self.info[ty.index()].relative,
@@ -428,8 +429,8 @@ impl TypeStore {
         self.info[ty.index()].linearity
     }
 
-    /// 型の値の資源(docs/spec/types.mdの「資源」)。`Rigid`と`Var`は`Poly`と読む。そのため、宣言の型の答えと
-    /// instanceの型の答えは、一方が`Lin`で他方が`Unr`になることがない。
+    /// 型の値の資源(docs/spec/types.mdの「資源」)。`Rigid`と`Var`は`Poly`と読み、Kindが`Unr`の型変数に入る型は
+    /// 型検査が`Unr`に限る。そのため、宣言の型の答えとinstanceの型の答えは、一方が`Lin`で他方が`Unr`になることがない。
     pub fn resource(&self, ty: TypeId) -> Lin {
         self.info[ty.index()].resource
     }
