@@ -414,7 +414,8 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
         }
     }
 
-    // 並びが空の複製の結果の値は `()` なので、受けた変数の使いを `()` にする。使う所は定義より後ろにある
+    // 並びが空の複製の結果の値は`()`なので、受けた変数の使いを`()`にする。使う所は定義より後ろにある。変数は、`unit`のほかに
+    // 一様な位置の`tobj`のこともある。一様な位置の型は構造体の葉にならず、その値の使いはどれも`()`の収まる位置である
     let mut units: FxHashSet<VarId> = FxHashSet::default();
     let mut entered: Vec<Option<VarId>> = vec![None; source.blocks.len()];
     let mut blocks: Vec<Block> = Vec::with_capacity(next as usize);
@@ -558,9 +559,8 @@ pub(super) fn build(copies: &mut Copies, index: FnIdx, function: FnIdx, shape: &
                 .stmts
                 .extend(stmts.into_iter().map(|kind| Stmt::new(origin, kind)));
             if value.is_none() {
-                debug_assert_eq!(
-                    code.vars[var.0 as usize].repr,
-                    Repr::Unit,
+                debug_assert!(
+                    code.vars[var.0 as usize].repr.compatible(Repr::Unit),
                     "only a `()` result has no values"
                 );
                 units.insert(var);
