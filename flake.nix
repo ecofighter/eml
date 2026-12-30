@@ -191,6 +191,11 @@
                 "--skip"
                 "cli::a_script_with_a_shebang_runs_directly"
               ];
+              # テストのバイナリをどれもthin LTOでリンクすると、組むだけで流す時間の何倍もかかるので、テストのビルドだけLTOを切る。
+              # 入れる`eml`は`nix/dist.sh`がthin LTOで組み終えていて、変わらない (docs/implementation/testing.mdの「CI」)
+              preCheck = ''
+                export CARGO_PROFILE_RELEASE_LTO=off
+              '';
               doInstallCheck = true;
               installCheckPhase = ''
                 runHook preInstallCheck

@@ -8,7 +8,8 @@
 # 大きさの後に`diagnostics`の印を持つ行は診断を期待する行で、`eml check`だけを測り、どの実行にも終了コード1を求める。
 # ロードの門の代わりに同じ門を検査の命令の数にかけ、ロードの列を持たない(同じ節)。
 # 命令の数の数えは`--jobs N` (既定はコアの数と8の小さいほう)まで並べ、実時間と最大のRSSは数え終えてから1つずつ測る。
-#   bench/compile.sh [--only REGEX] [--jobs N]
+# `--shard I/N`は、選んだ行をN組に順に配り、I組目だけを測る。1からNまでを別々に流せば、どの行もちょうど1度測る。
+#   bench/compile.sh [--only REGEX] [--shard I/N] [--jobs N]
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,16 +18,23 @@ source "$root/bench/measure.sh"
 bench_require bench/compile.sh
 
 usage() {
-  echo "使い方: bench/compile.sh [--only REGEX] [--jobs N] (Nは1以上の整数)" >&2
+  echo "使い方: bench/compile.sh [--only REGEX] [--shard I/N] [--jobs N] (Nは1以上、Iは1からNまでの整数)" >&2
   exit 2
 }
 only=""
+shard=1 shards=1
 parallel="$(nproc)"
 if (( parallel > 8 )); then parallel=8; fi
 while (( $# > 0 )); do
   case "$1" in
     --only)
       only="${2:?--only にはREGEXが要る}"
+      shift 2
+      ;;
+    --shard)
+      [[ "${2:-}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || usage
+      shard="${BASH_REMATCH[1]}" shards="${BASH_REMATCH[2]}"
+      (( shard <= shards )) || usage
       shift 2
       ;;
     --jobs)
@@ -95,17 +103,20 @@ split_row() {
   fi
 }
 
-if [[ -n "$only" ]]; then
-  matched=0
-  for line in "${rows[@]}"; do
-    read -r name _ <<<"$line"
-    if [[ "$name" =~ $only ]]; then matched=1; fi
-  done
-  if (( matched == 0 )); then
-    echo "bench/compile.sh: --only の $only に合う行がない" >&2
-    exit 1
-  fi
+# 測る行だけを`rows`に残す。隣り合う行は似た費用を持つので、組には順に1行ずつ配る
+selected=()
+matched=0
+for line in "${rows[@]}"; do
+  read -r name _ <<<"$line"
+  if [[ -n "$only" && ! "$name" =~ $only ]]; then continue; fi
+  if (( matched % shards == shard - 1 )); then selected+=("$line"); fi
+  matched=$((matched + 1))
+done
+if (( ${#selected[@]} == 0 )); then
+  echo "bench/compile.sh: 測る行がない (--onlyに合う行は${matched}行、組は$shard/$shards)" >&2
+  exit 1
 fi
+rows=("${selected[@]}")
 # 最大のRSSの上限 (KiB)。200 MB = 200,000,000バイトを下回る
 declare -A rss_limit=([plist]=195312)
 # 生成した行の数あたりの最大のRSSの上限 (KiB)。写しを並べる行は、行の数に比例して伸びる
@@ -308,9 +319,6 @@ echo "| \`empty\` | - | $LOAD | | | | $CHECK | | $RSS | | $SECONDS_ | |"
 # 先にプログラムを生成し、数えをすべて終える。実時間を測る間に数えが走らないようにするためである
 for line in "${rows[@]}"; do
   split_row "$line"
-  if [[ -n "$only" && ! "$name" =~ $only ]]; then
-    continue
-  fi
   for n in $sizes; do
     if [[ "$name" == cat_* ]]; then
       "$shapes" write "$name" "$n" "$dir/$name-$n"
@@ -325,9 +333,6 @@ done
 wait
 for line in "${rows[@]}"; do
   split_row "$line"
-  if [[ -n "$only" && ! "$name" =~ $only ]]; then
-    continue
-  fi
   shown="\`$name\`"
   if [[ -n "$recorded" ]]; then shown="\`$name\` (記録: $recorded)"; fi
   if [[ -n "$diagnosed" ]]; then shown="\`$name\` (診断を期待する)"; fi
