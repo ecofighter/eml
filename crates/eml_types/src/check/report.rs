@@ -4,7 +4,7 @@ use eml_diagnostics::{
 };
 use eml_hir::{
     Body, ConstructorId, EffectId, ExprId, ExprKind, FunctionKind, NamesView, OperationId, PatId,
-    Program, Res, RowRef, Signature, TypeRefKind,
+    Program, Res, RowRef, Signature, TypeDefKind, TypeRefKind,
 };
 
 use crate::codes;
@@ -14,7 +14,7 @@ use crate::kind::{
     OperationSide, Span, UntakenPath, UnusedPath, VarMisuse,
 };
 use crate::store::TypeStore;
-use crate::table::{Exporter, Label as RowLabel, Row, Ty, UnifyError};
+use crate::table::{Exporter, Label as RowLabel, Row, Ty, TyShape, UnifyError};
 use eml_extern::ExternType;
 
 use super::body::{AmbientId, BodyCheck};
@@ -815,8 +815,39 @@ impl BodyCheck<'_, '_> {
             }
             Origin::Inferred => diagnostic,
         };
-        let diagnostic = self.region_labels(diagnostic, &tys, &[]);
+        let mut diagnostic = self.region_labels(diagnostic, &tys, &[]);
+        if let Some(note) = self
+            .not_an_alias(tys)
+            .or_else(|| self.not_an_alias([tys[1], tys[0]]))
+        {
+            diagnostic = diagnostic.with_note(note);
+        }
         self.diagnostics.push(diagnostic);
+    }
+
+    /// `data Id = Int`を型の別名のつもりで書いたとき、`Int`がコンストラクタの宣言になることを知らせるnote
+    /// (docs/spec/declarations.mdの「`data` と `type`」)。
+    fn not_an_alias(&self, [declared, meant]: [Ty; 2]) -> Option<String> {
+        let (TyShape::Con(id, ..), TyShape::Con(other, ..)) =
+            (self.table.shape(declared), self.table.shape(meant))
+        else {
+            return None;
+        };
+        if id.module != self.function_id.module {
+            return None;
+        }
+        let TypeDefKind::Data { constructors } = &self.program[*id].kind else {
+            return None;
+        };
+        let [ctor] = constructors[..] else {
+            return None;
+        };
+        let name = &self.program[*other].name;
+        // `data Row = Row Int`は型とコンストラクタを同じ名前にするふつうの書き方で、別名のつもりではない
+        (self.program[ctor].name == *name && self.program[*id].name != *name).then(|| {
+            let ty = self.names().ty(*id);
+            format!("the declaration of `{ty}` makes a constructor `{name}`; it does not make `{ty}` another name of the type `{name}`")
+        })
     }
 }
 

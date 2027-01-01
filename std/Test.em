@@ -10,7 +10,7 @@ pub effect Check where
   failed : String -> List String -> Unit
 
 -- 本体のrowを`<Check, IO, Panic>`に閉じて固定する。閉じた本体と開いた本体を1つの列に並べられるようにするためである
-pub abstract data Test = | Test String (Unit -> <Check, IO, Panic> Unit)
+pub abstract data Test = Test String (Unit -> <Check, IO, Panic> Unit)
 
 pub test : String -> (Unit -> <Check, IO, Panic> Unit) -> Test
 test name body = Test name body

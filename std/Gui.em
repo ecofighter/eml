@@ -27,16 +27,16 @@ pub data Cell =
 pub default_cell : Cell
 default_cell = Cell { col_span = 1, row_span = 1, halign = Stretch, valign = Stretch }
 
-pub abstract data Window = | Window Int
-pub abstract data Grid = | Grid Int
-pub abstract data Label = | Label Int
-pub abstract data Button = | Button Int
-pub abstract data TextField = | TextField Int
-pub abstract data CheckBox = | CheckBox Int
-pub abstract data Choice = | Choice Int
-pub abstract data ProgressBar = | ProgressBar Int
+pub abstract data Window = Window Int
+pub abstract data Grid = Grid Int
+pub abstract data Label = Label Int
+pub abstract data Button = Button Int
+pub abstract data TextField = TextField Int
+pub abstract data CheckBox = CheckBox Int
+pub abstract data Choice = Choice Int
+pub abstract data ProgressBar = ProgressBar Int
 -- 1つの`run`へ送る端。そのchannelとゲートのセルを持つ
-pub abstract data Sink msg = | Sink (Chan.Chan msg) Async.Cell
+pub abstract data Sink msg = Sink (Chan.Chan msg) Async.Cell
 
 pub class Widget w where
   wid : w -> Int

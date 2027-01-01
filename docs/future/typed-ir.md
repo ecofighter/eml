@@ -170,7 +170,7 @@ effect Ask where
 effect Tell where
   multi tell : Unit -> Int
 
-data Box <e> = | Box (Unit -> <e> Int)
+data Box <e> = Box (Unit -> <e> Int)
 
 open_box : Int -> Box <Panic | e> -> <Panic | e> Int
 open_box n b = match b with
@@ -194,7 +194,7 @@ main () =
 effect Get a where
   multi get : Unit -> a
 
-data Box <e> = | Box (Unit -> <e> Int)
+data Box <e> = Box (Unit -> <e> Int)
 
 open_box : Int -> Box <Panic | e> -> <Panic | e> Int
 open_box n b = match b with

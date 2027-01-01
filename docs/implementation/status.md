@@ -8,7 +8,7 @@
 
 ### 実装したもの
 
-- 基本型: `Int`、`Float`、`Char`、`Byte`、`Bool`、`String`、`Unit`と、バイト列の型`Bytes` ([標準ライブラリ](../spec/stdlib.md)の「`std.Byte`」、[標準ライブラリ](../spec/stdlib.md)の「`std.Char`」、[標準ライブラリ](../spec/stdlib.md)の「`Bytes`」、[標準ライブラリ](../spec/stdlib.md)の「`Bytes` との変換」)。`Bool`はPreludeの`data Bool = | False | True`で、キーワード`true` / `false`はない。単項の`!`はなく、関数`not`を使う
+- 基本型: `Int`、`Float`、`Char`、`Byte`、`Bool`、`String`、`Unit`と、バイト列の型`Bytes` ([標準ライブラリ](../spec/stdlib.md)の「`std.Byte`」、[標準ライブラリ](../spec/stdlib.md)の「`std.Char`」、[標準ライブラリ](../spec/stdlib.md)の「`Bytes`」、[標準ライブラリ](../spec/stdlib.md)の「`Bytes` との変換」)。`Bool`はPreludeの`data Bool = False | True`で、キーワード`true` / `false`はない。単項の`!`はなく、関数`not`を使う
 - ビット演算: Preludeのクラス`Bits` (`&&&`、`|||`、`^^^`、`complement`、`<<<`、`>>>`) と、`Int`と`Byte`のinstance ([宣言](../spec/declarations.md)の「Prelude のクラス」)
 - タプルと射影`t.0`、型引数を持つ代数的データ型 (`data`)、`match`と入れ子のパターン、`Int`、`Byte`、`Char`、`String`のリテラルのパターン、orパターンと`as`パターン ([式](../spec/expressions.md)の「orパターンと`as`パターン」)、`match`の腕のガード ([式](../spec/expressions.md)の「ガード」)
 - 名前付きのレコード ([直積型とレコード](../spec/records.md))。呼び出しの引数のラムダは、ほかの引数の後に型を検査する ([型とKind](../spec/types.md)の「引数のラムダを後で検査する」)
@@ -75,7 +75,7 @@
 
 ### 診断の表示と言い方
 
-- `data T <e> e = | T e` のように row の型引数と型引数が同じ名前を持つと、E1003 を出した後に、続けて E1002 も出る。2つ目は1つ目の連鎖である
+- `data T <e> e = T e`のようにrowの型引数と型引数が同じ名前を持つと、E1003を出した後に、続けてE1002も出る。2つ目は1つ目の連鎖である
 - HIR が呼び出しを1つにまとめるので、`(1 + 1) 2` は「`+` は2引数なのに3引数が渡された」と報告される。呼び出しをまとめるのは、`(f a) b` と `x |> f a` を引数の揃った1つの呼び出しとして扱うためである。まとめた呼び出しで引数が余ったときは、元の呼び出しの区切りで報告する方がよい
 - E3003 の `drop x` の fix は、ファイルの改行が CRLF でも改行に `\n` を入れる。字下げは元のテキストから写すが、改行の種類は写さない。直すときは、挿入する行の改行を、その行の周りの改行に合わせる
 - 網羅性の漏れの例のコンストラクタと E1013 の help の節の先頭は、表示名の表と既存の節の修飾子に従って書く。診断を出したモジュールで書ける形 (別名の修飾子を含む) にはしない

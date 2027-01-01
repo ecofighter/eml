@@ -1,7 +1,7 @@
 -- `orders.em` のラムダを各ループに書き込んだ手書きのプログラム。自動の特殊化が目指す下限になる。
 import std.List
 
-data Order = | Order { id : Int, qty : Int, price : Int }
+data Order = Order { id : Int, qty : Int, price : Int }
 
 make : Int -> <Panic> List Order
 make n =

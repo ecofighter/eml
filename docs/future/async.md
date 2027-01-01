@@ -53,7 +53,7 @@ pub abstract effect Async where
   reschedule     : Unit -> Wake                  -- 実行待ちに戻る (`yield_now` と操作の予算)
   await_signal   : Int -> Wake                   -- シグナルが来るまで待つ (`Signal.wait`)
 
-pub data Wake = | Woke | Cancelled
+pub data Wake = Woke | Cancelled
 ```
 
 - 9つの生の操作はすべて実装してある ([標準ライブラリ](../spec/stdlib.md) の「`std.Async`」)
@@ -180,9 +180,9 @@ pub try_send : a -> Chan a -> <IO> TrySendResult a      -- 待たない
 pub try_recv : Chan a -> <IO> TryRecvResult a           -- 待たない
 pub close    : Chan a -> <IO> Unit                      -- 何度呼んでもよい。待つ側をすべて起こす
 pub merge    : List (Chan a) -> <IO, Async> Chan a          -- 元ごとに転送のタスクを1つと、終わりを集めるタスクを1つ、いちばん内側のスコープに作る
-pub data SendResult a    = | Sent | Rejected a          -- Rejected: 閉じていた。値が戻る
-pub data TrySendResult a = | Accepted | Full a | Refused a
-pub data TryRecvResult a = | Got a | Empty | Drained
+pub data SendResult a    = Sent | Rejected a          -- Rejected: 閉じていた。値が戻る
+pub data TrySendResult a = Accepted | Full a | Refused a
+pub data TryRecvResult a = Got a | Empty | Drained
 ```
 
 - コンストラクタの名前はモジュールの中で別々にする (同じモジュールの `data` の間で名前を使い回すと E1003 になる)

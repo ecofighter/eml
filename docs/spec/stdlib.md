@@ -928,7 +928,7 @@ pub effect State s where
 ## `Iter`
 
 ```haskell
-pub abstract data Iter <e> a = | Iter (once Unit -> <e> Option (a, Iter <e> a))
+pub abstract data Iter <e> a = Iter (once Unit -> <e> Option (a, Iter <e> a))
 ```
 
 | 関数 | 型 |

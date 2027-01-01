@@ -1,0 +1,31 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/dataIsNotAnAlias.em
+---
+error[E2001]: mismatched types
+ --> check-fail/types/dataIsNotAnAlias.em:5:7
+  |
+4 | f : Id -> Int
+  |     --------- expected because of the signature of `f`
+5 | f x = x
+  |       ^ expected `Int`, found `Id`
+  |
+  = note: the declaration of `Id` makes a constructor `Int`; it does not make `Id` another name of the type `Int`
+
+error[E2001]: mismatched types
+  --> check-fail/types/dataIsNotAnAlias.em:11:7
+   |
+10 | g : Int -> Id
+   |     --------- expected because of the signature of `g`
+11 | g x = x
+   |       ^ expected `Id`, found `Int`
+   |
+   = note: the declaration of `Id` makes a constructor `Int`; it does not make `Id` another name of the type `Int`
+
+error[E2001]: mismatched types
+  --> check-fail/types/dataIsNotAnAlias.em:17:15
+   |
+17 | h s = println s
+   |       ------- argument 1 of `println`
+   |               ^ expected `core.Prelude.String`, found `Main.String`
