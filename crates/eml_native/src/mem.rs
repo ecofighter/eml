@@ -400,8 +400,8 @@ pub fn stop_bits(b: &mut FunctionBuilder, ctx: Value) -> Value {
     b.ins().load(types::I32, flags, word, 0)
 }
 
-/// `ctx`の時計を1つ減らして書き戻し、減らした値が負なら0でない。`ctx+CTX_CLOCK`へのストアはここだけで、呼ぶのは入口の
-/// 安全点だけである。実行系のエントリも時計を書くので、`readonly`を付けない (docs/spec/native.mdの「時計」)。
+/// `ctx`の時計を1つ減らして書き戻し、減らした値が負なら0でない。`ctx+CTX_CLOCK`へのストアはここだけで、呼ぶのは入口と
+/// ループの頭の安全点だけである。実行系のエントリも時計を書くので、`readonly`を付けない (docs/spec/native.mdの「時計」)。
 pub fn tick(b: &mut FunctionBuilder, ctx: Value) -> Value {
     let clock = b
         .ins()

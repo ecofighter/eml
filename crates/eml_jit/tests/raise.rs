@@ -404,3 +404,76 @@ fn main() -> unit {
     assert!(loaded.is_ok(), "{loaded:?}");
     assert_eq!(session.close(eml_runtime::image::Census::Check), Ok(()));
 }
+
+/// 持つ引数`last`と`seen`を周ごとに新しい物体に置き換え、5周目に`step`で失敗するループ。前の周の`last`は解放し、前の周の
+/// `seen`は新しい`seen`が持つ。
+fn failing_loop(step: &str, main: &str) -> String {
+    format!(
+        "\
+import std.String
+
+fail : Int -> <Panic> Int
+fail n = if n == 3 then panic \"three\" else if n > 100 then fail (n - 1) else n
+
+walk : Int -> String -> List Int -> <Panic> Int
+walk n last seen =
+  if n == 0 then count seen (String.byte_length last)
+  else
+    let q = {step}
+    let k = String.byte_length last
+    walk (n - 1) \"round \\{{show q}} \\{{show k}}\" (n :: seen)
+
+count : List Int -> Int -> <Panic> Int
+count xs acc = match xs with
+  | [] -> acc
+  | _ :: rest -> count rest (acc + 1)
+
+{main}"
+    )
+}
+
+/// 途中の周で失敗したループは、その周の引数を手放す。入口の引数を手放せば、もう解放した`last`に触れ、今の周の引数が漏れる。
+/// 捕まえた失敗の後はrunが続き、censusが漏れを見る。捕まえない失敗では、底まで巻き戻る間の手放しを検査モードの監査が見る
+/// (docs/spec/native.mdの「巻き戻しの地点」)。
+#[test]
+fn a_failure_in_a_later_round_releases_the_arguments_of_that_round() {
+    for (step, message, uncaught_message) in [
+        (
+            "60 / (n - 3)",
+            "division by zero",
+            "division by zero\n  at test.em:10:16",
+        ),
+        (
+            "9223372036854775804 + (7 - n)",
+            "integer overflow",
+            "integer overflow\n  at test.em:10:33",
+        ),
+        ("fail n", "three", "panicked: three\n  at test.em:4:25"),
+    ] {
+        let caught = failing_loop(
+            step,
+            "\
+once_more : Int -> <IO, Panic> Unit
+once_more n =
+  if n == 0 then ()
+  else
+    match try_panic (fn () -> walk 7 (show n) [n]) with
+      | Ok k -> println (show k)
+      | Err e -> println \"caught \\{e}\"
+    once_more (n - 1)
+
+main : Unit -> <IO, Panic> Unit
+main () = once_more 2
+",
+        );
+        agree_prints(&caught, &format!("caught {message}\n").repeat(2));
+        let uncaught = failing_loop(
+            step,
+            "\
+main : Unit -> <IO, Panic> Unit
+main () = println (show (walk 7 (show 7) [8]))
+",
+        );
+        agree_fails(&uncaught, uncaught_message);
+    }
+}

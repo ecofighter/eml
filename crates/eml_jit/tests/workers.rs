@@ -88,6 +88,41 @@ spin : Int -> <Panic> Int
 spin n = spin (n + 1)
 ";
 
+/// ほかのworkerがヒープの上限を超えると、確保も呼び出しもしないループも次の周の頭で止まる。左の子は拍で右の子を昇格させて
+/// 回り続け、右の子はworker 1が取る (docs/spec/native.mdの「安全点」、docs/spec/scheduler.mdの「上限と割り込み」)。
+#[test]
+fn the_memory_limit_of_another_worker_stops_a_loop_without_calls() {
+    let src = format!(
+        "import std.Par\n{SPIN}\
+grow : Int -> List Int -> <Panic> Int
+grow n xs = grow (n + 1) (n :: xs)
+main : Unit -> <IO, Panic> Unit
+main () =
+  let (a, b) = Par.par (fn () -> spin 0) (fn () -> grow 0 [])
+  println (show (a + b))
+"
+    );
+    let program = eml_test_support::lir(&src);
+    for mode in [CompileMode::Debug, CompileMode::Release] {
+        let control = Arc::new(Control::new(Limits {
+            workers: 2,
+            max_bytes: 1 << 20,
+            ..Limits::default()
+        }));
+        let config = RunConfig::new(Clock::virtual_time())
+            .with_mode(mode)
+            .with_control(control);
+        let host = capture();
+        let error = execute(&program, &Linked::default(), &config, host.into_ref())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("the memory limit is exceeded in `"),
+            "{mode:?}: {error}"
+        );
+    }
+}
+
 #[test]
 fn a_run_with_workers_starts_them_at_the_start() {
     let src = "\

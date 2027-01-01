@@ -1328,3 +1328,49 @@ fn many_functions_with_one_long_symbol_are_refused_at_once() {
     single.splice(count..count + 3, [1]);
     assert!(Origins::decode(&single).is_ok());
 }
+
+/// ループの頭の安全点の役割は`Check`で、頭への`jump`は末尾呼び出しの位置と役割`Call`を持ち、入る先を持たない
+/// (docs/spec/native.mdの「出どころの表」)。
+#[test]
+fn the_head_of_a_loop_is_check_and_its_round_is_the_tail_call() {
+    let program = program(
+        "\
+entry entry$main
+fn entry$main() -> unit {
+  scope s0: function \"main\" @\"a.em\":1:1..9:9
+  return () @\"a.em\":2:1
+}
+fn f(n.0: int, k.1: int) -> int {
+  scope s0: function \"f\" @\"a.em\":4:1..9:9
+  switch n.0 { 0 -> b1, _ -> b2 } @\"a.em\":5:3
+b1:
+  return k.1 @\"a.em\":6:3
+b2:
+  let m.2: int = extern \"core.Prelude.Num Int.-\"(n.0, 1) @\"a.em\":7:3
+  tail call f(m.2, 7) @\"a.em\":8:3
+}
+",
+    );
+    for config in configs(true) {
+        let machine = loaded(&program, &config);
+        let parts = parts(&machine, "f:f");
+        for callee in [
+            Callee::Helper("eml$raise"),
+            Callee::Entry("eml_rt_safepoint"),
+        ] {
+            assert!(
+                parts.contains(&(Role::Check, Some(callee), None)),
+                "{parts:?}"
+            );
+        }
+        let round = parts_at(&machine, "f:f", 8, 3);
+        assert!(
+            !round.is_empty()
+                && round
+                    .iter()
+                    .all(|(role, callee, _)| *role == Role::Call && callee.is_none()),
+            "{round:?}"
+        );
+        machine.close();
+    }
+}

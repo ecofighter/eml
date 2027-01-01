@@ -63,7 +63,8 @@ pub(super) fn lower<M: Module>(
     fx.fill_chains();
     // 値をfrontendの変数でなくブロックの引数に置くので、すべてのブロックを下ろした後で1回sealすれば足りる
     fx.b.seal_all_blocks();
-    let roots = fx.b.func.layout.entry_block().into_iter().collect();
+    let entry = fx.b.func.layout.entry_block();
+    let roots = entry.into_iter().chain(fx.head).collect();
     fx.b.finalize(config);
     (fx.sites, fx.origin.finish(), roots)
 }
@@ -128,6 +129,8 @@ pub(super) struct FnLower<'a, 'b, M: Module> {
     /// `VarId`ごとのCLIFの値。LIRは変数を1回だけ束縛する。
     vars: Vec<Option<Value>>,
     pub(super) blocks: Vec<Block>,
+    /// 自分への直接の末尾呼び出しが跳ぶループの頭。そういう末尾呼び出しを持つ関数だけが持つ。
+    pub(super) head: Option<Block>,
     /// 関数ごとに1回だけ取り込む、呼ぶ関数の参照。
     refs: HashMap<FuncId, FuncRef>,
     /// 関数ごとに、Cの記号とシグネチャの組ごとに1回だけ取り込む、Cの関数の参照。
@@ -156,7 +159,8 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
         origins: bool,
     ) -> Self {
         // CLIFの入口のブロックは安全点だけを持ち、LIRの入口のブロックへ進む。LIRの入口のブロックはどの辺の行き先でも
-        // ないので、引数は入口のブロックの値のまま、どのブロックからも使える
+        // ないので、引数は入口のブロックの値のまま、どのブロックからも使える。ループの頭を持つ関数では、本体の使う引数は
+        // 頭の引数である (`rebind_params`)
         let entry = b.create_block();
         b.append_block_params_for_function_params(entry);
         let params = b.block_params(entry).to_vec();
@@ -177,6 +181,7 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             origin: Points::new(origins),
             vars: vec![None; function.vars.len()],
             blocks: Vec::with_capacity(function.blocks.len()),
+            head: None,
             refs: HashMap::new(),
             c_refs: HashMap::new(),
             slots: HashMap::new(),
@@ -186,9 +191,13 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
         for (&var, &value) in function.params().iter().zip(&params[1..]) {
             fx.bind(var, value);
         }
-        // 入口の安全点は、どの文の出どころも持たない
+        // 入口とループの頭の安全点は、どの文の出どころも持たない
         fx.at(At::unplaced(ScopeId::ROOT), || Role::Check);
-        let body = fx.entry_safepoint();
+        let body = if fx.loops() {
+            fx.loop_safepoint()
+        } else {
+            fx.entry_safepoint()
+        };
         fx.blocks.push(body);
         for lir in function.blocks.iter().skip(1) {
             let block = fx.b.create_block();
@@ -200,6 +209,27 @@ impl<'a, 'b, M: Module> FnLower<'a, 'b, M> {
             fx.blocks.push(block);
         }
         fx
+    }
+
+    /// 自分への直接の末尾呼び出しを持つか。
+    fn loops(&self) -> bool {
+        self.function.blocks.iter().any(|block| {
+            matches!(&block.term.kind, TermKind::TailCall(Call::Direct(callee, _))
+                if self.callees.id(*callee) == self.id)
+        })
+    }
+
+    /// 関数の引数を、ループの頭`head`に足した引数に束縛し直す。入口の値を読むのは入口の安全点だけなので、それを出し終えて
+    /// から呼ぶ。そうすれば、本体と巻き戻しの鎖が読む値は、変数ごとに1つのままである
+    /// (docs/spec/native.mdの「巻き戻しの地点」)。
+    pub(super) fn rebind_params(&mut self, head: Block) {
+        let function = self.function;
+        for &var in function.params() {
+            let value = self
+                .b
+                .append_block_param(head, clif(kind(function.repr(var))));
+            self.vars[var.0 as usize] = Some(value);
+        }
     }
 
     /// `id`の関数をこの関数から呼ぶ参照。

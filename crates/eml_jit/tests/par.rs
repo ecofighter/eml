@@ -1466,6 +1466,48 @@ fn long_one(p.0: unit) -> tobj {
         (out, result.unwrap_or_else(|error| panic!("{error}")))
     }
 
+    /// 周ごとに`par`を持ち、2つの道で自分を末尾で呼ぶループ。`par`の記録の枠は周ごとに使い直し、どのforkも次の周の前に
+    /// joinする。奇数の周の左の子は`BEAT`回を超えて回るので、その周の右の子だけが昇格する。昇格の回数とworkerの数に
+    /// よらない出力は、関数の入口で数えるときと同じである (docs/spec/native.mdの「時計」)。
+    #[test]
+    fn a_loop_that_forks_each_round_reuses_its_record() {
+        let src = "\
+import std.Par
+spin : Int -> Int -> <Panic> Int
+spin n acc = if n == 0 then acc else spin (n - 1) (acc + 1)
+go : Int -> List Int -> <Panic> List Int
+go n acc =
+  if n == 0 then acc
+  else
+    let long = if n % 2 == 1 then 9000 else 3
+    let (a, b) = Par.par (fn () -> spin long 0) (fn () -> spin 3 n)
+    if n % 2 == 1 then go (n - 1) (a + b :: acc) else go (n - 1) acc
+total : List Int -> Int -> <Panic> Int
+total xs acc = match xs with
+  | [] -> acc
+  | x :: rest -> total rest (acc + x)
+main : Unit -> <IO, Panic> Unit
+main () = println (show (total (go 20 []) 0))
+";
+        let (out, result) = run_source_stats(src);
+        assert_eq!(out, "90130\n");
+        assert_eq!(result.unwrap().promotions, 10);
+        let program = eml_test_support::lir(src);
+        for workers in [2, 4] {
+            let config = RunConfig::new(Clock::virtual_time())
+                .with_mode(CompileMode::Debug)
+                .with_control(Arc::new(Control::new(Limits {
+                    workers,
+                    ..Limits::default()
+                })));
+            let host = capture();
+            let text = host.output();
+            let finished = execute(&program, &link(&program), &config, host.into_ref());
+            assert_eq!(finished.unwrap().stats.promotions, 10, "{workers}");
+            assert_eq!(text.contents(), out, "{workers}");
+        }
+    }
+
     /// 左の子が`BEAT`回を超える入口を数えると、右の子は1回昇格する。短い左の子では昇格しない。
     #[test]
     fn a_long_left_child_promotes_once_and_a_short_one_never() {

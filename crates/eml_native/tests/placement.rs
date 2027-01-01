@@ -799,7 +799,7 @@ fn fn_body<'a>(code: &'a str, name: &str) -> &'a str {
     &code[open..close]
 }
 
-/// 生成したコードが`ctx`の時計に書く所は、入口の安全点の1つだけである。時計にストアするのは`mem::tick`だけで、
+/// 生成したコードが`ctx`の時計に書く所は、入口とループの頭の安全点が分け合う1つだけである。時計にストアするのは`mem::tick`だけで、
 /// それを呼ぶのは`lower/safepoint.rs`だけである (docs/spec/native.mdの「時計」)。時計のロードの所は数えない。
 #[test]
 fn the_clock_has_one_store_site() {
@@ -851,7 +851,7 @@ fn the_clock_has_one_store_site() {
     );
 }
 
-/// 生成したコードが`ctx`の時計を読む所は、入口の安全点の数えと、`blocking`でない利用者のCの関数を呼ぶ前の確かめの
+/// 生成したコードが`ctx`の時計を読む所は、入口とループの頭の安全点の数えと、`blocking`でない利用者のCの関数を呼ぶ前の確かめの
 /// 2つだけである。時計を読むのは`mem::tick`と`mem::clock_due`だけで、`clock_due`を呼ぶのは`lower/c.rs`だけである
 /// (docs/spec/native.mdの「時計」)。
 #[test]

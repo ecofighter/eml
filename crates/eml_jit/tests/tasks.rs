@@ -45,6 +45,43 @@ main () =
     assert_eq!(both(source), "started\nafter the yield\n7\n");
 }
 
+/// 取り消しは、待たないループを途中で止めない。取り消されたタスクのループは最後の周まで回り、次の待ちで`Cancelled`を
+/// 投げる。待つ操作を持つループは、取り消した後の最初の待ちで止まる (docs/spec/tasks.mdの「取り消しの届け方」)。
+#[test]
+fn a_cancelled_loop_stops_at_its_next_wait() {
+    let source = "\
+import std.Async (Async)
+import std.Async
+
+count : Int -> Int -> <Panic> Int
+count n acc = if n == 0 then acc else count (n - 1) (acc + 1)
+
+waits : Int -> Async.Scope -> <IO, Panic, Async> Unit
+waits n s =
+  if n == 0 then println \"finished\"
+  else
+    println \"round \\{show n}\"
+    if n == 3 then Async.cancel_scope s else ()
+    println (show (count 10000 0))
+    Async.yield_now ()
+    waits (n - 1) s
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let r = try_io (fn () ->
+    Async.scope (fn s ->
+      let t = Async.start_in s (fn () -> waits 5 s)
+      Async.await t))
+  match r with
+    | Ok () -> println \"ok\"
+    | Err e -> println (show e.kind)
+";
+    assert_eq!(
+        both(source),
+        "round 5\n10000\nround 4\n10000\nround 3\n10000\nCancelled\n"
+    );
+}
+
 /// 取り消されたタスクの再開は、起こし`Cancelled`を受け取る。根のスコープは子のタスクの失敗で取り消され、眠っていた
 /// もう1つの子は`Cancelled`で再開する。`sleep_ms`はそれを取り消しの失敗にし、子はそれを捕まえて出力する。`resume`の
 /// `Door`が起こしを生のタグのまま`enum`の仮引数に渡さなければ、`sleep_ms`の`match`は`Cancelled`を見ない。
@@ -1250,5 +1287,48 @@ main () =
     | Err _ -> ()
 ";
         assert_eq!(run_both(caught), "Err boom\n");
+    }
+}
+
+/// 自分を末尾で呼ぶループでもある関数の入口が深さの上限に当たる。奇数の段が末尾でない呼び出しで深くなる。
+const LOOP_DIVE: &str = "\
+import std.Async (Async)
+import std.Async
+
+dive : List Int -> Int -> <IO, Panic> Int
+dive xs n =
+  if n == 0 then fail_io Other \"bottom\"
+  else if n % 2 == 0 then dive (n :: xs) (n - 1)
+  else
+    let r = dive [n] (n - 1)
+    r + sum xs
+
+sum : List Int -> <Panic> Int
+sum xs = match xs with
+  | [] -> 0
+  | x :: rest -> x + sum rest
+
+kind : Int -> <IO, Panic> IOErrorKind
+kind n = match try_io (fn () -> dive [n] n) with
+  | Ok _ -> NotFound
+  | Err e -> e.kind
+
+main : Unit -> <IO, Panic, Async> Unit
+main () =
+  let t = Async.start (fn () ->
+    println (show (kind 10))
+    println (show (kind 10000000))
+    println (show (kind 10)))
+  Async.await t
+";
+
+/// ループの関数の入口が`ResourceLimit`を上げると、入口の値の引数を手放して戻る。捕まえた後もrunは続き、漏れはない
+/// (docs/spec/native.mdの「安全点」、「タスクの上限」)。
+#[test]
+fn a_loop_that_hits_the_depth_limit_at_its_entry_releases_its_arguments() {
+    for mode in [CompileMode::Debug, CompileMode::Release] {
+        let (out, finished) = run_on_stack(LOOP_DIVE, mode, 8 << 20);
+        finished.unwrap_or_else(|error| panic!("{mode:?}: {error}"));
+        assert_eq!(out, "Other\nResourceLimit\nOther\n", "{mode:?}");
     }
 }
