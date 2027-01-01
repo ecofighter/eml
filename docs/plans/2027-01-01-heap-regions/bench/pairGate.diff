@@ -1,0 +1,73 @@
+--- a/bench/compile.sh
++++ b/bench/compile.sh
+@@ -103,14 +103,24 @@
+   fi
+ }
+ 
+-# 測る行だけを`rows`に残す。隣り合う行は似た費用を持つので、組には順に1行ずつ配る
++# 対の行。右は左と同じ形で、測りたい仕事だけを持たない。数は、左から右を引いた1つあたりの、ロードの命令の数と
++# 最大のRSS (KiB) の上限である。形の表では、右を左の後に置く
++pairs=("cat_heap_sites cat_plain_sites 60000 8")
++
++# 測る行だけを`rows`に残す。隣り合う行は似た費用を持つので、組には順に1行ずつ配る。対の行は比べるので、同じ組に入れる
+ selected=()
+ matched=0
++declare -A slots
+ for line in "${rows[@]}"; do
+   read -r name _ <<<"$line"
+   if [[ -n "$only" && ! "$name" =~ $only ]]; then continue; fi
+-  if (( matched % shards == shard - 1 )); then selected+=("$line"); fi
++  slots[$name]=$((matched % shards))
+   matched=$((matched + 1))
++  for pair in "${pairs[@]}"; do
++    read -r left right _ <<<"$pair"
++    if [[ "$name" == "$right" && -n "${slots[$left]:-}" ]]; then slots[$name]="${slots[$left]}"; fi
++  done
++  if (( slots[$name] == shard - 1 )); then selected+=("$line"); fi
+ done
+ if (( ${#selected[@]} == 0 )); then
+   echo "bench/compile.sh: 測る行がない (--onlyに合う行は${matched}行、組は$shard/$shards)" >&2
+@@ -132,6 +142,7 @@
+ 
+ failures=()
+ warnings=()
++declare -A loads rsses
+ 
+ median() {
+   printf '%s\n' "$@" | sort -n | sed -n "$(( (runs + 1) / 2 ))p"
+@@ -393,6 +404,7 @@
+     if (( per_line > 0 && RSS > per_line * lines )); then
+       gate "$name $n: 最大のRSS $RSS KiB が行あたりの上限 $per_line KiB × $lines 行を超えた"
+     fi
++    loads[$name-$n]="$LOAD" rsses[$name-$n]="$RSS"
+     shown_load="$LOAD"
+     if [[ -n "$diagnosed" ]]; then shown_load="-"; fi
+     echo "| $shown | $n | $shown_load | $r | $growth | $net | $CHECK | $rc | $RSS | $rss_growth | $SECONDS_ | $lines |"
+@@ -400,6 +412,27 @@
+     previous="$counted" previous_check="$CHECK" previous_rss="$RSS"
+   done
+ done
++# 対の行を、同じ大きさどうしで比べる
++for pair in "${pairs[@]}"; do
++  read -r left right max_ir max_kib <<<"$pair"
++  for line in "${rows[@]}"; do
++    split_row "$line"
++    if [[ "$name" != "$left" ]]; then continue; fi
++    if [[ -n "$only" && ! "$right" =~ $only ]]; then
++      warnings+=("$left: --onlyが ${right} を外したので、対を比べていない")
++      continue
++    fi
++    for n in $sizes; do
++      if [[ -z "${loads[$left-$n]:-}" || -z "${loads[$right-$n]:-}" ]]; then
++        failures+=("$left $n: 対の行 ${right} と比べられない")
++        continue
++      fi
++      ir=$(( (loads[$left-$n] - loads[$right-$n]) / n )) kib=$((rsses[$left-$n] - rsses[$right-$n]))
++      if (( ir > max_ir )); then failures+=("$left $n: ${right} より1つあたり ${ir} 命令多く、${max_ir} を超えた"); fi
++      if (( kib > max_kib * n )); then failures+=("$left $n: ${right} より最大のRSSが ${kib} KiB 多く、1つあたり ${max_kib} KiB を超えた"); fi
++    done
++  done
++done
+ echo
+ bench_environment
+ if (( ${#warnings[@]} > 0 )); then
