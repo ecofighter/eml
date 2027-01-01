@@ -4,8 +4,8 @@
 - 基にするコミット: 9cce63ab9 (main)。以下「main」はこれを指す
 - 状態: 利用者が2027-01-01に承認した。1節の3つの問いは、どれも推奨どおりに決まった。優先: (1) セルフホストのコンパイラに要るもの。bump: なし
 - 規則: 利用者が2027-01-01に決めた、RULES-r4のI6、15b、31、34。文は付録の`rules.md`。この計画では論じ直さない
-- 試作: 枝`hr2`のae5c374、バイナリ`p3/eml-arena-p11`。部品の出どころである。U2だけは232caf7から取る。どちらの枝もmainの歴史につながらないので、部品はファイルごとに写すか、`cherry-pick`で取る
-- 2つの試作は、originの`work/heap-regions` (ae5c374) と`work/heap-regions-mask` (232caf7) にある。Closeで消す。mainへのmergeは、利用者に別に尋ねる
+- 試作: 枝`hr2`のae5c374、バイナリ`p3/eml-arena-p11`。部品の出どころである。この枝はmainの歴史につながらないので、部品はファイルごとに写すか、`cherry-pick`で取る
+- 試作は、originの`work/heap-regions` (ae5c374) にある。使わないことにした`work/heap-regions-mask` (232caf7) と一緒に、Closeで消す。mainへのmergeは、利用者に別に尋ねる
 - 単位のコミットの上限: 12。超えるときは止まらずに上げる
 - 印: [V]は計画の作成者が動かすか読んで確かめたこと。[R]は試作の報告にあること。[I]は推論
 - 付録の中身と使い方は、付録の`README.md`にある
@@ -85,7 +85,7 @@
 | 開いた領域の名前を注釈に書く | E1002 [V] | トップレベルの関数に分ける (`forms/valueNoneOpened`) |
 
 ## 3. テストの変更
-数は、b5518e6 (`work/heap-regions`の根。mainとはCIの時間の6ファイルだけが違う) とae5c374の木からスクリプトで数え、木にない`mask5`と`maskOfAnotherInstance` (U2) とX12の3本 (U4) を足した [V]。U5で足す`programs/stale/`のファイルと`regionNotDecidedPlace`は入っていない。新しいファイルとプログラムの名前はlowerCamelCaseにする (試作の`arena_two.em`は`arenaTwo.em`)。
+数は、b5518e6 (`work/heap-regions`の根。mainとはCIの時間の6ファイルだけが違う) とae5c374の木からスクリプトで数え、木にないU2の5本とX12の3本 (U4) を足した [V]。U5で足す`programs/stale/`のファイルと`regionNotDecidedPlace`は入っていない。新しいファイルとプログラムの名前はlowerCamelCaseにする (試作の`arena_two.em`は`arenaTwo.em`)。
 
 ### 3.1 成否の変更 (30件)
 **消す17件**
@@ -116,7 +116,7 @@
 ### 3.2 期待値の変更 (範囲)
 - `check-fail`のスナップショット14本。番号はどれも同じで、文、位置、helpだけが変わる [V]: `ffi/heap_ref`、`linearity/heap_multi_label`、`heap_multi_row`、`heap_unr_new`、`names/unknown_type_variable`、`syntax/deriving_without_constructors`、`types/heap_escape_{closure,partial,ref,through_chan,through_state,through_var}`、`types/heap_local_recursion`、`types/heap_partial_over_outer_ref`
 - REPLの記録6本: `heap/{input_effect,recovery_cancel,recovery_exit,recovery_io_error,root_closure_with_ref,type}` (2本は3.1にもある)
-- `run_counts`: `run` 801→867、`check-fail` 325→371、`run-fail` 90のまま。`aot.rs`の`SCOPE`: `async` 110→112、`data` 39→40、`effects` 113→115、`gui` 5→6、`heap` 9→64、`modules` 15→16、`par` 32→36 [V]
+- `run_counts`: `run` 801→870、`check-fail` 325→371、`run-fail` 90のまま。`aot.rs`の`SCOPE`: `async` 110→112、`data` 39→40、`effects` 113→118、`gui` 5→6、`heap` 9→64、`modules` 15→16、`par` 32→36 [V]
 - `bench.rs`の`RunStats`: `uf`と`uf_poly` (`evidence_steps` 40000→0、`rc_increments` 40001→0、`allocations` 26→22)、`uf_one_cell` (`allocations` 11→7)、`vec_swap` (32→28)、4本の`peak`、`boxes`、unwindの地点の数。どれも減る [R]
 - externの行の数: `eml_jit/tests/rows.rs` (342→345、インライン48→49、呼ぶ264→266)、`eml_runtime`の`every_row_entry_is_named_after_its_variant` (342→345) [R]
 - `abi_id!`と継ぎ目の`DIGEST`。externの名前で変わるので、テストが出す値を入れる
@@ -129,7 +129,7 @@
 合意は要らない。`tests/ui/run/`の13本 (出力は1本も変わらない [V]) と`check-fail`の16本の`.em`、3.1と3.2のほかのテストの中のプログラム、改名だけの5本 (`a_loop_of_arenas_…`、`new_crosses_…`、`a_trailing_use_finish_…`、`only_the_opening_pattern_…`、`records_projected_on_both_sides_of_finish_…`)。
 
 ### 3.4 新しいテスト
-`run`が67件、`check-fail`が58件、REPLの記録が5本 (`emptyRegion`、`emptyRegionType`、`hiddenRegion`、`openRegions`、`regions`)、単体テストが27本 [V] (下の`eml_hir`の`only_arena_new_returns_a_handle_of_an_unnamed_region`、`check-fail/types/arenaStaleNextActivation`は試作になく、この計画が足す):
+`run`が70件、`check-fail`が58件、REPLの記録が5本 (`emptyRegion`、`emptyRegionType`、`hiddenRegion`、`openRegions`、`regions`)、単体テストが27本 [V] (下の`eml_hir`の`only_arena_new_returns_a_handle_of_an_unnamed_region`、`check-fail/types/arenaStaleNextActivation`は試作になく、この計画が足す):
 - `eml_types`の6本: `a_row_decides_no_region_in_every_order`、`a_row_pair_dropped_by_a_failure_waits_again`、`a_row_pair_lost_beside_an_error_leaves_the_failure`、`same_compares_types_of_different_nodes_to_the_leaves`、`a_region_that_nothing_decides_is_the_empty_region`、`hidden_regions_do_not_change_exhaustiveness`
 - `eml_hir`の5本: `only_arena_new_returns_a_handle_of_an_unnamed_region`、`each_declaration_names_its_regions`、`a_parameter_is_a_region_through_other_declarations`、`hidden_regions_belong_to_one_constructor`、`only_new_within_and_finish_have_bodies_in_std_arena`
 - `eml_cli`の13本: `region_helps.rs`の8本、`region_order.rs`の4本、`packages::run_stops_at_a_refused_data_of_another_module`
@@ -181,39 +181,10 @@ alt_body ::= UIDENT type_atom* | UIDENT '{' list(ftype) '}' | btype CONOP btype
 - 標準の書き方: 1行に収まる`data`では省き、複数の行では置く。`std/`の11か所、`bench/`の2か所、文書の例をそろえる
 - テスト: `run/data/optionalFirstPipe`、`check-fail/types/dataIsNotAnAlias`、付録の`programs/u1/`の3つの形。文書: `grammar.md`、`declarations.md`の`data`の節
 
-### U2 `verify_calls`を締める
-- `eml_core_ir/src/reads.rs`の`verify_calls`。出どころは`work/heap-regions-mask`の232caf7で、環境変数`EML_X7R`と`EML_X7O`の部分は入れない。**232caf7の規則のままでは、正しいプログラムを断る。** 1つの関数のinstanceは、型引数が違うと、同じ位置に違う`mask`を書くためである。次の「のうち」の条件を足す
-- 規則: 同じ位置に書いた呼び出しのうち、この呼び出しの`mask`の項目をすべて持つものを見る。そのどれかの`mask`が持つ項目を、この呼び出しが読み越えて見るなら、その項目はこの呼び出しの`mask`にもなければならない。`any(became)`の試験より先に確かめる
-- 検査だけを直す。付録の`u2/mask5`は、mainでも試作でも正しい102を出す [V]。`mask`を1つ落とす誤りを植えると101になり、今の検査は見逃す [R]
-- テスト: `mask5`と、条件がないと断られる下の`maskOfAnotherInstance`を`run/effects/`に入れる。その`mask`を落としたCore IRが断られる単体テストを`reads.rs`に足す
-
-```haskell
--- 1つの関数の呼び出しが、型引数の違うinstanceごとに違う`mask`を持つ。展開した`g ()`は、外側の`Cell Int`に届く `get`を
--- 起こし、自分のinstanceの`mask`が飛ばすのは`Cell String`だけである。
-effect Cell a where
-  get : Unit -> a
-
-withCell : a -> (Unit -> <Panic | e> Int) -> <Cell a, Panic | e> a
-withCell x g =
-  let n = g ()
-  if n > 5 then x else get ()
-
-ints : Int -> (Unit -> <Cell Int, Panic | e> Int) -> <Panic | e> Int
-ints n g = handle g () with | ctl get () k -> k n
-
-strings : (Unit -> <Cell String, Panic | e> String) -> <Panic | e> String
-strings g = handle g () with | ctl get () k -> k "s"
-
-main : Unit -> <IO, Panic> Unit
-main () =
-  println (show (ints 1 (fn () -> withCell 7 (fn () -> 2))))
-  println (show (ints 3 (fn () ->
-    let s = strings (fn () -> withCell "t" (fn () -> get () + 1))
-    println s
-    get ())))
-```
-
-出力は`1`、`s`、`3`である。
+### U2 呼び出しごとに違う`mask`のテスト
+- 変えるのはテストだけで、`eml_core_ir/src/reads.rs`の`verify_calls`は変えない。利用者が2027-01-01に、検査を締める規則をこの段から外すことに合意した。試した2つの規則は、`g 1 2`の2つの矢印のように位置の同じ呼び出しが違う`mask`を持つとき、正しいプログラムを断った。位置を手がかりにするかぎり避けられない
+- `mask`を落としたCore IRを今の検査が見逃す形が、`typed-core`まで残る。正しいプログラムの結果は変わらず、`mask`を落とすパスも見つかっていない。`typed-core`が満たす条件は、ロードマップのその段に書く
+- テスト: `run/effects/`の5本。`partialStepBeforeAHidingStep` (102)、`innerCellIsHiddenFromTheCallback` (`1`、`s`、`3`)、`eachStepHidesAnotherEffect` (3133)、`onlyTheSecondStepHidesAnEffect` (123)、`onlyTheSecondStepHidesANeverEffect` (2)
 
 ### U3 型引数を持つexternのエフェクトと、領域を決める規則
 標準モジュールはまだこの形のエフェクトを宣言しないので、プログラムの判定は変わらない。`spec/`の文は、5.1の (A) と5.3の文から`Heap`の例を抜いて書き、例はU4で足す。

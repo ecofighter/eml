@@ -22,7 +22,7 @@
 | `shapes/` | 51本を作るスクリプト | U4の`regionShapes*` |
 | `residue/` | 値の型が領域を決めない呼び出しと、`Ask (Ref x Int)`が領域を名指す`askCall`、`askOnly`、`askOrders` | U4の`regionNotDecided`、`regionNamedByAValue` |
 | `stale/` | 閉じた領域を読もうとする形を、領域を名指す値 (`…Witness`) とrow変数 (`…Row`) で書いたもの。`stale1Witness`と`stale4Witness`は、閉じたセルに届かないので走る | U5 |
-| `u1/`、`u2/` | U1のパーサのテスト、U2の`mask5` | U1、U2 |
+| `u1/`、`u2/` | U1のパーサのテスト、U2の`partialStepBeforeAHidingStep`のもとの`mask5` | U1、U2 |
 | `u4/` | 計画がU4で名前を挙げるテスト。`region*`と`arenaStale*`は、ae5c374の`tests/ui/`の写しである。`regionOnlyInRows`の`useInPure`だけは、rowに`Panic`を足してある | U4 |
 | `activations/`、`makers/` | 前の回の領域の値を次の回で使う形と、遅く決まる領域が外へ出る形。持ち主を自分で作ろうとする形。どれも断られる | U4 |
 | `later/poly1` | mainのコンパイラがpanicする。`expected.txt`にはない | 計画の7.2の`known-faults` |
