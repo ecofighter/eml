@@ -27,7 +27,7 @@ use crate::image::Site;
 use crate::mem;
 use crate::origins::{Called, PointKey, Role};
 
-/// `function`を下ろし、その位置の行 (`FnRow.sites`) と、`origins`なら出どころの点を番号の順に返す。
+/// `function`を下ろし、その位置の行 (`FnRow.sites`) と、`origins`なら番号の順に並べた出どころの点と、`hoist`の根を返す。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower<M: Module>(
     b: FunctionBuilder,
@@ -41,7 +41,7 @@ pub(super) fn lower<M: Module>(
     function: &LirFn,
     unwinds: &Unwinds,
     origins: bool,
-) -> (Vec<Site>, Option<Vec<PointKey>>) {
+) -> (Vec<Site>, Option<Vec<PointKey>>, Vec<Block>) {
     let config = module.target_config();
     let mut fx = FnLower::new(
         b, module, symbols, data, closures, imports, callees, id, function, unwinds, origins,
@@ -63,8 +63,9 @@ pub(super) fn lower<M: Module>(
     fx.fill_chains();
     // 値をfrontendの変数でなくブロックの引数に置くので、すべてのブロックを下ろした後で1回sealすれば足りる
     fx.b.seal_all_blocks();
+    let roots = fx.b.func.layout.entry_block().into_iter().collect();
     fx.b.finalize(config);
-    (fx.sites, fx.origin.finish())
+    (fx.sites, fx.origin.finish(), roots)
 }
 
 /// 着地の印の確かめ (`FnLower::landing_after`) から見た、ブロックの文か終端。

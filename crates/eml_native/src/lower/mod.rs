@@ -29,7 +29,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use cranelift_codegen::Context;
 use cranelift_codegen::ir::{
-    ExternalName, Function, GlobalValueData, InstructionData, Signature, UserExternalName,
+    Block, ExternalName, Function, GlobalValueData, InstructionData, Signature, UserExternalName,
     UserExternalNameRef, UserFuncName,
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
@@ -409,9 +409,9 @@ struct Placed {
     origins: Option<u64>,
     /// 表を求めた読み込みだけが持つ。
     points: Option<Vec<crate::origins::PointKey>>,
-    /// 定義する前に純粋な命令を入りのブロックへ移すか。プログラムの関数だけが真である
+    /// 定義する前に純粋な命令を移す先の根。プログラムの関数だけが持ち、補助の関数では空である
     /// (docs/spec/native.mdの「入りのブロックへの移動」)。
-    hoists: bool,
+    roots: Vec<Block>,
 }
 
 /// 下ろした本体を定義するか、すでにある名前なら比べるだけにする。
@@ -441,7 +441,7 @@ impl Definer<'_> {
             sites,
             origins,
             points,
-            hoists,
+            roots,
         } = placed;
         // moduleが定義する関数への参照は、Craneliftがいつも`colocated`にする。`Linked`ではimportもリンカが同じimageに
         // 結ぶので、どの参照も`colocated`にし、PC相対の`call`で呼ぶ。これが正しいのは、importを`call`の呼ぶ先にだけ
@@ -479,9 +479,7 @@ impl Definer<'_> {
         }
         // 移すのはCLIFの文とハッシュを取った後で、位置を消した写しを取る前である。CLIFの文は下ろしが出したとおりの形を書き、
         // 写しは定義するものと同じ形を比べる(docs/spec/native.mdの「入りのブロックへの移動」)
-        if hoists {
-            hoist::hoist(&mut ctx.func);
-        }
+        hoist::hoist(&mut ctx.func, &roots);
         // ソースの位置はコードを変えないはずだが、Rustのdebugビルドでは位置を消した写しもコンパイルして確かめる
         // (docs/spec/native.mdの「出どころの表」)。読む者がいるのは、表を明示して求めた読み込みだけである。
         // 写しは、コンパイルが関数を書き換える前に取る
@@ -728,7 +726,7 @@ fn lower_program<M: Module>(
         ctx.func.signature = signature_of(function);
         ctx.func.name = UserFuncName::testcase(&symbol);
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
-        let (sites, points) = function::lower(
+        let (sites, points, roots) = function::lower(
             b,
             module,
             &mut definer.state.symbols,
@@ -756,7 +754,7 @@ fn lower_program<M: Module>(
                 sites,
                 origins,
                 points,
-                hoists: true,
+                roots,
             },
         )?);
     }
