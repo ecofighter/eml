@@ -32,3 +32,4 @@
 - `lir/`: U4の`eml_lir`のテストの元。`owner.em`の最後のLIRが`owner.lir`で、`plant.py MODE`が4つの誤った形を作る。`EML=… MODE=hoistTwin eml run --debug --manifest none --workers 1 --front "$PWD/front.sh" owner.em`のように、継ぎ目からも渡せる
 - `bench/pairGate.diff`: U4が`bench/compile.sh`に当てる差分
 - `rules.md`: 計画が引くRULES-r4の行
+- `s0/`: 許しの関係と小さな検査を確かめる道具 (植える誤り、2つのコンパイラの比べ、命令の数) と、そのプログラム。使い方は`s0/README.md`にある

@@ -1,0 +1,13 @@
+import std.Arena
+import std.Arena (NewArena (..), Ref, finish, ref)
+data Cell = forall h. Cell (Ref h Int)
+mk : Unit -> Cell
+mk () =
+  let New a = Arena.new ()
+  finish a (fn rg -> Cell (ref rg 7))
+
+let Cell r = mk ()
+let r = (let Cell r = mk () in r)
+:type (match mk () with | Cell r -> r)
+:type mk
+match mk () with | Cell r -> 1
