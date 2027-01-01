@@ -40,7 +40,7 @@ fn f(s.0: obj, a.1: int, b.2: int) -> obj {
 
     block4:
         v9 = load.i64 notrap aligned v0+40
-        v10 = load.i32 notrap aligned v9
+        v10 = load.i32 notrap aligned volatile v9
         v11 = iconst.i32 0
         v12 = icmp ne v10, v11  ; v11 = 0
         brif v12, block1, block5
@@ -137,7 +137,7 @@ fn f(s.0: obj, t.1: obj) -> unit {
 
     block4:
         v8 = load.i64 notrap aligned v0+40
-        v9 = load.i32 notrap aligned v8
+        v9 = load.i32 notrap aligned volatile v8
         v10 = iconst.i32 0
         v11 = icmp ne v9, v10  ; v10 = 0
         brif v11, block1, block5
@@ -231,7 +231,7 @@ fn f(n.0: int) -> obj {
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -300,7 +300,7 @@ fn f(k.0: obj, s.1: obj, t.2: obj) -> unit {
 
     block4:
         v9 = load.i64 notrap aligned v0+40
-        v10 = load.i32 notrap aligned v9
+        v10 = load.i32 notrap aligned volatile v9
         v11 = iconst.i32 0
         v12 = icmp ne v10, v11  ; v11 = 0
         brif v12, block1, block5
@@ -426,7 +426,7 @@ fn f(s.0: obj) -> unit {
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -529,7 +529,7 @@ fn f(s.0: obj, n.1: int) -> unit {
 
     block4:
         v8 = load.i64 notrap aligned v0+40
-        v9 = load.i32 notrap aligned v8
+        v9 = load.i32 notrap aligned volatile v8
         v10 = iconst.i32 0
         v11 = icmp ne v9, v10  ; v10 = 0
         brif v11, block1, block5
@@ -616,7 +616,7 @@ fn f(s.0: obj, x.1: float) -> (obj, float) {
 
     block4:
         v8 = load.i64 notrap aligned v0+40
-        v9 = load.i32 notrap aligned v8
+        v9 = load.i32 notrap aligned volatile v8
         v10 = iconst.i32 0
         v11 = icmp ne v9, v10  ; v10 = 0
         brif v11, block1, block5
@@ -782,7 +782,7 @@ fn f(x.0: obj, borrowed y.1: tobj) -> tobj {
 
     block4:
         v8 = load.i64 notrap aligned v0+40
-        v9 = load.i32 notrap aligned v8
+        v9 = load.i32 notrap aligned volatile v8
         v10 = iconst.i32 0
         v11 = icmp ne v9, v10  ; v10 = 0
         brif v11, block1, block5
@@ -893,7 +893,7 @@ b2:
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -992,7 +992,7 @@ b3:
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -1074,7 +1074,7 @@ b3:
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -1156,7 +1156,7 @@ b4:
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -1247,7 +1247,7 @@ fn f(s.0: obj, c.1: tobj, x.2: tobj) -> obj {
 
     block4:
         v9 = load.i64 notrap aligned v0+40
-        v10 = load.i32 notrap aligned v9
+        v10 = load.i32 notrap aligned volatile v9
         v11 = iconst.i32 0
         v12 = icmp ne v10, v11  ; v11 = 0
         brif v12, block1, block5
@@ -1526,7 +1526,7 @@ fn f(n.0: int, borrowed s.1: obj) -> obj lin {
 
     block4:
         v8 = load.i64 notrap aligned v0+40
-        v9 = load.i32 notrap aligned v8
+        v9 = load.i32 notrap aligned volatile v8
         v10 = iconst.i32 0
         v11 = icmp ne v9, v10  ; v10 = 0
         brif v11, block1, block5
@@ -1642,7 +1642,7 @@ fn f() -> tobj {
 
     block4:
         v6 = load.i64 notrap aligned v0+40
-        v7 = load.i32 notrap aligned v6
+        v7 = load.i32 notrap aligned volatile v6
         v8 = iconst.i32 0
         v9 = icmp ne v7, v8  ; v8 = 0
         brif v9, block1, block5
@@ -1754,7 +1754,7 @@ b2:
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -1897,7 +1897,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
 
     block4:
         v8 = load.i64 notrap aligned v0+40
-        v9 = load.i32 notrap aligned v8
+        v9 = load.i32 notrap aligned volatile v8
         v10 = iconst.i32 0
         v11 = icmp ne v9, v10  ; v10 = 0
         brif v11, block1, block5
@@ -2190,7 +2190,7 @@ fn a_release() {
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -2287,7 +2287,7 @@ fn a_release() {
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -2415,7 +2415,7 @@ fn main() -> unit {
 
     block4:
         v6 = load.i64 notrap aligned v0+40
-        v7 = load.i32 notrap aligned v6
+        v7 = load.i32 notrap aligned volatile v6
         v8 = iconst.i32 0
         v9 = icmp ne v7, v8  ; v8 = 0
         brif v9, block1, block5
@@ -2631,7 +2631,7 @@ fn f(s.0: obj, n.1: int, x.2: float) -> obj {
 
     block4:
         v9 = load.i64 notrap aligned v0+40
-        v10 = load.i32 notrap aligned v9
+        v10 = load.i32 notrap aligned volatile v9
         v11 = iconst.i32 0
         v12 = icmp ne v10, v11  ; v11 = 0
         brif v12, block1, block5
@@ -2696,7 +2696,7 @@ fn f(s.0: obj, n.1: int, x.2: float) -> obj {
 
     block4:
         v9 = load.i64 notrap aligned v0+40
-        v10 = load.i32 notrap aligned v9
+        v10 = load.i32 notrap aligned volatile v9
         v11 = iconst.i32 0
         v12 = icmp ne v10, v11  ; v11 = 0
         brif v12, block1, block5
@@ -2798,7 +2798,7 @@ b2:
 
     block4:
         v8 = load.i64 notrap aligned v0+40
-        v9 = load.i32 notrap aligned v8
+        v9 = load.i32 notrap aligned volatile v8
         v10 = iconst.i32 0
         v11 = icmp ne v9, v10  ; v10 = 0
         brif v11, block1, block5
@@ -2934,7 +2934,7 @@ b2:
 
     block4:
         v8 = load.i64 notrap aligned v0+40
-        v9 = load.i32 notrap aligned v8
+        v9 = load.i32 notrap aligned volatile v8
         v10 = iconst.i32 0
         v11 = icmp ne v9, v10  ; v10 = 0
         brif v11, block1, block5
@@ -3082,7 +3082,7 @@ b2:
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -3249,7 +3249,7 @@ b2:
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -3454,7 +3454,7 @@ fn f(borrowed p.0: obj) -> int {
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -3510,7 +3510,7 @@ fn f(borrowed p.0: obj) -> int {
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -3593,7 +3593,7 @@ fn f(n.0: int, x.1: float) -> int {
 
     block4:
         v8 = load.i64 notrap aligned v0+40
-        v9 = load.i32 notrap aligned v8
+        v9 = load.i32 notrap aligned volatile v8
         v10 = iconst.i32 0
         v11 = icmp ne v9, v10  ; v10 = 0
         brif v11, block1, block5
@@ -3738,7 +3738,7 @@ fn f(n.0: int, x.1: float) -> int {
 
     block4:
         v8 = load.i64 notrap aligned v0+40
-        v9 = load.i32 notrap aligned v8
+        v9 = load.i32 notrap aligned volatile v8
         v10 = iconst.i32 0
         v11 = icmp ne v9, v10  ; v10 = 0
         brif v11, block1, block5
@@ -3915,7 +3915,7 @@ fn f(p.2: tobj) -> float {
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -4050,7 +4050,7 @@ fn f(p.2: tobj) -> float {
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -4657,7 +4657,7 @@ fn f(x.0: obj, borrowed y.1: tobj) -> tobj {
 
         block4:
             v8 = load.i64 notrap aligned v0+40
-            v9 = load.i32 notrap aligned v8
+            v9 = load.i32 notrap aligned volatile v8
             v10 = iconst.i32 0
             v11 = icmp ne v9, v10  ; v10 = 0
             brif v11, block1, block5
@@ -4779,7 +4779,7 @@ b2:
 
         block4:
             v7 = load.i64 notrap aligned v0+40
-            v8 = load.i32 notrap aligned v7
+            v8 = load.i32 notrap aligned volatile v7
             v9 = iconst.i32 0
             v10 = icmp ne v8, v9  ; v9 = 0
             brif v10, block1, block5
@@ -4900,7 +4900,7 @@ fn f(s.0: obj, c.1: tobj, x.2: tobj) -> obj {
 
         block4:
             v9 = load.i64 notrap aligned v0+40
-            v10 = load.i32 notrap aligned v9
+            v10 = load.i32 notrap aligned volatile v9
             v11 = iconst.i32 0
             v12 = icmp ne v10, v11  ; v11 = 0
             brif v12, block1, block5
@@ -5200,7 +5200,7 @@ internal clause Land.land fn land$entry(e.0: cev, u.1: unit) -> tobj {
 
         block4:
             v8 = load.i64 notrap aligned v0+40
-            v9 = load.i32 notrap aligned v8
+            v9 = load.i32 notrap aligned volatile v8
             v10 = iconst.i32 0
             v11 = icmp ne v9, v10  ; v10 = 0
             brif v11, block1, block5
@@ -5395,7 +5395,7 @@ b2:
 
         block4:
             v7 = load.i64 notrap aligned v0+40
-            v8 = load.i32 notrap aligned v7
+            v8 = load.i32 notrap aligned volatile v7
             v9 = iconst.i32 0
             v10 = icmp ne v8, v9  ; v9 = 0
             brif v10, block1, block5
@@ -5624,7 +5624,7 @@ b2:
 
         block4:
             v7 = load.i64 notrap aligned v0+40
-            v8 = load.i32 notrap aligned v7
+            v8 = load.i32 notrap aligned volatile v7
             v9 = iconst.i32 0
             v10 = icmp ne v8, v9  ; v9 = 0
             brif v10, block1, block5
@@ -5755,7 +5755,7 @@ b2:
 
         block4:
             v7 = load.i64 notrap aligned v0+40
-            v8 = load.i32 notrap aligned v7
+            v8 = load.i32 notrap aligned volatile v7
             v9 = iconst.i32 0
             v10 = icmp ne v8, v9  ; v9 = 0
             brif v10, block1, block5
@@ -5890,7 +5890,7 @@ fn f() -> tobj {
 
         block4:
             v6 = load.i64 notrap aligned v0+40
-            v7 = load.i32 notrap aligned v6
+            v7 = load.i32 notrap aligned volatile v6
             v8 = iconst.i32 0
             v9 = icmp ne v7, v8  ; v8 = 0
             brif v9, block1, block5
@@ -6013,7 +6013,7 @@ fn f({}, x.48: float) -> tobj {{
 
         block4:
             v54 = load.i64 notrap aligned v0+40
-            v55 = load.i32 notrap aligned v54
+            v55 = load.i32 notrap aligned volatile v54
             v56 = iconst.i32 0
             v57 = icmp ne v55, v56  ; v56 = 0
             brif v57, block1, block5

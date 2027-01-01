@@ -84,7 +84,7 @@ fn entry$main() -> unit {
 
     block3:
         v6 = load.i64 notrap aligned v0+40
-        v7 = load.i32 notrap aligned v6
+        v7 = load.i32 notrap aligned volatile v6
         v8 = iconst.i32 0
         v9 = icmp ne v7, v8  ; v8 = 0
         brif v9, block1, block4

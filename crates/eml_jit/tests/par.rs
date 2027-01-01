@@ -226,7 +226,7 @@ fn one(p.0: unit) -> tobj {
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
