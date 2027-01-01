@@ -2898,6 +2898,23 @@ pub fn many_arms_nested(n: usize) -> Source {
     nat_arms(n, 50)
 }
 
+/// `n`個の腕がそれぞれ違う文字列の定数を積んで、自分を末尾で呼ぶループ。ループの中のアドレスを周の間持ち続けると、
+/// レジスタ割り当ての仕事が大きさの2乗を超えて伸びる (docs/spec/native.mdの「`eml_enter`」)。
+pub fn loop_literals(n: usize) -> Source {
+    let mut text = "step : Int -> List String -> Int -> <IO, Panic> Int\nstep n out acc =\n  if n == 0 then acc\n  else match acc with\n".to_string();
+    for i in 0..n {
+        writeln!(
+            text,
+            "    | {} -> step (n - 1) (\"word{i}\" :: out) (acc + {})",
+            3 * i,
+            i % 5 + 1
+        )
+        .unwrap();
+    }
+    text.push_str("    | _ -> step (n - 1) out (acc % 7)\n\nmain : Unit -> <IO, Panic> Unit\nmain () = println (show (step 100 [] 1))\n");
+    program(text)
+}
+
 /// `n`要素の`Bool`のタプルの、最後の要素だけが`True`の等式。先頭からの列はどれも`_`だけなので既定の行列が`n`段続き、
 /// 漏れの例`(_, …, _, False)`はその鎖を上りながら組む。
 pub fn tuple_default(n: usize) -> Source {
