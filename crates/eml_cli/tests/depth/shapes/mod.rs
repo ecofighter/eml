@@ -112,7 +112,7 @@ const _: () = {
     while i < FLAT.len() {
         let shape = FLAT[i].1;
         if let Some(Gated(top) | Recorded(top, _)) = shape.growth {
-            assert!(4 <= top && top <= 65_536 && top.is_power_of_two());
+            assert!(4 <= top && top <= 131_072 && top.is_power_of_two());
         }
         assert!(!matches!(
             (shape.growth, shape.expected),
@@ -257,7 +257,8 @@ shapes! {
     ident_chain_lambda_err => Shape { small: HALF, expected: Outcome::Diagnostics(&["E2001"]), ..Shape::flat(flat::ident_chain_lambda_err) },
     two_chains_call => Shape { small: 512, ..Shape::flat(flat::two_chains_call) },
     two_chains_call_err => Shape { small: 1_024, expected: Outcome::Diagnostics(&["E2001"]), growth: Some(Gated(16_384)), ..Shape::flat(flat::two_chains_call_err) },
-    mixed_sharing => Shape { small: HALF, growth: Some(Gated(65_536)), ..Shape::flat(flat::mixed_sharing) },
+    // 組を1つずつ見る比べ方の増分の比は、この大きさで初めて門を超える
+    mixed_sharing => Shape { small: HALF, growth: Some(Gated(131_072)), ..Shape::flat(flat::mixed_sharing) },
     mixed_sharing_err => Shape { expected: Outcome::Diagnostics(&["E2001"]), ..Shape::flat(flat::mixed_sharing_err) },
     ident_chain_err => Shape { small: HALF, expected: Outcome::Diagnostics(&["E2001"]), growth: Some(Gated(16_384)), ..Shape::flat(flat::ident_chain_err) },
     box_chain_lambda => Shape { small: HALF, growth: Some(Gated(32_768)), ..Shape::flat(flat::box_chain_lambda) },

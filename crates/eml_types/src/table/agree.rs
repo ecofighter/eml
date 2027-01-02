@@ -14,11 +14,34 @@ pub(crate) enum Use {
     Open(Ty, Ty),
 }
 
-/// 比べ終えた型の組と、まだ比べていない矢印の線形性の組。1つの本体で共有する。
+/// 等しいと分かった型の類と、まだ比べていない矢印の線形性の組。1つの本体で共有する。比べて偽になったら、もう使わない。
+/// 決まった線形性どうしの食い違いには、型をたどる所でなく、`arrows`を比べる`arrows_agree`で見つかるものがある。
 #[derive(Default)]
 struct Agreement {
-    seen: FxHashSet<(Ty, Ty)>,
+    known: Equal,
     arrows: Vec<(ArrowLin, ArrowLin)>,
+}
+
+/// 等しい型の節の類 (union-find)。代表でない節から、同じ類の節へ向かう。解く手順を疑う確認なので、`Classes`は使わない。
+#[derive(Default)]
+pub(super) struct Equal(FxHashMap<Ty, Ty>);
+
+impl Equal {
+    /// 類の代表。通った道を縮める。
+    pub(super) fn find(&mut self, mut ty: Ty) -> Ty {
+        while let Some(&up) = self.0.get(&ty) {
+            if let Some(&top) = self.0.get(&up) {
+                self.0.insert(ty, top);
+            }
+            ty = up;
+        }
+        ty
+    }
+
+    /// 違う2つの代表の類を結ぶ。
+    pub(super) fn link(&mut self, a: Ty, b: Ty) {
+        self.0.insert(a, b);
+    }
 }
 
 impl Table<'_> {
@@ -76,6 +99,7 @@ impl Table<'_> {
         true
     }
 
+    /// 一番外の矢印の線形性は違ってよいので、外の2つの型を`known`で結んではならない。中の型だけを`equal`に渡す。
     fn fits(&self, a: Ty, b: Ty, agreement: &mut Agreement) -> bool {
         let (a, b) = (self.resolve(a), self.resolve(b));
         if a == b {
@@ -165,10 +189,10 @@ impl Table<'_> {
     }
 
     fn equal(&self, pairs: Vec<(Ty, Ty)>, agreement: &mut Agreement) -> bool {
-        let Agreement { seen, arrows } = agreement;
+        let Agreement { known, arrows } = agreement;
         self.compare(
             pairs,
-            seen,
+            known,
             |a, b| self.equal_rows(self.resolve_row(a), self.resolve_row(b)),
             |a, b| {
                 let decided = matches!((a, b), (ArrowLin::Known(_), ArrowLin::Known(_)));
@@ -178,5 +202,75 @@ impl Table<'_> {
                 a == b || !decided
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::test_context;
+
+    /// 組み立て方に番号を付け、同じ番号の型を、子の節を選び直して何度も作る。2つの節の型が等しいのは、番号が等しいとき
+    /// ちょうどである。1つの記憶で続けて比べ、答えがいつもそうなることを確かめる。
+    #[test]
+    fn equal_types_are_the_ones_built_alike() {
+        let context = test_context();
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut pick = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 33) as usize % n
+        };
+        let (mut equal, mut different) = (0, 0);
+        for _ in 0..50 {
+            let mut table = Table::new(&context);
+            let mut recipes = vec![[0; 3]; 3];
+            let mut built = vec![vec![table.int], vec![table.string], vec![table.fresh_var()]];
+            for _ in 0..40 {
+                let recipe = [pick(4), pick(built.len()), pick(built.len())];
+                let id = match pick(3) {
+                    0 => recipes
+                        .iter()
+                        .skip(3)
+                        .position(|own| *own == recipe)
+                        .map(|at| at + 3),
+                    _ if recipes.len() > 3 => Some(3 + pick(recipes.len() - 3)),
+                    _ => None,
+                };
+                let id = id.unwrap_or_else(|| {
+                    recipes.push(recipe);
+                    built.push(Vec::new());
+                    recipes.len() - 1
+                });
+                let [head, x, y] = recipes[id];
+                let [x, y] = [x, y].map(|of| built[of][pick(built[of].len())]);
+                let ty = match head {
+                    0 => table.tuple(vec![x, y]),
+                    head => {
+                        let lin = [Linearity::Lin, Linearity::Unr][head / 2 % 2];
+                        let effect = [context.cell(), context.ask()][head / 3];
+                        let args = vec![x];
+                        let row = table.row(vec![Label { effect, args }], Tail::Closed);
+                        table.function_with(y, ArrowLin::Known(lin), row, x)
+                    }
+                };
+                built[id].push(ty);
+            }
+            let mut agreement = Agreement::default();
+            for _ in 0..60 {
+                let a = pick(built.len());
+                let b = if pick(8) == 0 { pick(built.len()) } else { a };
+                let [x, y] = [a, b].map(|of| built[of][pick(built[of].len())]);
+                assert_eq!(table.equal(vec![(x, y)], &mut agreement), a == b);
+                if a == b {
+                    equal += usize::from(x != y);
+                } else {
+                    different += 1;
+                    agreement = Agreement::default();
+                }
+            }
+        }
+        assert!(equal > 500 && different > 100, "{equal} {different}");
     }
 }

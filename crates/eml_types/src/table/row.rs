@@ -1,5 +1,4 @@
-use rustc_hash::FxHashSet;
-
+use super::agree::Equal;
 use super::level::Member;
 use super::unify::Meet;
 use super::*;
@@ -298,7 +297,7 @@ impl Table<'_> {
             let (x, y) = (self.row_in_region(x), self.row_in_region(y));
             (x.effects() == y.effects() && x.tail == y.tail).then_some((x, y))
         };
-        self.compare(vec![(a, b)], &mut FxHashSet::default(), rows, |x, y| x == y)
+        self.compare(vec![(a, b)], &mut Equal::default(), rows, |x, y| x == y)
     }
 
     /// 領域の型の中のrowを解決したもの。`resolve_row`は領域を`same`で比べて同じ許しを1つにまとめるので、ここで使うと、
@@ -319,17 +318,23 @@ impl Table<'_> {
     }
 
     /// 型の組`work`が、束縛を変えずにどれも等しいか。`rows`は2つのrowを解決して比べ、等しければ、型引数を前から比べる
-    /// ラベルを返す。`arrows`は矢印の線形性を比べる。`seen`の組は見ない。
+    /// ラベルを返す。`arrows`は矢印の線形性を比べる。`known`の同じ類にある2つの節は、等しいと分かっているので見ない。組で
+    /// なく類を覚えるのは、共有の仕方が違う2つの型では、組の数が節の数より速く増えるためである。頭とrowを比べてから結ぶ
+    /// が、子はその後で比べる。だから、偽を返した後の`known`を使ってはならない。
     pub(super) fn compare(
         &self,
         mut work: Vec<(Ty, Ty)>,
-        seen: &mut FxHashSet<(Ty, Ty)>,
+        known: &mut Equal,
         rows: impl Fn(&Row, &Row) -> Option<(Row, Row)>,
         mut arrows: impl FnMut(ArrowLin, ArrowLin) -> bool,
     ) -> bool {
         while let Some((a, b)) = work.pop() {
             let (a, b) = (self.resolve(a), self.resolve(b));
-            if a == b || !seen.insert((a, b)) {
+            if a == b {
+                continue;
+            }
+            let classes = (known.find(a), known.find(b));
+            if classes.0 == classes.1 {
                 continue;
             }
             let heads = match (self.shape(a), self.shape(b)) {
@@ -354,6 +359,7 @@ impl Table<'_> {
                 };
                 work.extend(x.args().iter().copied().zip(y.args().iter().copied()));
             }
+            known.link(classes.0, classes.1);
             work.extend(left.0.into_iter().zip(right.0));
         }
         true

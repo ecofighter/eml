@@ -436,7 +436,7 @@ bench/compile.sh [--only REGEX] [--shard I/N] [--jobs N]
 
 行`compiler`が見るのは、プログラム全体の伸び (500を超えるモジュール、1つのイメージ、1度のstdの読み込み、大域のinstanceと記号の表) である。1つのモジュールの中の伸びは、`p`、`match_*`、`scc*`、`curry`、`generic`、`string`が見る。エフェクト、`Ref`、`par`を持つ1つの大きなモジュールは、どの行も見ない。
 
-名前が`cat_`で始まる行(カタログの行)は、[深さのコーパス](testing.md)の平らな形のうち、伸び方を測るものである。行`cat_<形>`の大きさとプログラムは、コーパスと同じ`crates/eml_cli/tests/depth/shapes/`の表と生成器から作る。`compile.sh`は、`bench/compile/shapes.rs`を`rustc`で組み、`shapes rows`が書く行を`rows`に足す。表の行が持つのは最大の大きさLだけで、測る大きさはL/4、L/2、Lの3つになる。Lは、releaseの`--load-only`が0.5秒以下になる最大の2の冪で、65,536以下にする。書いた上限で切れる形は16,384以下にする。
+名前が`cat_`で始まる行(カタログの行)は、[深さのコーパス](testing.md)の平らな形のうち、伸び方を測るものである。行`cat_<形>`の大きさとプログラムは、コーパスと同じ`crates/eml_cli/tests/depth/shapes/`の表と生成器から作る。`compile.sh`は、`bench/compile/shapes.rs`を`rustc`で組み、`shapes rows`が書く行を`rows`に足す。表の行が持つのは最大の大きさLだけで、測る大きさはL/4、L/2、Lの3つになる。Lは、releaseの`--load-only`が0.5秒以下になる最大の2の冪で、65,536以下にする。書いた上限で切れる形は16,384以下にする。例外は`cat_mixed_sharing`で、Lは131,072である。型を組ごとに見る比べ方の費用は大きさの1.5乗で伸び、65,536までの比は2.3を超えないためである。
 
 カタログの行の門は3つである。
 
