@@ -72,6 +72,7 @@ impl Table<'_> {
         masks: &mut MaskTable,
     ) -> Result<Option<MaskIdx>, UnifyError> {
         let included = self.include(callee, ambient, Some(0));
+        self.run_deferred();
         self.end_rows();
         let late = self.late_failures().pop();
         included.and(late.map_or(Ok(()), |late| Err(late.error)))?;
@@ -4471,6 +4472,7 @@ fn include_all(table: &mut Table, flows: &[Flow]) -> Vec<(u32, UnifyError)> {
             failed.push((at as u32, error));
         }
     }
+    table.run_deferred();
     table.end_rows();
     let late = table.late_failures().into_iter();
     failed.extend(late.map(|late| (late.call, late.error)));

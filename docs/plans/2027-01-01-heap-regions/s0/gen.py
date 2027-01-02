@@ -1,7 +1,7 @@
 """gen.py SHAPE N > FILE: a program for `ir.sh`.
 own, back: N local functions that perform their own effect and call the previous one (callees first, callers first)
 eqc: N function values of different rows made equal in pairs    ring: one group of N mutual local functions
-rounds: the shape of programs/rounds800.em"""
+rounds: the shape of programs/rounds800.em    values: one local function called N times, then passed N times"""
 import sys
 shape, n = sys.argv[1], int(sys.argv[2])
 if shape == 'rounds':
@@ -10,6 +10,10 @@ if shape == 'rounds':
     print("effect Ask a where\n  ask : a -> Int\n\nf : Int -> Int\nf x =\n  let " + "\n  and ".join(us) + "\n  let k = fn "
           + " ".join(f"h{i}" for i in range(n + 1)) + " ->\n" + "\n".join("    let " + w for w in ws)
           + "\n    let same = if x == 0 then h0 else u0\n    0\n  x")
+    sys.exit()
+if shape == 'values':
+    print('\n'.join(['same : (Int -> <e> Int) -> (Int -> <e> Int) -> Unit', 'same x y = ()', '', 'main : Unit -> <IO> Unit', 'main () =', '  let f = fn x -> x']
+          + [f'  let _ = f {i}' for i in range(n)] + ['  let _ = same f (fn x -> x)'] * n + ['  println "ok"']))
     sys.exit()
 out = []
 for i in range(n): out += [f'effect L{i} where', f'  op{i} : Unit -> Int', '']

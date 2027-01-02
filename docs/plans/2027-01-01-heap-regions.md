@@ -141,7 +141,6 @@
 ### 3.2 期待値の変更 (範囲)
 **[新] U3Bで変わるもの**
 - `eml_types`の`effects::a_growing_cycle_of_calls_stops_the_fixpoint`: E2002がE2005になる。限りなく育つrowを、育つ所で見つけるためである
-- `check-fail/par/child_performs_io`: 文の中の`<IO | _>`が`<IO>`になる
 - `eml_types`の単体テスト: `an_open_row_absorbs_the_missing_labels` (多重度が`Once`から`Never`。許しはrowの多重度を上げない) と、`rows_with_the_same_tail_and_different_labels_report_the_missing_effects` (`IO`は許しなので、同じ末尾の2つのrowを違わせない。違わせる例を`var`のラベルに替え、`IO`の側は等しいと確かめる)。後の1本は、元の形の期待が逆になる
 - **確かめることが減るもの**: `an_indexed_inclusion_agrees_with_unifying_the_whole_row`と`.._full`: 失敗した包含の後は比べない。失敗の後の束縛は違ってよい。無視の印のある`.._full`も、流して通ることを確かめる
 - 何も求められなかったrowの末尾を閉じるので、診断と型のdumpに書く型から、余分な`| _`と`<_>`が消える (`Int -> <Panic | _> Int`が`Int -> <Panic> Int`、`_ -> <_> Bool`が`_ -> Bool`)。番号、位置、判定は変わらない [V]。当たるのは次の11本と、`check-fail/types/heap_escape_closure`の文である
@@ -159,10 +158,10 @@
   | | main | U2の後 | U3B | U4 | U5 |
   |---|---:|---:|---:|---:|---:|
   | `run` | 801 | 807 | 812 | 877 | U5で足した分 |
-  | `check-fail` | 325 | 326 | 326 | 375 | U5で足した分 |
+  | `check-fail` | 325 | 326 | 328 | 377 | U5で足した分 |
   | `run-fail` | 90 | 90 | 90 | 90 | 90 |
 
-  U3Bは、`run`に`localFunctionOrder`、`rowOfPermissionsInAnyOrder`と、移す3本を足す。`check-fail`は、3本を移し、`infiniteLabelArgument`、`growingLabelsBesideAnArgument`、`clauseWithoutAName`の3本を足す。U4とU5の数は、承認した計画の差 (`run`は63、`check-fail`は45) に、3.4の[新]の`run`2本と`check-fail`4本を足したものである。`SCOPE`も同じ差で直す
+  U3Bは、`run`に`localFunctionOrder`、`rowOfPermissionsInAnyOrder`と、移す3本を足す。`check-fail`は、3本を移し、`infiniteLabelArgument`、`growingLabelsBesideAnArgument`、`clauseWithoutAName`、`refusedPermissionLeavesTheRowOpen`、`handlerClauseOfAnotherType`の5本を足す。U4とU5の数は、承認した計画の差 (`run`は63、`check-fail`は45) に、3.4の[新]の`run`2本と`check-fail`6本 (U3Bの後の2本を含む) を足したものである。`SCOPE`も同じ差で直す
 - `bench.rs`の`RunStats`: `uf`と`uf_poly` (`evidence_steps` 40000→0、`rc_increments` 40001→0、`allocations` 26→22)、`uf_one_cell` (`allocations` 11→7)、`vec_swap` (32→28)、4本の`peak`、`boxes`、unwindの地点の数。どれも減る [R]
 - externの行の数: `eml_jit/tests/rows.rs` (342→345、インライン48→49、呼ぶ264→266)、`eml_runtime`の`every_row_entry_is_named_after_its_variant` (342→345) [R]
 - `abi_id!`と継ぎ目の`DIGEST`。externの名前で変わるので、テストが出す値を入れる
@@ -178,6 +177,8 @@
 **[新] 承認の後に足すもの**
 - U3B、`run/effects/`: `localFunctionOrder` (f62cab208から)、`rowOfPermissionsInAnyOrder` (`s0/orders.py`の`run`を2つの順で1本に入れる。mainは片方を断る)
 - U3B、`check-fail/`: `types/infiniteLabelArgument`、`types/growingLabelsBesideAnArgument` (どちらもf62cab208から。答えは許しの関係のもの)、`syntax/clauseWithoutAName` (`s0/programs/iceNoName`。E0011だけで、コンパイラは落ちない)
+- U3BとU3Cのレビューの後、`check-fail/types/`: `refusedPermissionLeavesTheRowOpen` (E2001が2件。断られた許しがrowを閉じて、正しい呼び出しをE2002にしない)、`handlerClauseOfAnotherType` (E2001。節の本体を結果と合わせない誤りに、判定で気づく)
+- U3BとU3Cのレビューの後、深さのコーパス: `calls_then_values` (1つの関数をn回呼んでからn回値として渡す。`cat_`の行も持つ)
 - U3B、REPLの記録: `errors/queryBesidePanic`。この問い合わせは`(Unit -> <Panic> Int) -> <Panic> Int`と答えるようになるので、誤りの記録ではない。`rules/queryBesidePanic`に置く。問い合わせ`fn h -> pure (fn x -> h x) + h 1`も足す
 - U3B、単体テスト: U3の12本のうち、解き方に触れない5本 (`a_linear_function_in_a_label_stays_linear_through_a_local_function`、`the_fixed_point_ends_at_a_failed_argument`、`a_growing_cycle_ends_beside_an_argument`、`a_row_pair_first_met_in_an_argument_is_not_lost`、`a_user_extern_effect_with_a_parameter_is_matched_like_an_ordinary_one`) と`arrows_are_the_same_only_where_the_constraints_make_them_equal`。待つ組に触れる`a_row_pair_dropped_by_a_failure_waits_again`と`a_row_pair_lost_beside_an_error_leaves_the_failure`は、許しの関係に言い換える。項目の数は、単体テストでなく、どの本体でも走るdebugの確かめで見る (4.2のU3B)
 - U3B、`run/effects/`: `undecidedTypeInALabel` (`s0/programs/tellNone`。3)。ふつうのエフェクトの型引数は、決まらずに残ってよい
@@ -353,8 +354,9 @@ enum Use {
 
 ### U3C 呼び出し先の成分から解く [新]
 - 出どころは`~/.cache/eml-keep/infer/p2-order.diff` (+69 −6) を、関係の列が1つの形に直したもので、`~/.cache/eml-hr-rp`の`table/flow.rs`の`run_deferred`、`enqueue`、`ranks`である。型引数のないラベルは、本体を読み終えてから、呼び出し先の強連結成分から順に運ぶ
-- 門: 期待値が1つも変わらない。`bash s0/ir.sh "back ring" MAIN NEW`の`back` 800、1600、3200が、倍ごとに2.1以下 (試作では22,096、42,605、82,965。mainは800で276,126、1600で1,089,307 [V])。`ring`は今のmainより遅くならない (試作では9,303、26,629、90,434。mainは12,988、41,764、151,824 [V])
+- 門: 期待値が1つも変わらない。`bash s0/ir.sh "back ring" MAIN NEW`の`back` 800、1600、3200が、倍ごとに2.1以下 (試作では22,096、42,605、82,965。mainは800で276,126、1600で1,089,307 [V])。`values` (1つの関数をN回呼んでからN回値として渡す) 2000、4000、8000、16000も、倍ごとに2.1以下。`ring`は今のmainより遅くならない (試作では9,303、26,629、90,434。mainは12,988、41,764、151,824 [V])
 - `types.md`の手順の文に、順を足す
+- 植える誤り: U3Bと同じ形で`s0/plants.py`の`C1 C2 C3`が0で終わる。`C1`と`C2`は乱数のテストが、`C3`は`handlerClauseOfAnotherType`の判定が気づく
 
 ### U4 隠した領域と`std.Arena`
 [新] ブリーフには、下の「承認の後に足すもの」をすべて書く。
@@ -683,7 +685,7 @@ U4とCloseで、U0の親で同じ日に測ったmainと比べて表を出す。[
 | [新] 漏れの生成器 | `s0/leak.py`、使っていない4つの種で5,000本ずつ | U4、Close | 最後の形で種11と12の10,000本、1つ前の形で種1から4の20,000本で、閉じたセルの読みとpanicが0 [V] |
 | [新] 植える誤り | `s0/plants.py`、releaseのビルド | U3B、U4 | 下の表 [V] |
 | [新] 字句を変えたプログラム | `python3 s0/mutate.py EML SEED 20000 tests/ui APPENDIX/programs s0/programs`。受け入れたものを検査モードで走らせる | U4、Close | 種41の20,000本のうち、受け入れて流した712本で、閉じたセルの読みとpanicは0 [V] |
-| [新] `check`の命令 | nixのシェルの中で`bash s0/ir.sh "base own eqc ring rounds back" MAIN NEW`、同じ日 | U3BからU4、Close | U3BとU3Cの門 |
+| [新] `check`の命令 | nixのシェルの中で`bash s0/ir.sh "base own eqc ring rounds back values" MAIN NEW`、同じ日 | U3BからU4、Close | U3BとU3Cの門 |
 | 生成器 | `cargo run --profile fuzz -p eml_fuzz -- run --seed 9850001 --count 8000 --jobs 4`、発見0 | U6 | 種9860601の3,000本で0 [R]。使い済みの種 (95xxxxx、9600001から9600003、9620001、9640001、9800001、9860101、9860201、9860301、9860401、9860501、9860601、9880001、9890001、9900001、9970001、9970002) は使わない |
 | 検査モード | `tests/ui/run/heap`の全部と、生成器の領域を持つプログラムを、検査モードと速いモードの両方で流す。生成器は`optimize`のありとなしでも流す。Core IRより後で、閉じた領域への接触に気づくのは検査モードだけだからである | U4、U6、Close | UIテストと生成器は、ふだんからこう流す |
 | **Miri** | `cargo miri test -p eml_runtime --lib -- rows::region::`、strict provenanceとTree Borrows | U4、Close | **流していない** |
@@ -713,6 +715,9 @@ U4とCloseで、U0の親で同じ日に測ったmainと比べて表を出す。[
 | [新] `eml_hir`が、見つからない型の名前を診断しない | `has_error_types`のassert (`errRef`)、小さな検査 (`regionErrorInSignature`) | 3 | U3B、U4 |
 | [新] `fit`の項目を積まない | `asked`とのassert | 302 (debug) | U3B |
 | [新] `include_use`の項目を積まない | 同じ | 7 (debug) | U3B |
+| [新] 残した型引数のないラベルを運ばない (`C1`) | 乱数のテスト | | U3C、U4 |
+| [新] 本体を読み終えた後にもラベルを残す (`C2`) | 乱数のテスト | | U3C、U4 |
+| [新] 節の本体を結果と合わせない (`C3`) | `handlerClauseOfAnotherType` | 受け入れ1 | U3C、U4 |
 | [新] 開くパターンが、隠した領域を変数で具体化する (領域の変数として覚える形と覚えない形) | 開くパターンの確かめ、`hiddenRegionStaleCell` | 191 | U4 |
 | [新] 隠した領域のうち、1つ目だけを定数にする | 開くパターンの確かめ、`twoHiddenRegions` | 1 | U4 |
 | [新] 1つの構築子が隠す2つの領域に、同じ定数を置く | 開くパターンの確かめ、`twoHiddenRegions`、`hiddenRegionMixed` | 2 | U4 |

@@ -392,9 +392,16 @@ impl Table<'_> {
         }
         let (left, right) = (self.expand(a), self.expand(b));
         let (pairs, only_a, only_b) = self.match_equal(&left, &right);
-        let met = self.unify_tails(left.tail, right.tail, only_a, only_b);
         // 許しは対にせず、関係として残す (docs/spec/types.mdの「許しのラベルを決める」)
         let related = self.relate(a, b, true, None);
+        // 許しを受け取れない組の開いた末尾は束縛しない。束縛は失敗しても残り、その末尾を持つ、ほかの正しい呼び出しを断る。
+        // 誤りの文に要る、伸びない側に足りないラベルは、開いた末尾を`Error`に替えても同じに求まる
+        let refused = related.is_err() && left.tail != right.tail;
+        let [left, right] = [left.tail, right.tail].map(|tail| match tail {
+            Tail::Var(var) if refused && !self.is_rigid_row(var) => Tail::Error,
+            _ => tail,
+        });
+        let met = self.unify_tails(left, right, only_a, only_b);
         let meet = *met.as_ref().unwrap_or(&Meet::Equal);
         self.both(met.map(|_| ()), related)?;
         push_label_args(tasks, pairs);

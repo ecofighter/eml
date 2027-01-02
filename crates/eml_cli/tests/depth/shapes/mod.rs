@@ -203,6 +203,8 @@ shapes! {
     wide_fn_reads => Shape { growth: Some(Gated(65_536)), ..Shape::flat(flat::wide_fn_reads) },
     wide_fn_reads_err => Shape { expected: Outcome::Diagnostics(&["E2001"]), ..Shape::flat(flat::wide_fn_reads_err) },
     calls_in_lambda => Shape { small: HALF, growth: Some(Gated(65_536)), ..Shape::flat(flat::calls_in_lambda) },
+    // 守りの大きさを下げるのは、131,072ではreleaseの1つの場合が51 sかかるためである
+    calls_then_values => Shape { small: 2_048, guard: 65_536, growth: Some(Gated(16_384)), ..Shape::flat(flat::calls_then_values) },
     guarded_arms => Shape { small: 2_048, growth: Some(Gated(16_384)), ..Shape::flat(flat::guarded_arms) },
     and_group => Shape { small: 2_048, growth: Some(Gated(32_768)), ..Shape::flat(flat::and_group) },
     class_methods => Shape { small: 2_048, growth: Some(Gated(32_768)), ..Shape::flat(flat::class_methods) },

@@ -1,6 +1,7 @@
 //! 呼び出し先のrowが今のrowに含まれるという制約を、読みながら解く (docs/spec/types.mdの「呼び出しの包含を解く」)。1つの
 //! 手順は、どの解にも必要なことだけをする。足りないラベルを今のrowの開いた末尾に足し、対になったラベルの型引数を等しく
-//! する。呼び出し先の末尾が束縛されたときだけ、もう一度見る。
+//! する。呼び出し先の末尾が束縛されたら、もう一度見る (`wake`)。本体を読み終えた後には、型引数のないラベルを運ぶために
+//! (`run_deferred`)、次に、シグネチャのrow変数で終えるために (`end_rows`) もう一度見る。
 //!
 //! 終わる理由。末尾は1度だけ束縛される。足した後のrowの1つのエフェクトのラベルは、そのときまでに書いたラベルの数
 //! (`Inclusions::labels`) を超えない。型の節点は作らないので、型の組を結ぶのは節点の数より少ない。成り立たない包含は
@@ -38,8 +39,6 @@ pub(super) struct Inclusions {
     pub(super) all: Vec<Edge>,
     /// 呼び出し先の末尾が束縛された包含。呼び出し先の成分から順に見る。
     queue: BinaryHeap<Reverse<(u32, u32)>>,
-    /// 型引数のないラベルだけが増え、本体を読み終えてから見る包含。
-    deferred: Vec<u32>,
     /// 本体を読み終えた後の、包含ごとの成分の順。
     ranks: Option<Vec<u32>>,
     /// ラベルが出そろい、rowの末尾を決めているか。
@@ -58,7 +57,7 @@ impl Table<'_> {
 
     /// 変数を束縛した後に呼び、その変数を待つ包含を並べる。
     pub(super) fn wake(&mut self, var: RowVar) {
-        let waiting = std::mem::take(&mut self.row_vars[var.0 as usize].waiting);
+        let mut waiting = std::mem::take(&mut self.row_vars[var.0 as usize].waiting);
         if waiting.is_empty() {
             return;
         }
@@ -71,8 +70,12 @@ impl Table<'_> {
             && !self.is_rigid_row(end)
             && self.row_vars[end.0 as usize].binding.is_none()
         {
-            self.inclusions.deferred.extend(&waiting);
-            self.row_vars[end.0 as usize].waiting.extend(waiting);
+            // 短いほうを写すので、どの包含も、全体で対数の回数しか写さない
+            let end = &mut self.row_vars[end.0 as usize].waiting;
+            if end.len() < waiting.len() {
+                std::mem::swap(end, &mut waiting);
+            }
+            end.extend(waiting);
             return;
         }
         for at in waiting {
@@ -86,7 +89,8 @@ impl Table<'_> {
         self.inclusions.queue.push(Reverse((rank, at)));
     }
 
-    /// 本体を読み終えた後で、残したラベルを、呼び出し先の成分から順に運ぶ。
+    /// 本体を読み終えた後で、`wake`が残したラベルを、呼び出し先の成分から順に運ぶ。残した包含を覚えず、末尾を束縛した包含
+    /// をどれも1度ずつ見る。足りているものは何も決めない。
     pub fn run_deferred(&mut self) {
         let mut ends: FxHashMap<RowVar, usize> = FxHashMap::default();
         let mut edges: Vec<Vec<usize>> = Vec::new();
@@ -97,13 +101,17 @@ impl Table<'_> {
             })),
             Tail::Closed | Tail::Error => None,
         };
-        let mut callees = Vec::new();
-        for inclusion in &self.inclusions.all {
+        let (mut callees, mut bound) = (Vec::new(), Vec::new());
+        for (at, inclusion) in self.inclusions.all.iter().enumerate() {
             if !inclusion.labels {
                 callees.push(None);
                 continue;
             }
-            let from = node(self.resolved_tail(&inclusion.from), &mut edges);
+            let end = self.resolved_tail(&inclusion.from);
+            if end != inclusion.from.tail {
+                bound.push(at as u32);
+            }
+            let from = node(end, &mut edges);
             let to = node(self.resolved_tail(&inclusion.to), &mut edges);
             if let (Some(from), Some(to)) = (from, to) {
                 edges[to].push(from);
@@ -116,10 +124,7 @@ impl Table<'_> {
         }
         let ranks = callees.iter().map(|from| from.map_or(0, |from| rank[from]));
         self.inclusions.ranks = Some(ranks.collect());
-        let mut deferred = std::mem::take(&mut self.inclusions.deferred);
-        deferred.sort_unstable();
-        deferred.dedup();
-        for at in deferred {
+        for at in bound {
             self.enqueue(at);
         }
         self.run_inclusions();

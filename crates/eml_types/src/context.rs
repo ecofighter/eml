@@ -260,7 +260,7 @@ fn multiplicity(multiplicity: OpMultiplicity) -> Multiplicity {
 #[cfg(test)]
 pub(crate) fn test_context() -> Context {
     Context::new(&crate::test_program(
-        "effect Cell a where\n  cell : a -> Unit\n\neffect Ask a where\n  ask : Unit -> a\n\nf : Unit -> Unit\nf () =\n  var x = 0\n  ()",
+        "effect Cell a where\n  cell : a -> Unit\n\neffect Ask a where\n  ask : Unit -> a\n\neffect Tick where\n  tick : Unit -> Unit\n\nf : Unit -> Unit\nf () =\n  var x = 0\n  ()",
     ))
 }
 
@@ -291,6 +291,11 @@ impl Context {
         let mut effects = self.effects.iter();
         let other = effects.find(|&(id, facts)| facts.arity == 1 && id != cell);
         other.expect("an effect of the test").0
+    }
+
+    /// 型引数のない、handleできるエフェクト。
+    pub fn tick(&self) -> EffectId {
+        self.effect(|facts| facts.arity == 0 && !facts.external && !facts.scoped)
     }
 
     /// `var`の地点のエフェクト。

@@ -125,18 +125,15 @@ impl Table<'_> {
         labels.iter().any(|label| self.undecided(label.args[0]))
     }
 
-    /// `row`に、束縛した末尾の先も含めて、`holds`を満たす集合のラベルがあるか。呼び出しごとに読むので、rowを写さない。
+    /// `row`に、束縛した末尾の先も含めて、`holds`を満たす集合のラベルがあるか。
     fn any_set(&self, row: &Row, mut holds: impl FnMut(EffectId, Ty) -> bool) -> bool {
-        let mut here = |row: &Row| {
-            let mut start = 0;
-            !row.args().is_empty()
-                && row.effects().parametric().any(|leaf| {
-                    let args = &row.args()[start..][..leaf.args()];
-                    start += args.len();
-                    leaf.facts.is_set() && args.iter().any(|&region| holds(leaf.effect, region))
-                })
-        };
-        here(&self.resolve_row(row))
+        let row = self.resolve_row(row);
+        let mut start = 0;
+        row.effects().parametric().any(|leaf| {
+            let args = &row.args()[start..][..leaf.args()];
+            start += args.len();
+            leaf.facts.is_set() && args.iter().any(|&region| holds(leaf.effect, region))
+        })
     }
 
     /// `row`に、`effect`の領域`region`のラベルがあるか。
@@ -224,9 +221,9 @@ mod tests {
     const VARS: usize = 3;
     const TAILS: usize = 3;
 
-    /// row。集合のラベルの領域、ふつうのラベル`Ask`の型引数、末尾のrow変数の番号を持つ。
+    /// row。集合のラベルの領域、ふつうのラベル`Ask`の型引数、末尾のrow変数の番号、型引数のないラベル`Tick`の数を持つ。
     #[derive(Debug, Clone, PartialEq)]
-    struct Side(Vec<usize>, Vec<Arg>, Option<usize>);
+    struct Side(Vec<usize>, Vec<Arg>, Option<usize>, usize);
 
     /// `Ask`の型引数。
     #[derive(Debug, Clone, PartialEq)]
@@ -246,11 +243,12 @@ mod tests {
     }
 
     /// 規則の手順の1で決まるもの。`class`は領域ごとの等しい領域のうち一番小さい番号、`asks`はrow変数ごとの`Ask`の
-    /// 型引数である。
+    /// 型引数、`ticks`はrow変数ごとの`Tick`の数である。
     struct Solved {
         inclusions: Vec<(Side, Side)>,
         class: Vec<usize>,
         asks: [Vec<Arg>; TAILS],
+        ticks: [usize; TAILS],
     }
 
     impl Solved {
@@ -267,6 +265,10 @@ mod tests {
         fn asks(&self, side: &Side) -> Vec<Arg> {
             let reached = side.2.iter().flat_map(|&tail| &self.asks[tail]);
             side.1.iter().chain(reached).cloned().collect()
+        }
+
+        fn ticks(&self, side: &Side) -> usize {
+            side.3 + side.2.map_or(0, |tail| self.ticks[tail])
         }
 
         /// 包含を1つたどり、対になった型引数を等しくする。`Some(false)`は解のない組、`None`は答えない組である。
@@ -298,14 +300,22 @@ mod tests {
                     _ => return Some(false),
                 }
             }
+            let missing = self.ticks(from).saturating_sub(self.ticks(to));
+            if missing > 0 {
+                match to.2 {
+                    Some(tail) if from.2 != to.2 => self.ticks[tail] += missing,
+                    _ => return Some(false),
+                }
+            }
             // ここまで育つ組には、有限の解がない
-            Some(self.asks.iter().all(|asks| asks.len() <= 60) && self.inclusions.len() <= 400)
+            let asks = self.asks.iter().map(Vec::len).chain(self.ticks);
+            Some(asks.max() <= Some(60) && self.inclusions.len() <= 400)
         }
 
         /// row変数が、自分のラベルの型引数の中に現れるか。
         fn is_infinite(&self) -> bool {
             fn below(arg: &Arg, found: &mut BTreeSet<usize>) {
-                if let Arg::Function(Side(_, asks, tail)) = arg {
+                if let Arg::Function(Side(_, asks, tail, _)) = arg {
                     found.extend(tail);
                     asks.iter().for_each(|ask| below(ask, found));
                 }
@@ -340,6 +350,7 @@ mod tests {
             inclusions: Vec::new(),
             class: (0..DECIDED + VARS).collect(),
             asks: Default::default(),
+            ticks: [0; TAILS],
         };
         let mut clash = false;
         for constraint in system {
@@ -357,11 +368,11 @@ mod tests {
         }
         // 1. ふつうのラベルを流し、対の型引数を合わせる
         loop {
-            let before = (
-                solved.asks.clone(),
-                solved.class.clone(),
-                solved.inclusions.len(),
-            );
+            let state = |solved: &Solved| {
+                let asks = (solved.asks.clone(), solved.ticks);
+                (asks, solved.class.clone(), solved.inclusions.len())
+            };
+            let before = state(&solved);
             let mut at = 0;
             while let Some((from, to)) = solved.inclusions.get(at).cloned() {
                 if !solved.include(&from, &to)? {
@@ -369,13 +380,7 @@ mod tests {
                 }
                 at += 1;
             }
-            if before
-                == (
-                    solved.asks.clone(),
-                    solved.class.clone(),
-                    solved.inclusions.len(),
-                )
-            {
+            if before == state(&solved) {
                 break;
             }
         }
@@ -415,12 +420,12 @@ mod tests {
     struct Names {
         regions: Vec<Ty>,
         tails: [Tail; TAILS],
-        effects: [EffectId; 2],
+        effects: [EffectId; 3],
     }
 
     impl Names {
-        fn row(&self, table: &mut Table, Side(sets, asks, tail): &Side) -> Row {
-            let [set, ask] = self.effects;
+        fn row(&self, table: &mut Table, Side(sets, asks, tail, ticks): &Side) -> Row {
+            let [set, ask, tick] = self.effects;
             let set = |&region: &usize| Label {
                 effect: set,
                 args: vec![self.regions[region]],
@@ -440,13 +445,14 @@ mod tests {
                     args: vec![arg],
                 });
             }
+            labels.extend(std::iter::repeat_n(Label::plain(tick), *ticks));
             table.row(labels, tail.map_or(Tail::Closed, |tail| self.tails[tail]))
         }
     }
 
-    /// 表が組を通すか。本体の検査 (`solve_inclusions`と`check_relations`) と同じ順に手順を呼ぶ。組に変数がなければ、表
+    /// 表が組を通すか。本体の検査 (`solve_inclusions`と`check_uses`) と同じ順に手順を呼ぶ。組に変数がなければ、表
     /// にも領域の変数を作らない。
-    fn accepts(context: &Context, effects: [EffectId; 2], system: &[Constraint]) -> bool {
+    fn accepts(context: &Context, effects: [EffectId; 3], system: &[Constraint]) -> bool {
         let mut table = Table::new(context);
         let mu = table.fresh_lin_var();
         let decided = ["a", "b", "c"].map(|name| table.fresh_region_rigid(name, mu).0);
@@ -487,6 +493,7 @@ mod tests {
                 return false;
             }
         }
+        table.run_deferred();
         table.end_rows();
         let refusals = table.solve_regions(&[]);
         table.close_rows(&ambients, &FxHashSet::default());
@@ -506,7 +513,7 @@ mod tests {
     }
 
     fn names_variables(system: &[Constraint]) -> bool {
-        fn names(Side(sets, asks, _): &Side) -> bool {
+        fn names(Side(sets, asks, ..): &Side) -> bool {
             sets.iter().any(|&region| region >= DECIDED)
                 || asks.iter().any(|arg| match arg {
                     Arg::Region(region) => *region >= DECIDED,
@@ -532,12 +539,13 @@ mod tests {
 
     /// 集合のラベルの並びと、等式の向きを逆にした制約。`Ask`の並びは、どれが対になるかを決めるので変えない。
     fn mirrored(system: &[Constraint]) -> Vec<Constraint> {
-        fn turn(Side(sets, asks, tail): &Side) -> Side {
+        fn turn(Side(sets, asks, tail, ticks): &Side) -> Side {
             let asks = asks.iter().map(|arg| match arg {
                 Arg::Region(region) => Arg::Region(*region),
                 Arg::Function(side) => Arg::Function(turn(side)),
             });
-            Side(sets.iter().rev().copied().collect(), asks.collect(), *tail)
+            let sets = sets.iter().rev().copied().collect();
+            Side(sets, asks.collect(), *tail, *ticks)
         }
         let mirror = |constraint: &Constraint| match constraint {
             Constraint::Equal(a, b) => Constraint::Equal(turn(b), turn(a)),
@@ -558,8 +566,8 @@ mod tests {
             (self.0 >> 33) as usize % n
         }
 
-        /// 領域の番号が`regions`より小さいrow。型引数の中のrowは`depth`段まで入る。
-        fn side(&mut self, regions: usize, depth: usize) -> Side {
+        /// 領域の番号が`regions`、`Tick`の数が`ticks`より小さいrow。型引数の中のrowは`depth`段まで入る。
+        fn side(&mut self, regions: usize, ticks: usize, depth: usize) -> Side {
             let mut sets: Vec<usize> = (0..self.pick(3)).map(|_| self.pick(regions)).collect();
             sets.sort_unstable();
             sets.dedup();
@@ -570,25 +578,27 @@ mod tests {
                         let own = sets.last().filter(|_| self.pick(2) == 0);
                         Arg::Region(own.copied().unwrap_or_else(|| self.pick(regions)))
                     } else {
-                        Arg::Function(self.side(regions, depth - 1))
+                        Arg::Function(self.side(regions, ticks, depth - 1))
                     }
                 })
                 .collect();
-            Side(sets, asks, self.pick(TAILS + 1).checked_sub(1))
+            let tail = self.pick(TAILS + 1).checked_sub(1);
+            Side(sets, asks, tail, self.pick(ticks))
         }
 
         fn system(&mut self) -> Vec<Constraint> {
             let regions = DECIDED + if self.pick(3) == 0 { 0 } else { VARS };
             let depth = self.pick(3);
+            // `Tick`のない組も半分残す。`Tick`だけが足りない組で断ると、ほかの理由で断るべき所を見ない
+            let ticks = 1 + 2 * self.pick(2);
+            let side = |random: &mut Random| random.side(regions, ticks, depth);
             (0..2 + self.pick(3))
                 .map(|_| match self.pick(6) {
                     0 if regions > DECIDED => {
                         Constraint::Decide(DECIDED + self.pick(VARS), self.pick(DECIDED))
                     }
-                    1 | 2 => {
-                        Constraint::Equal(self.side(regions, depth), self.side(regions, depth))
-                    }
-                    _ => Constraint::Include(self.side(regions, depth), self.side(regions, depth)),
+                    1 | 2 => Constraint::Equal(side(self), side(self)),
+                    _ => Constraint::Include(side(self), side(self)),
                 })
                 .collect()
         }
@@ -600,9 +610,10 @@ mod tests {
     fn a_row_decides_no_region_in_every_order() {
         // 1つ目を、型引数を持つexternのエフェクトにする
         let mut context = test_context();
-        let effects = [context.cell(), context.ask()];
+        let effects = [context.cell(), context.ask(), context.tick()];
         context.permit(effects[0]);
-        let side = |sets: &[usize], asks: &[Arg], tail| Side(sets.to_vec(), asks.to_vec(), tail);
+        let side = |sets: &[usize], asks: &[Arg], tail| Side(sets.to_vec(), asks.to_vec(), tail, 0);
+        let ticks = |ticks, tail| Side(Vec::new(), Vec::new(), tail, ticks);
         let function = |side| Arg::Function(side);
         let include = Constraint::Include;
         let alone = include(side(&[], &[], Some(0)), side(&[], &[], None));
@@ -630,6 +641,12 @@ mod tests {
             vec![
                 include(side(&[], &reached[0], None), side(&[], &[], Some(2))),
                 include(side(&[], &reached[1], None), side(&[], &[], Some(2))),
+            ],
+            // row変数0に後から入る`Tick`が、2つの包含を続けて通る。本体を読み終えてから運ぶ
+            vec![
+                include(ticks(0, Some(0)), ticks(0, Some(1))),
+                include(ticks(0, Some(1)), ticks(0, Some(2))),
+                include(ticks(1, None), ticks(0, Some(0))),
             ],
         ];
         assert!(chosen.iter().all(|system| fits(system) == Some(true)));

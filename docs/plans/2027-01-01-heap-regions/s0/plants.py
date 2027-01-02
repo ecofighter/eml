@@ -33,12 +33,17 @@ PLANTS = {
  'H3 `ref` takes a linear value': ('eml_extern/src/lib.rs', 'kinded("std.Arena.ref", &[Int, TObj], &[Unr, Unr], Int, Unr, Purity::Stateful)', 'kinded("std.Arena.ref", &[Int, TObj], &[Unr, Lin], Int, Unr, Purity::Stateful)'),
  'H4 the scheme of `ref` does not bind its content to Unr': (T+'check/mod.rs', "            for var in param_type_vars(signature, arity, held, &inert) {\n", "            for var in param_type_vars(signature, arity, held, &inert) {\n                if matches!(function.kind, FunctionKind::Extern(Some(eml_extern::Extern::HeapNew))) { break; }\n"),
  'H5 an address type does not bind its content to Unr': (T+'check/mod.rs', "                        if !ty.row().kind_follows_params && ty.row().address.is_none())", "                        if !ty.row().kind_follows_params)"),
+ 'C1 deferred labels never carried': (T+'table/flow.rs', "        for at in bound {\n            self.enqueue(at);\n        }", "        drop(bound);"),
+ 'C2 a label deferred again after the body': (T+'table/flow.rs', "        if self.inclusions.ranks.is_none()\n            && bound", "        if bound"),
+ 'C3 the body of a clause not related to the result': (T+'check/handle.rs', "        self.check_expr(clause.closure.body, result, Origin::HandlerClause);\n        self.typing", "        self.infer_expr(clause.closure.body);\n        self.typing"),
  'D1 `fit` not listed': (T+'check/inclusion.rs', "        self.uses.push(Use::Fit(found, expected));\n", ""),
  'D2 `include_use` not listed': (T+'check/var.rs', "self.uses.push(", "drop("),
 }
 # The guards in release do not look at Kinds: here a program may be accepted, but the named programs and tests must notice.
 KINDS = ['-p', 'eml_types', '--test', 'integration', '--', 'arena_externs_have_the_written_kinds']
-NOTICED = {'H2': (['arenaMultiDirect.em', 'arenaMultiRowVar.em', 'arenaMultiPartial.em'], None), 'H3': ([], ['-p', 'eml_core_ir', '--test', 'integration', '--', 'externs::']),
+# No guard sees these: C1 and C2 make the solver refuse more, and C3 makes the reading ask the table nothing.
+TABLE = ['-p', 'eml_types', '--lib', '--', 'a_row_decides_no_region_in_every_order']
+NOTICED = {'C1': ([], TABLE), 'C2': ([], TABLE), 'C3': (['handlerClauseOfAnotherType.em'], None), 'H2': (['arenaMultiDirect.em', 'arenaMultiRowVar.em', 'arenaMultiPartial.em'], None), 'H3': ([], ['-p', 'eml_core_ir', '--test', 'integration', '--', 'externs::']),
            'H4': (['heap_unr_new.em'], KINDS), 'H5': ([], KINDS)}
 files = sorted({f for d in dirs for f in ([d] if d.endswith('.em') else glob.glob(d + '/**/*.em', recursive=True))})
 if which == 'arena': files = [f for f in files if 'Arena' in open(f).read()]
@@ -70,7 +75,7 @@ with tempfile.TemporaryDirectory() as tmp:
             need, _ = NOTICED[name.split()[0]]
             failed = [l for l in ran.stdout.splitlines() if 'FAILED' in l] if ran else []
             print('   named programs', all(n in found['ACCEPTED'] for n in need), 'tests', failed, flush=True)
-            bad |= not all(n in found['ACCEPTED'] for n in need) or bool(test) and not any('FAILED' in l and 'result' not in l for l in failed)
+            bad |= test == TABLE and bool(found['ACCEPTED']) or not all(n in found['ACCEPTED'] for n in need) or bool(test) and not any('FAILED' in l and 'result' not in l for l in failed)
         else:
             bad |= 'ACCEPTED' in found or set(found) == {'same'}
 sys.exit(bad)

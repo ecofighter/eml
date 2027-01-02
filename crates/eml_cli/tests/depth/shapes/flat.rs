@@ -782,6 +782,21 @@ pub fn calls_in_lambda(n: usize) -> Source {
     program(text)
 }
 
+/// 1つのローカル関数を`n`回呼んでから、関数の値として`n`回渡す。渡すたびに関数のrowの末尾が束縛され、前の`n`個の
+/// 呼び出しの包含が、新しい末尾へ移る。
+pub fn calls_then_values(n: usize) -> Source {
+    let mut text = "same : (Int -> <e> Int) -> (Int -> <e> Int) -> Unit\nsame x y = ()\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f = fn x -> x\n"
+        .to_string();
+    for k in 0..n {
+        writeln!(text, "  let _ = f {k}").unwrap();
+    }
+    for _ in 0..n {
+        writeln!(text, "  let _ = same f (fn x -> x)").unwrap();
+    }
+    text.push_str("  println (show (f 1))\n");
+    program(text)
+}
+
 /// ガードを持つ`n`個のワイルドカードの腕を1つの`match`に並べる。どの腕のガードも、入りのブロックで計算できる比べになる。
 pub fn guarded_arms(n: usize) -> Source {
     let mut text = "f : Int -> Int\nf m =\n  match m with\n".to_string();
