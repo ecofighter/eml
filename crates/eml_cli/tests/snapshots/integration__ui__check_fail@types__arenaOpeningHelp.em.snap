@@ -27,11 +27,39 @@ error[E2001]: mismatched types
    = note: `Cell` is a constructor of `Cell`
 
 error[E2001]: mismatched types
-  --> check-fail/types/arenaOpeningHelp.em:24:12
+  --> check-fail/types/arenaOpeningHelp.em:25:12
    |
-23 | ofCell : Cell -> Ref h Int
+24 | ofCell : Cell -> Ref h Int
    |          ----------------- expected because of the signature of `ofCell`
-24 | ofCell s = s
+25 | ofCell s = s
    |            ^ expected `Ref h Int`, found `Cell`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:30:18
    |
-   = help: `Cell` hides its region; open it with a pattern first, as in `match … with | Cell … -> …`
+30 | ofKept s = close s
+   |            ----- argument 1 of `close`
+   |                  ^ expected `Arena _`, found `Kept`
+   |
+   = help: `Kept` hides its region; open it with a pattern first, as in `let Kept … = …`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:36:21
+   |
+36 | ofChoice s = finish s (fn _ -> 1)
+   |              ------ argument 1 of `finish`
+   |                     ^ expected `Arena _`, found `Choice`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:42:7
+   |
+42 |   run s
+   |   --- argument 1 of `run`
+   |       ^ expected `Arena _`, found `NewArena`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:46:21
+   |
+46 | ofWithin s = within s (fn _ -> 1)
+   |              ------ argument 1 of `within`
+   |                     ^ expected `Arena _`, found `NewArena`

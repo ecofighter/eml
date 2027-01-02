@@ -167,6 +167,8 @@
 
   mainの段`self-tail-jump`に載せ替えた後、自分への末尾呼び出しのループが領域を持ち回る形を足す: `run/heap/arenaLoop`、`run/par/arenaLoopPar`、`run/async/arenaLoopCancelled` (`run`は883)、`run-fail/heap/arenaLoopMemory` (91)。`SCOPE`も同じだけ増える
 
+  U5のレビュー (F1からF5) の後、helpはそのとおりに直すと通るときだけ出す。`check-fail/types/arenaAbstractOwner`を足す (383)。期待値の変更の範囲は、E2001の「open it with a pattern first」、E2027のhelp、E3002の「frees the arena of」の行だけである: `arenaOpeningHelp` (`ofCell`のhelpを消し、形を足す)、`regionNotDecided` (`noneTwo`の2行を消し、`openedHere`の文が変わる)、`regionNotDecidedPlace`と`arenaAfterFailure` (形を足す)。`region_helps.rs`は、`two_arguments_get_the_two_missing_regions`を2つのラムダの形に替え、`a_value_with_several_constructors_is_opened_by_a_match`を消し (この枝で足したテストで、`match`のhelpがなくなった)、`a_call_in_an_instance_method_moves_to_a_function`を足す
+
   U3Bは、`run`に`localFunctionOrder`、`rowOfPermissionsInAnyOrder`、`undecidedTypeInALabel`と、移す3本を足す。`check-fail`は、3本を移し、`infiniteLabelArgument`、`growingLabelsBesideAnArgument`、`clauseWithoutAName`、`refusedPermissionLeavesTheRowOpen`、`handlerClauseOfAnotherType`の5本を足す。U4とU5の数は、承認した計画の差 (`run`は63、`check-fail`は45) に、3.4の[新]の`run`3本 (`regionThroughALongChain`、`regionWaitsForItsType`、`twoHiddenRegions`) と`check-fail`7本 (U3Bの後の2本と`hiddenRegionMixed`を含む)、`run/heap/arenaExamples` (`std.Arena`の文書の例を走らせる) を足したものである。`SCOPE`も同じ差で直す
 - `bench.rs`の`RunStats`: `uf`と`uf_poly` (`evidence_steps` 40000→0、`rc_increments` 40001→0、`allocations` 26→22)、`uf_one_cell` (`allocations` 11→7)、`vec_swap` (32→28)、4本の`peak`、`boxes`、unwindの地点の数。どれも減る [R]
 - externの行の数: `eml_jit/tests/rows.rs` (342→345、インライン48→49、呼ぶ264→266)、`eml_runtime`の`every_row_entry_is_named_after_its_variant` (342→345) [R]

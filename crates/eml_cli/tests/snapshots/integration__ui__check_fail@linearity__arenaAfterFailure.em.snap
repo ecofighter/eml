@@ -37,3 +37,14 @@ error[E3002]: `t` must be used exactly once, but it is used more than once
    |        ^ used again here
    |
    = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `b` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/arenaAfterFailure.em:47:25
+   |
+45 |   match try_panic (fn () -> useCells b) with
+   |                    ------------------- first used here
+46 |     | Ok n -> n
+47 |     | Err _ -> useCells b
+   |                         ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once

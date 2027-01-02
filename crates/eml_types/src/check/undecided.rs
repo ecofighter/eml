@@ -3,28 +3,66 @@
 
 use eml_diagnostics::{Diagnostic, Label, TextRange, TextSize};
 use eml_hir::{
-    EffectId, EffectKind, ExprId, Generics, HiddenVar, ModuleOrigin, Program, RowRef, TypeRef,
-    TypeRefId, TypeRefKind, TypeVarId, ValueItem,
+    EffectId, EffectKind, ExprId, FunctionKind, Generics, HiddenVar, ModuleOrigin, Program, RowRef,
+    TypeRef, TypeRefId, TypeRefKind, TypeVarId, ValueItem,
 };
 use la_arena::Arena;
 use rustc_hash::FxHashMap;
 
 use crate::codes;
 use crate::kind::Span;
-use crate::table::{Label as RowLabel, Refusal, Ty, TyShape, VarNames};
+use crate::table::{Refusal, Ty, TyShape, VarNames};
 
 use super::body::BodyCheck;
+
+/// 決まっていない領域ごとの、診断の材料。報告の数と本体の大きさの積の手間にならないように、報告の前に1度だけ集める。
+struct Undecided {
+    /// 領域を型引数に持つ参照と、その宣言。
+    uses: FxHashMap<Ty, Vec<(ExprId, ValueItem)>>,
+    /// 領域の足りないrowのどれかが、その領域に求める領域。
+    wanted: FxHashMap<Ty, Vec<Ty>>,
+}
 
 impl BodyCheck<'_, '_> {
     /// 値の型が領域を決めない所をE2027にする。先に、領域の足りないrowを報告する。
     /// ほかの所を返す。
     pub(super) fn report_undecided(&mut self, refusals: Vec<Refusal>) -> Vec<Refusal> {
         let waits = |refusal: &Refusal| !self.table.undecided_regions(&refusal.to).is_empty();
-        let (undecided, decided) = refusals.into_iter().partition(waits);
+        let (undecided, decided): (Vec<_>, Vec<_>) = refusals.into_iter().partition(waits);
+        if undecided.is_empty() {
+            return decided;
+        }
+        let facts = self.undecided_facts(&undecided);
         for undecided in self.merge_undecided(undecided) {
-            self.report_undecided_regions(&undecided);
+            self.report_undecided_regions(&undecided, &facts);
         }
         decided
+    }
+
+    fn undecided_facts(&self, undecided: &[Refusal]) -> Undecided {
+        let mut wanted: FxHashMap<Ty, Vec<Ty>> = FxHashMap::default();
+        for refusal in undecided {
+            for region in self.table.undecided_regions(&refusal.to) {
+                let wanted = wanted.entry(region).or_default();
+                for label in &refusal.missing {
+                    let missing = self.table.resolve(label.args[0]);
+                    if !wanted.contains(&missing) {
+                        wanted.push(missing);
+                    }
+                }
+            }
+        }
+        let mut uses: FxHashMap<Ty, Vec<(ExprId, ValueItem)>> = FxHashMap::default();
+        for (expr, (item, args, _)) in self.typing.instantiations.iter() {
+            let hidden = self.typing.hidden.get(expr);
+            for &arg in args.iter().chain(hidden.into_iter().flatten()) {
+                let region = self.table.resolve(arg);
+                if wanted.contains_key(&region) {
+                    uses.entry(region).or_default().push((expr, *item));
+                }
+            }
+        }
+        Undecided { uses, wanted }
     }
 
     /// 同じ領域が決まっていないrowをまとめ、足りない領域を初めのものに集める。直し方は、足りない領域のすべてを名指す。
@@ -54,7 +92,7 @@ impl BodyCheck<'_, '_> {
 
     /// 領域の足りないrowが、決まっていない領域のラベルを持つときのE2027。報告した領域は誤りの跡にして、同じ誤りを重ねな
     /// い。
-    fn report_undecided_regions(&mut self, undecided: &Refusal) {
+    fn report_undecided_regions(&mut self, undecided: &Refusal, facts: &Undecided) {
         let regions = self.table.undecided_regions(&undecided.to);
         let Some(&first) = regions.first() else {
             return;
@@ -65,9 +103,9 @@ impl BodyCheck<'_, '_> {
         );
         let at = undecided.origin.origin().map(|origin| origin.span);
         let lacks = at.map(|span| Label::new(span.file, span.range, label));
-        let diagnostic = match self.region_owner(first, at) {
+        let diagnostic = match self.region_owner(first, at, facts) {
             Some((expr, item)) => {
-                let mut diagnostic = self.undecided_use(expr, item, &regions, &undecided.missing);
+                let mut diagnostic = self.undecided_use(expr, item, &regions, facts);
                 diagnostic.secondary.splice(0..0, lacks);
                 diagnostic
             }
@@ -99,13 +137,13 @@ impl BodyCheck<'_, '_> {
         }
     }
 
-    /// 宣言`item`の参照`expr`が、領域`regions`を決めないときのE2027。`missing`は、そこに足りない領域のラベルである。
+    /// 宣言`item`の参照`expr`が、領域`regions`を決めないときのE2027。
     fn undecided_use(
         &mut self,
         expr: ExprId,
         item: ValueItem,
         regions: &[Ty],
-        missing: &[RowLabel],
+        facts: &Undecided,
     ) -> Diagnostic {
         let vars = self.region_vars(expr, regions);
         let callee = self.program.value_name(item);
@@ -136,33 +174,38 @@ impl BodyCheck<'_, '_> {
                 diagnostic = diagnostic.with_secondary(Label::new(file, range, text));
             }
         }
-        for help in self.region_helps(expr, item, &vars, missing) {
+        for help in self.region_helps(expr, item, &vars, facts) {
             diagnostic = diagnostic.with_help(help);
         }
         diagnostic
     }
 
-    /// 領域を決める直し方。どれも、値の型を書いて領域を決めるだけで、計算を変えない。
+    /// 領域を決める直し方。どれも、値の型を書いて領域を決めるだけで、計算を変えない。領域`vars`のどれかに、ちょうど1つの領域が
+    /// 求められていなければ、どの型を書けばよいかが決まらないので、何も勧めない。
     fn region_helps(
         &mut self,
         expr: ExprId,
         item: ValueItem,
         vars: &[(Var, Ty)],
-        missing: &[RowLabel],
+        facts: &Undecided,
     ) -> Vec<String> {
         let callee = self.program.value_name(item);
         let named = declared(self.program, item);
         let mut names = VarNames::default();
-        let mut opened = false;
-        for (at, &(var, region)) in vars.iter().enumerate() {
-            let lacks = missing.get(at).or(missing.last());
-            let lacks = lacks.map(|label| self.table.resolve(label.args[0]));
-            opened |= lacks.is_some_and(|region| self.is_opened(region));
-            let name = match lacks.map(|region| self.table.shape(region)) {
-                Some(&TyShape::Rigid(rigid)) => self.table.rigid_name(rigid),
-                _ => named.name(var),
+        // instanceのメソッドの領域の名前はクラスのシグネチャにあり、本体の型には書けない
+        let function = &self.program[self.function_id];
+        let mut nameless = matches!(function.kind, FunctionKind::InstanceMethod(..))
+            || self.is_opened(self.typing.exprs[expr]);
+        for &(_, region) in vars {
+            let Some(&[wanted]) = facts.wanted.get(&region).map(Vec::as_slice) else {
+                return Vec::new();
             };
-            names.types.insert(region, name.to_string());
+            let &TyShape::Rigid(rigid) = self.table.shape(wanted) else {
+                return Vec::new();
+            };
+            nameless |= self.is_opened(wanted);
+            let name = self.table.rigid_name(rigid).to_string();
+            names.types.insert(region, name);
         }
         let (params, result) = self.spine(expr);
         let built = matches!(item, ValueItem::Constructor(_));
@@ -200,9 +243,9 @@ impl BodyCheck<'_, '_> {
                 .map(|(ty, value)| format!(", as in `let x : {ty} = {value}`"))
                 .unwrap_or_default();
             let built = matches!(place, Place::Result) || built && matches!(var, Var::Declared(_));
-            let help = if opened {
+            let help = if nameless {
                 format!(
-                    "the region opened here has no name; move this into a top-level function whose signature names the region, and write {what} there"
+                    "the region has no name here; move this into a top-level function whose signature names the region, and write {what} there"
                 )
             } else if built {
                 format!(
@@ -212,7 +255,7 @@ impl BodyCheck<'_, '_> {
                 format!("write {what}{example}")
             };
             let help = match place {
-                Place::Result if !opened => format!("only the result names `{name}`: {help}"),
+                Place::Result if !nameless => format!("only the result names `{name}`: {help}"),
                 _ => help,
             };
             if !helps.contains(&help) {
@@ -241,20 +284,18 @@ impl BodyCheck<'_, '_> {
 
     /// 領域の変数`region`を具体化した式のうち、領域の足りない所`at`の直前にあるものと、その宣言。標準モジュールの外の宣言を
     /// 先に選ぶ。関数を受け取る呼び出しが領域を決めないときも、渡したラムダの中の`get`は同じ領域を持つためである。
-    fn region_owner(&self, region: Ty, at: Option<Span>) -> Option<(ExprId, ValueItem)> {
+    fn region_owner(
+        &self,
+        region: Ty,
+        at: Option<Span>,
+        facts: &Undecided,
+    ) -> Option<(ExprId, ValueItem)> {
         let end = at.map_or(TextSize::from(u32::MAX), |span| span.range.start());
-        let uses = self.typing.instantiations.iter();
-        let holders = uses.filter(|&(expr, (_, args, _))| {
-            let hidden = self.typing.hidden.get(expr);
-            let mut args = args.iter().chain(hidden.into_iter().flatten());
-            args.any(|&arg| self.table.resolve(arg) == region)
-        });
-        holders
-            .map(|(expr, (item, ..))| (expr, *item))
-            .max_by_key(|&(expr, item)| {
-                let start = self.body.exprs[expr].range.start();
-                (!self.is_builtin(item), (start <= end).then_some(start))
-            })
+        let uses = facts.uses.get(&region)?;
+        uses.iter().copied().max_by_key(|&(expr, item)| {
+            let start = self.body.exprs[expr].range.start();
+            (!self.is_builtin(item), (start <= end).then_some(start))
+        })
     }
 
     /// `expr`の宣言の型変数のうち、`regions`に具体化したものと、その領域。
@@ -294,7 +335,7 @@ enum Place {
 }
 
 /// 参照した宣言の、書いた型。
-struct Declared<'a> {
+pub(super) struct Declared<'a> {
     program: &'a Program,
     generics: &'a Generics,
     hidden: &'a [HiddenVar],
@@ -334,6 +375,22 @@ impl Declared<'_> {
         effect.map(|&(effect, _)| Place::Effect(effect))
     }
 
+    /// 引数`at`が`T h`の形で、結果が`h`を名指さないか。
+    pub(super) fn frees(&self, at: usize) -> bool {
+        let Some(TypeRefKind::Con(_, args, _)) = self.params.get(at).map(|&p| &self.types[p].kind)
+        else {
+            return false;
+        };
+        let [arg] = args[..] else {
+            return false;
+        };
+        let TypeRefKind::Var(var) = self.types[arg].kind else {
+            return false;
+        };
+        let var = Var::Declared(var);
+        self.result.is_some_and(|result| !self.names(result, var))
+    }
+
     /// 診断が指す、領域`var`を名指す引数か結果。
     fn shown(&self, var: Var) -> Option<(TextRange, String)> {
         let name = self.name(var);
@@ -346,7 +403,7 @@ impl Declared<'_> {
     }
 }
 
-fn declared(program: &Program, item: ValueItem) -> Declared<'_> {
+pub(super) fn declared(program: &Program, item: ValueItem) -> Declared<'_> {
     let mut effects = Vec::new();
     let signature = match item {
         ValueItem::Constructor(id) => {

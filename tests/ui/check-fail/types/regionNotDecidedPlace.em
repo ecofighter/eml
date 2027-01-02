@@ -17,5 +17,26 @@ hidden : Ref h Int -> <Heap h, Panic> Int
 hidden r = match Reader (fn c -> get c + get r) with
   | Reader _ -> get r
 
+-- 1つの領域に2つの領域が足りない。どの型を書いても直らないので、helpを付けない
+one : Option (Ref x Int) -> (Unit -> <Heap x, Panic> Int) -> <Heap x, Panic> Int
+one _ f = f ()
+
+twoForOne : Ref h Int -> Ref k Int -> <Heap h, Heap k, Panic> Int
+twoForOne r s = one None (fn () -> get r + get s)
+
+-- どちらの領域がどちらの引数のものかは、2つのラムダを合わせて見ないと決まらない
+pair : Option (Ref x Int) -> Option (Ref y Int) -> (Unit -> <Heap x, Heap y, Panic> Int) -> (Unit -> <Heap x, Panic> Int) -> <Heap x, Heap y, Panic> Int
+pair _ _ f g = f () + g ()
+
+crossed : Ref h Int -> Ref k Int -> <Heap h, Heap k, Panic> Int
+crossed r s = pair None None (fn () -> get s) (fn () -> get r)
+
+-- instanceのメソッドの本体には、クラスのシグネチャの領域の名前を書けない
+class Peek t where
+  peek : t -> Ref q Int -> <Heap q, Panic> Int
+
+instance Peek Int where
+  peek _ r = one None (fn () -> get r)
+
 main : Unit -> <IO> Unit
 main () = println "x"

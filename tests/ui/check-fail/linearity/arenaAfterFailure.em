@@ -30,5 +30,21 @@ twice t =
   f ()
   free t
 
+-- 領域を隠しても、`Arena`を持たない値には出さない
+data Token : Lin = Token Int
+
+data Cells = forall h. Cells (Option (Ref h Int)) Token
+
+useCells : Cells -> <Panic> Int
+useCells (Cells _ t) =
+  drop t
+  1 / 0
+
+noArena : Cells -> <Panic> Int
+noArena b =
+  match try_panic (fn () -> useCells b) with
+    | Ok n -> n
+    | Err _ -> useCells b
+
 main : Unit -> <IO> Unit
 main () = println "x"

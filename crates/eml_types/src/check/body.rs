@@ -921,7 +921,7 @@ impl<'c> BodyCheck<'_, 'c> {
         let mut arrows = Vec::new();
         let mut postponed = Postponed::default();
         let argument = |index| Origin::Argument {
-            callee: callee_expr.range,
+            callee,
             name: name.clone(),
             index,
         };

@@ -66,17 +66,17 @@ fn an_argument_gets_its_type() {
     );
 }
 
-/// 2つの領域が足りなければ、helpはそれぞれの引数に別の領域を書く。
+/// 2つのラムダがそれぞれ別の領域を求めるなら、helpはそれぞれの引数に別の領域を書く。
 #[test]
 fn two_arguments_get_the_two_missing_regions() {
     const TWO: &str = "\
-two : Option (Ref x Int) -> Option (Ref y Int) -> (Unit -> <Heap x, Heap y, Panic> Int) -> <Heap x, Heap y, Panic> Int
-two _ _ f = f ()
+two : Option (Ref x Int) -> Option (Ref y Int) -> (Unit -> <Heap x, Panic> Int) -> (Unit -> <Heap y, Panic> Int) -> <Heap x, Heap y, Panic> Int
+two _ _ f g = f () + g ()
 
 both : Ref h Int -> Ref k Int -> <Heap h, Heap k, Panic> Int
 ";
-    let after = "both r s =\n  let x : Option (Ref h Int) = None\n  let y : Option (Ref k Int) = None\n  two x y (fn () -> get r + get s)\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop r = both r r";
-    let before = "both r s = two None None (fn () -> get r + get s)\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop r = both r r";
+    let after = "both r s =\n  let x : Option (Ref h Int) = None\n  let y : Option (Ref k Int) = None\n  two x y (fn () -> get r) (fn () -> get s)\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop r = both r r";
+    let before = "both r s = two None None (fn () -> get r) (fn () -> get s)\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop r = both r r";
     followed(
         TWO,
         &[
@@ -96,12 +96,26 @@ both : Ref h Int -> Ref k Int -> <Heap h, Heap k, Panic> Int
     );
 }
 
+/// instanceのメソッドの領域はクラスのシグネチャが名付けるので、本体の型には書けない。
+#[test]
+fn a_call_in_an_instance_method_moves_to_a_function() {
+    followed(
+        WALK.trim_end_matches("top : Ref h Int -> <Heap h, Panic> Int\n"),
+        &[Help {
+            help: "the region has no name here; move this into a top-level function whose signature names the region, and write the type of argument 1 of `walk` there",
+            before: "class Peek t where\n  peek : t -> Ref q Int -> <Heap q, Panic> Int\n\ninstance Peek Int where\n  peek _ r = walk [] (fn () -> get r)\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop r = peek 1 r",
+            after: "class Peek t where\n  peek : t -> Ref q Int -> <Heap q, Panic> Int\n\ninstance Peek Int where\n  peek _ r = start r\n\nstart : Ref h Int -> <Heap h, Panic> Int\nstart r =\n  let x : List (Ref h Int) = []\n  walk x (fn () -> get r)\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop r = peek 1 r",
+            prints: "5",
+        }],
+    );
+}
+
 #[test]
 fn a_call_in_the_scope_of_an_opened_region_moves_to_a_function() {
     followed(
         WALK,
         &[Help {
-            help: "the region opened here has no name; move this into a top-level function whose signature names the region, and write the type of argument 1 of `walk` there",
+            help: "the region has no name here; move this into a top-level function whose signature names the region, and write the type of argument 1 of `walk` there",
             before: "top _ =\n  let New a = Arena.new ()\n  finish a (fn g ->\n    let r = ref g 5\n    walk [] (fn () -> get r))",
             after: "top _ =\n  let New a = Arena.new ()\n  finish a (fn g ->\n    let r = ref g 5\n    start r)\n\nstart : Ref h Int -> <Heap h, Panic> Int\nstart r =\n  let x : List (Ref h Int) = []\n  walk x (fn () -> get r)",
             prints: "5",
@@ -343,6 +357,12 @@ fn a_cell_is_read_while_its_arena_is_open() {
             },
             Help {
                 help: "`NewArena` hides its region; open it with a pattern first, as in `let New … = …`",
+                before: "top _ =\n  let a = Arena.new ()\n  Arena.close a\n  7",
+                after: "top _ =\n  let New a = Arena.new ()\n  Arena.close a\n  7",
+                prints: "7",
+            },
+            Help {
+                help: "`NewArena` hides its region; open it with a pattern first, as in `let New … = …`",
                 before: "top _ =\n  let a = Arena.new ()\n  finish a (fn g -> get (ref g 7))",
                 after: "top _ =\n  let New a = Arena.new ()\n  finish a (fn g -> get (ref g 7))",
                 prints: "7",
@@ -506,19 +526,5 @@ fn a_variable_is_a_region_or_a_type() {
                 prints: "7",
             },
         ],
-    );
-}
-
-/// ほかのコンストラクタを持つ`data`の値は、`let`では開けない。
-#[test]
-fn a_value_with_several_constructors_is_opened_by_a_match() {
-    followed(
-        "data Cell = forall k. Cell (Arena k) (Ref k Int) | Plain Int\n\nmake : Int -> Cell\nmake n =\n  let New a = Arena.new ()\n  let (r, a) = Arena.within a (fn g -> ref g n)\n  Cell a r\n\ntop : Ref h Int -> <Heap h, Panic> Int\n",
-        &[Help {
-            help: "`Cell` hides its region; open it with a pattern first, as in `match … with | Cell … -> …`",
-            before: "top _ = finish (make 7) (fn _ -> 7)",
-            after: "top _ = match make 7 with\n  | Cell a r -> finish a (fn _ -> get r)\n  | Plain n -> n",
-            prints: "7",
-        }],
     );
 }

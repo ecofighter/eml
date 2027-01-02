@@ -41,8 +41,6 @@ error[E2027]: the regions `x` and `y` of `two` are not decided here
    |                                          ----- the function here performs `Heap h`
    |
    = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
-   = help: write the type of argument 1 of `two`, as in `let x : Option (Ref h Int) = ..`
-   = help: write the type of argument 2 of `two`, as in `let x : Option (Ref k Int) = ..`
 
 error[E2027]: the region `y` of `two` is not decided here
   --> check-fail/types/regionNotDecided.em:26:19
@@ -130,4 +128,4 @@ error[E2027]: the region `x` of `one` is not decided here
    |                        ----- the function here performs `Heap h1`
    |
    = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
-   = help: the region opened here has no name; move this into a top-level function whose signature names the region, and write the type of argument 1 of `one` there
+   = help: the region has no name here; move this into a top-level function whose signature names the region, and write the type of argument 1 of `one` there

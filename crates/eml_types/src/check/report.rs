@@ -27,7 +27,7 @@ use crate::effects::EffectSet;
 #[derive(Debug, Clone)]
 pub(super) enum Origin {
     Argument {
-        callee: TextRange,
+        callee: ExprId,
         /// 診断の文に埋める呼ばれる側の呼び方。`callee_subject` が作る。
         name: String,
         index: usize,
@@ -716,7 +716,7 @@ impl BodyCheck<'_, '_> {
                         index,
                     } => diagnostic.with_secondary(Label::new(
                         file,
-                        *callee,
+                        self.body.exprs[*callee].range,
                         format!("argument {} of {callee_name} does not allow it", index + 1),
                     )),
                     Origin::Field { ctor, field } => {
@@ -886,7 +886,7 @@ impl BodyCheck<'_, '_> {
                 index,
             } => diagnostic.with_secondary(Label::new(
                 file,
-                *callee,
+                self.body.exprs[*callee].range,
                 format!("argument {} of {name}", index + 1),
             )),
             Origin::Field { ctor, field } => {
@@ -1012,12 +1012,11 @@ impl BodyCheck<'_, '_> {
                 "`_` is a region that nothing decided where the value was bound, and no cell is in it",
             );
         }
-        // コンストラクタのパターンは、もう値を開いている
-        if !matches!(origin, Origin::ConstructorPattern { .. })
-            && let Some(opening) = self.opening_of(tys)
+        if let &Origin::Argument { callee, index, .. } = origin
+            && let Some(ctor) = self.opening_of(tys, callee, index)
         {
             diagnostic = diagnostic.with_help(format!(
-                "`{found}` hides its region; open it with a pattern first, as in `{opening}`"
+                "`{found}` hides its region; open it with a pattern first, as in `let {ctor} … = …`"
             ));
         }
         if matches!(origin, Origin::Return) && self.leaves_opening(tys) {

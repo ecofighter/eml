@@ -3,7 +3,8 @@
 use eml_diagnostics::{Diagnostic, Label as DiagnosticLabel, TextRange};
 use eml_extern::ExternType;
 use eml_hir::{
-    ExprKind, Function, ItemMap, OpMultiplicity, Program, TypeDefKind, TypeRefId, TypeRefKind,
+    ConstructorId, ExprId, ExprKind, Function, ItemMap, ModuleId, OpMultiplicity, Program, Res,
+    TypeDefId, TypeDefKind, TypeRefId, TypeRefKind,
 };
 use rustc_hash::FxHashSet;
 
@@ -14,23 +15,46 @@ use crate::table::{Label, Token, Ty, TyShape};
 
 use super::body::BodyCheck;
 use super::scope::{Scope, ScopeKind};
+use super::undecided::declared;
 
 /// 開いた領域の値をパターンの範囲の外へ出す直し方。E2024と、関数の結果のE2001が使う。
 pub(super) const KEEP_WITH_ARENA: &str =
     "return it together with its `Arena`, in a `data` that hides the region";
 
-/// 領域の持ち主か、領域を隠す`data`の値を持つ変数と、途中で終わりうるラムダの位置。そのラムダが変数を捕まえると、途中で
+/// 隠した領域の`Arena`をフィールドに持つ`data`の、ただ1つのコンストラクタ。モジュール`from`で書けるものだけを返す。その値は
+/// `let`のパターンで開けて、持ち主を取り出せる。
+fn arena_constructor(program: &Program, from: ModuleId, id: TypeDefId) -> Option<ConstructorId> {
+    let def = &program[id];
+    let TypeDefKind::Data { constructors } = &def.kind else {
+        return None;
+    };
+    let &[ctor] = &constructors[..] else {
+        return None;
+    };
+    let hides = |&arg: &TypeRefId| matches!(def.types[arg].kind, TypeRefKind::Hidden(_));
+    let holds = |&field: &TypeRefId| matches!(&def.types[field].kind, TypeRefKind::Con(id, args, _) if is_arena(program, *id) && args.iter().any(hides));
+    let visible = !def.abstract_ctors || program.same_scope(id.module, from);
+    (visible && program[ctor].fields.iter().any(holds)).then_some(ctor)
+}
+
+fn is_arena(program: &Program, id: TypeDefId) -> bool {
+    matches!(
+        program[id].kind,
+        TypeDefKind::Extern(Some(ExternType::HeapArena))
+    )
+}
+
+/// `Arena`か、`Arena`を隠す`data`の値を持つ変数と、途中で終わりうるラムダの位置。そのラムダが変数を捕まえると、途中で
 /// 終わったときに、持ち主は中で手放される (docs/spec/linearity.mdの「暗黙の後始末」)。E3002のhelpが、両方の位置を見る。
 pub(super) fn losing(
     program: &Program,
     bodies: &ItemMap<Function, BodyTypes>,
     types: &TypeStore,
 ) -> FxHashSet<Span> {
-    let owns = |ty: TypeId| match types.kind(ty) {
-        TypeKind::Con { id, .. } => match program[*id].kind {
-            TypeDefKind::Extern(ty) => ty == Some(ExternType::HeapArena),
-            _ => !program[*id].hidden.is_empty(),
-        },
+    let owns = |ty: TypeId, from: ModuleId| match types.kind(ty) {
+        &TypeKind::Con { id, .. } => {
+            is_arena(program, id) || arena_constructor(program, from, id).is_some()
+        }
         _ => false,
     };
     let stops = |ty: TypeId| match types.kind(ty) {
@@ -49,7 +73,7 @@ pub(super) fn losing(
         let typed =
             |ty: Option<&TypeId>, test: &dyn Fn(TypeId) -> bool| ty.is_some_and(|&ty| test(ty));
         let locals = (body.locals.iter())
-            .filter(|&(local, _)| typed(typing.locals.get(local), &owns))
+            .filter(|&(local, _)| typed(typing.locals.get(local), &|ty| owns(ty, id.module)))
             .map(|(_, local)| local.range);
         let lambdas = (body.exprs.iter())
             .filter(|(_, node)| matches!(node.kind, ExprKind::Lambda(_)))
@@ -126,27 +150,28 @@ impl BodyCheck<'_, '_> {
         leaves
     }
 
-    /// 求める型のフィールドが、隠した領域を名指すとき、その`data`の値をパターンで開く書き方。開き忘れた値のE2001が使う。
-    pub(super) fn opening_of(&self, [expected, found]: [Ty; 2]) -> Option<String> {
+    /// `callee`の引数`index`の、`Arena`を求める所にある`data`の値を開くコンストラクタ。`Arena`のモジュールの、持ち主を返さない
+    /// 関数 (`finish`と`close`) だけを見る。ほかの引数にも結果にも領域を決める所がないので、開いた値を渡せば必ず型が合う。
+    pub(super) fn opening_of(
+        &self,
+        [expected, found]: [Ty; 2],
+        callee: ExprId,
+        index: usize,
+    ) -> Option<String> {
         let program = self.program;
         let head = |ty| match *self.table.shape(self.table.resolve(ty)) {
             TyShape::Con(id, ..) => Some(id),
             _ => None,
         };
-        let (expected, def) = (head(expected)?, &program[head(found)?]);
-        let TypeDefKind::Data { constructors } = &def.kind else {
+        let arena = head(expected).filter(|&id| is_arena(program, id))?;
+        let ExprKind::Path(Res::Item(item)) = self.body.exprs[callee].kind else {
             return None;
         };
-        let hides = |&arg: &TypeRefId| matches!(def.types[arg].kind, TypeRefKind::Hidden(_));
-        let holds = |&field: &TypeRefId| matches!(&def.types[field].kind, TypeRefKind::Con(id, args, _) if *id == expected && args.iter().any(hides));
-        let ctor = constructors
-            .iter()
-            .find(|&&ctor| program[ctor].fields.iter().any(holds))?;
-        let ctor = self.names().constructor(*ctor);
-        Some(match constructors.len() {
-            1 => format!("let {ctor} … = …"),
-            _ => format!("match … with | {ctor} … -> …"),
-        })
+        if item.module() != arena.module || !declared(program, item).frees(index) {
+            return None;
+        }
+        let ctor = arena_constructor(program, self.function_id.module, head(found)?)?;
+        Some(self.names().constructor(ctor).to_string())
     }
 
     /// 型とラベルに領域の定数が現れたら、それぞれの地点の頭を指す注記を診断に足す。`h1`がどのパターンの定数かを

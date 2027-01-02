@@ -1,0 +1,22 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaAbstractOwner/main.em
+---
+error[E2001]: mismatched types
+ --> check-fail/types/arenaAbstractOwner/main.em:7:21
+  |
+7 | opened () = finish (make ()) (fn _ -> 1)
+  |             ------ argument 1 of `finish`
+  |                     ^^^^^^^ expected `Arena _`, found `Box`
+
+error[E3002]: `b` must be used exactly once, but it is used more than once
+  --> check-fail/types/arenaAbstractOwner/main.em:13:21
+   |
+11 |   match try_panic (fn () -> half b) with
+   |                    --------------- first used here
+12 |     | Ok n -> n
+13 |     | Err _ -> half b
+   |                     ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
