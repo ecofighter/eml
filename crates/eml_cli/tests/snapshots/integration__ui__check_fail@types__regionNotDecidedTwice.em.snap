@@ -1,0 +1,28 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/regionNotDecidedTwice.em
+---
+error[E2027]: the region `x` of `two` is not decided here
+ --> check-fail/types/regionNotDecidedTwice.em:9:11
+  |
+5 | two : Option (Ref x Int) -> Option (Ref y Int) -> (Unit -> <Heap x, Panic> Int) -> (Unit -> <Heap x, Heap y, Panic> Int) -> <Heap x, Heap y, Panic> Int
+  |       ------------------ this argument names `x`
+...
+9 | top r s = two None None (fn () -> get r) (fn () -> get r + get s)
+  |           ^^^ no value here names the region
+  |                                   ----- the function here performs `Heap h`
+  |
+  = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+
+error[E2027]: the region `y` of `two` is not decided here
+ --> check-fail/types/regionNotDecidedTwice.em:9:11
+  |
+5 | two : Option (Ref x Int) -> Option (Ref y Int) -> (Unit -> <Heap x, Panic> Int) -> (Unit -> <Heap x, Heap y, Panic> Int) -> <Heap x, Heap y, Panic> Int
+  |                             ------------------ this argument names `y`
+...
+9 | top r s = two None None (fn () -> get r) (fn () -> get r + get s)
+  |           ^^^ no value here names the region
+  |                                                    ----- the function here performs `Heap h`
+  |
+  = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does

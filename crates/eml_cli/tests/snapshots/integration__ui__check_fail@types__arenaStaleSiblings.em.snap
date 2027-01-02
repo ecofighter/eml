@@ -1,0 +1,26 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaStaleSiblings.em
+---
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/arenaStaleSiblings.em:16:48
+   |
+16 |   let first = (match make 1 with | Kept a r -> let _ = close a in fn () -> r)
+   |                                    -------- the region `h1` is opened here
+   |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here the value of the scope becomes `Unit -> Ref h1 Int`, which mentions `h1`
+   |
+   = note: `Kept` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/arenaStaleSiblings.em:24:60
+   |
+23 |   let keep = fn x -> x
+   |       ---- `keep` is bound outside the scope of this pattern
+24 |   let one = (match make 1 with | Kept a r -> let _ = keep (Some r) in let _ = close a in 1)
+   |                                  -------- the region `h1` is opened here
+   |                                                            ^^^^^^ here the type of `keep` comes to mention `h1`
+   |
+   = note: `Kept` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region

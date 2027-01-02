@@ -164,8 +164,22 @@ impl Table<'_> {
         self.regions.named = self.named_vars(query);
     }
 
+    /// 決まった領域の変数を忘れる。残すのは、`close_regions`が空の領域にするものだけである。
+    pub(super) fn keep_undecided(&mut self) {
+        let mut vars = std::mem::take(&mut self.regions.vars);
+        vars.retain(|&region| self.undecided(region));
+        self.regions.vars = vars;
+    }
+
     /// 決まっていない領域を空の領域にする。
     pub fn close_regions(&mut self) {
+        // 許しはもう流したので、後から決まった領域のラベルは流れない。報告した領域だけが、誤りの跡になっている
+        debug_assert!(
+            (self.regions.vars.iter())
+                .all(|&region| self.undecided(region)
+                    || matches!(self.shape(region), TyShape::Error)),
+            "no region is decided after the permissions of the regions are carried"
+        );
         for region in std::mem::take(&mut self.regions.vars) {
             if self.undecided(region) {
                 let empty = self.empty_region();

@@ -1,7 +1,7 @@
 """plants.py TREE TARGET EML all|arena DIR... [-- NAME...]: TARGET is a target directory used for this TREE only. plants each fault in a copy of TREE's `crates/`, builds `eml` and compares
 `check` with EML over the .em files of the DIRs (`arena`: only those that name `Arena`). Run it in the nix shell. The edits are
 written against the prototype; adapt the quoted lines when the implementation differs. Exits 1 when a fault does not apply, when a
-program that EML refuses is accepted (for the faults in NOTICED: when a named program or test does not notice), or when nothing notices a fault. A name that starts with D is built with debug assertions."""
+program that EML refuses is accepted (for the faults in NOTICED: when a named program or test does not notice), or when nothing notices a fault."""
 import collections, glob, os, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 args = sys.argv[1:]; names = []
@@ -36,8 +36,8 @@ PLANTS = {
  'C1 deferred labels never carried': (T+'table/flow.rs', "        for at in bound {\n            self.enqueue(at);\n        }", "        drop(bound);"),
  'C2 a label deferred again after the body': (T+'table/flow.rs', "        if self.inclusions.ranks.is_none()\n            && bound", "        if bound"),
  'C3 the body of a clause not related to the result': (T+'check/handle.rs', "        self.check_expr(clause.closure.body, result, Origin::HandlerClause);\n        self.typing", "        self.infer_expr(clause.closure.body);\n        self.typing"),
- 'D1 `fit` not listed': (T+'check/inclusion.rs', "        self.uses.push(Use::Fit(found, expected));\n", ""),
- 'D2 `include_use` not listed': (T+'check/var.rs', "self.uses.push(", "drop("),
+ 'L1 `fit` not listed': (T+'check/inclusion.rs', "        self.uses.push(Use::Fit(found, expected));\n", ""),
+ 'L2 `include_use` not listed': (T+'check/var.rs', "self.uses.push(", "drop("),
 }
 # The guards in release do not look at Kinds: here a program may be accepted, but the named programs and tests must notice.
 KINDS = ['-p', 'eml_types', '--test', 'integration', '--', 'arena_externs_have_the_written_kinds']
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory() as tmp:
         path = f'{copy}/crates/{f}'; saved = open(path).read()
         if saved.count(a) != 1: print('##', name, 'DOES NOT APPLY', saved.count(a), flush=True); bad = True; continue
         open(path, 'w').write(saved.replace(a, b))
-        profile = 'fuzz' if name[0] == 'D' else 'release'
+        profile = 'release'
         built = subprocess.run(['cargo', 'build', '--profile', profile, '-p', 'eml_cli', '-j', '4', '--manifest-path', copy + '/Cargo.toml'], env={**os.environ, 'CARGO_TARGET_DIR': target}, capture_output=True, text=True)
         test = NOTICED.get(name.split()[0], ([], None))[1]
         ran = test and not built.returncode and subprocess.run(['cargo', 'test', '-j', '4', '--manifest-path', copy + '/Cargo.toml', *test], env={**os.environ, 'CARGO_TARGET_DIR': target}, capture_output=True, text=True)

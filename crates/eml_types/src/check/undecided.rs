@@ -33,8 +33,8 @@ impl BodyCheck<'_, '_> {
             return decided;
         }
         let facts = self.undecided_facts(&undecided);
-        for undecided in self.merge_undecided(undecided) {
-            self.report_undecided_regions(&undecided, &facts);
+        for refusal in &undecided {
+            self.report_undecided_regions(refusal, &facts);
         }
         decided
     }
@@ -63,31 +63,6 @@ impl BodyCheck<'_, '_> {
             }
         }
         Undecided { uses, wanted }
-    }
-
-    /// 同じ領域が決まっていないrowをまとめ、足りない領域を初めのものに集める。直し方は、足りない領域のすべてを名指す。
-    fn merge_undecided(&self, undecided: Vec<Refusal>) -> Vec<Refusal> {
-        let mut merged: Vec<Refusal> = Vec::new();
-        let mut first: FxHashMap<Ty, usize> = FxHashMap::default();
-        for undecided in undecided {
-            let regions = self.table.undecided_regions(&undecided.to);
-            match regions.first().and_then(|region| first.get(region)) {
-                Some(&at) => {
-                    for label in undecided.missing {
-                        if !merged[at].missing.contains(&label) {
-                            merged[at].missing.push(label);
-                        }
-                    }
-                }
-                None => {
-                    if let Some(&region) = regions.first() {
-                        first.insert(region, merged.len());
-                    }
-                    merged.push(undecided);
-                }
-            }
-        }
-        merged
     }
 
     /// 領域の足りないrowが、決まっていない領域のラベルを持つときのE2027。報告した領域は誤りの跡にして、同じ誤りを重ねな
@@ -122,8 +97,9 @@ impl BodyCheck<'_, '_> {
         let diagnostic = diagnostic.with_note(
             "a `Heap` entry of an effect row never decides a region; a value whose type names the region does",
         );
-        let missing: Vec<_> = undecided.missing.iter().collect();
-        let diagnostic = self.region_labels(diagnostic, &[], &missing);
+        let wanted = regions.iter().flat_map(|region| &facts.wanted[region]);
+        let wanted: Vec<Ty> = wanted.copied().collect();
+        let diagnostic = self.region_labels(diagnostic, &wanted, &[]);
         self.refuse_regions(diagnostic, &regions);
     }
 

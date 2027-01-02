@@ -31,7 +31,7 @@ pub(crate) struct Refusal {
     pub to: Row,
     pub origin: Provenance,
     pub call: Option<u32>,
-    /// 1つの所に足りないラベル。E2027は、同じ領域を待つ所のものをまとめる。
+    /// 1つの所に足りないラベル。
     pub missing: Vec<Label>,
 }
 
@@ -267,6 +267,7 @@ impl Table<'_> {
             self.flow(edge, decided, &mut refused);
         }
         self.permits.trail.clear();
+        self.keep_undecided();
         let mut merged: Vec<(u32, Refusal)> = Vec::new();
         for (edge, labels) in refused {
             let missing = self.set_labels(&labels);

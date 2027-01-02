@@ -169,6 +169,8 @@
 
   U5のレビュー (F1からF5) の後、helpはそのとおりに直すと通るときだけ出す。`check-fail/types/arenaAbstractOwner`を足す (383)。期待値の変更の範囲は、E2001の「open it with a pattern first」、E2027のhelp、E3002の「frees the arena of」の行だけである: `arenaOpeningHelp` (`ofCell`のhelpを消し、形を足す)、`regionNotDecided` (`noneTwo`の2行を消し、`openedHere`の文が変わる)、`regionNotDecidedPlace`と`arenaAfterFailure` (形を足す)。`region_helps.rs`は、`two_arguments_get_the_two_missing_regions`を2つのラムダの形に替え、`a_value_with_several_constructors_is_opened_by_a_match`を消し (この枝で足したテストで、`match`のhelpがなくなった)、`a_call_in_an_instance_method_moves_to_a_function`を足す
 
+  最後のレビューの後: `check-fail/types/arenaStaleSiblings` (E2024が2つ) と`regionNotDecidedTwice` (E2027が2つ) を足す (385)。`merge_undecided`を消したので、1つのrowがほかのrowと領域の一部だけを分け合うとき、E2027が増える。前からあるテストの期待値は変わらない
+
   U3Bは、`run`に`localFunctionOrder`、`rowOfPermissionsInAnyOrder`、`undecidedTypeInALabel`と、移す3本を足す。`check-fail`は、3本を移し、`infiniteLabelArgument`、`growingLabelsBesideAnArgument`、`clauseWithoutAName`、`refusedPermissionLeavesTheRowOpen`、`handlerClauseOfAnotherType`の5本を足す。U4とU5の数は、承認した計画の差 (`run`は63、`check-fail`は45) に、3.4の[新]の`run`3本 (`regionThroughALongChain`、`regionWaitsForItsType`、`twoHiddenRegions`) と`check-fail`7本 (U3Bの後の2本と`hiddenRegionMixed`を含む)、`run/heap/arenaExamples` (`std.Arena`の文書の例を走らせる) を足したものである。`SCOPE`も同じ差で直す
 - `bench.rs`の`RunStats`: `uf`と`uf_poly` (`evidence_steps` 40000→0、`rc_increments` 40001→0、`allocations` 26→22)、`uf_one_cell` (`allocations` 11→7)、`vec_swap` (32→28)、4本の`peak`、`boxes`、unwindの地点の数。どれも減る [R]
 - externの行の数: `eml_jit/tests/rows.rs` (342→345、インライン48→49、呼ぶ264→266)、`eml_runtime`の`every_row_entry_is_named_after_its_variant` (342→345) [R]
@@ -357,7 +359,7 @@ enum Use {
 - 500,000組: `SYSTEMS`を一時的に500,000にし、`cargo test --release -p eml_types --lib -- a_row_decides_no_region_in_every_order`が通る (試作では31秒で、差は0 [V])
 - `python3 s0/compare.py MAIN NEW 4 tests bench core std`で`refusedNew` 0、`panic` 0。`types`に出るのは、消えた`| _`だけ
 - `python3 s0/orders.py new=NEW`で、120の順がすべて3を出し、問い合わせの答えが1つ
-- 植える誤り: nixのシェルの中で`python3 s0/plants.py TREE TARGET NEW all tests/ui s0/programs -- P1 P1b P4 P4b P5 P6 P9 E2 D1 D2`が0で終わる。`TREE`は写して使うので変わらない。`TARGET`は木ごとに新しいディレクトリにする。`D`で始まるものだけは、debug assertionsを入れて組む。U3Bにはまだ`Arena`がないので、`Arena`を使うプログラムではU4で流す
+- 植える誤り: nixのシェルの中で`python3 s0/plants.py TREE TARGET NEW all tests/ui s0/programs -- P1 P1b P4 P4b P5 P6 P9 E2 L1 L2`が0で終わる。`TREE`は写して使うので変わらない。`TARGET`は木ごとに新しいディレクトリにする。U3Bにはまだ`Arena`がないので、`Arena`を使うプログラムではU4で流す
 - `check`の命令が、mainから、`hello`、`p`、`plist`、`own`、`eqc`のどの行も+8%以内。試作の値は6.1の表にある。`eqc`は、違うrowを持つ400の関数の値を2つずつ等しくする、作った形である。増えた分の8割は小さな検査で、呼び出しの数だけrowの包含を引き直すためである [V]。小さいrowでは、差の集合を作らずに1つずつ探す (`Context::covers`)。これで約1ポイント下がる [V]。超えたら報告する
 
 ### U3C 呼び出し先の成分から解く [新]
@@ -589,7 +591,7 @@ top r =
 | externの行の型と`Stateful` | `externs.rs`の表の試験 |
 | 持ち主が1つで、`Heap h`を外せるのが`std.Arena`だけであること | `only_new_within_and_finish_have_bodies_in_std_arena`。関数、instanceのメソッド、既定のメソッド、トップレベルの値を見る。`arenaNew`の結果が`New`の直の引数であることも確かめる |
 | 空の領域のラベルがどこでも許されること | 空の領域の`Arena`、`Region`、`Ref`には値がない。理由は4つで、どれもテストが守る。(1) `core/`と`std/`で、どの引数も名指さない領域の持ち主やセルを返す宣言は`arenaNew`だけである (`only_arena_new_returns_a_handle_of_an_unnamed_region`)。(2) `arenaNew`、`arenaOpen`、`arenaAfter`は公開しない (`std_arena_exports`)。(3) `arenaNew`を呼ぶのは1か所で、`New`の直の引数である (`only_new_within_and_finish_have_bodies_in_std_arena`)。(4) 利用者は`extern`を書けず (E1033)、`extern "C"`はこの3つの型を断る (E2022) |
-| [新] 許しの関係が、どの呼び出しと関数の値も失わないこと | 小さな検査。一覧は本体の読みだけが書き、表が答えた数と比べる。releaseですべての項目について走り、末尾か領域の決まっていないrowは落とす。植える誤りで落ちる (6.3) |
+| [新] 許しの関係が、どの呼び出しと関数の値も失わないこと | 小さな検査。一覧は本体の読みだけが書き、表に尋ねた数とreleaseでも比べる。項目の確かめもreleaseですべてについて走り、末尾か領域の決まっていないrowは落とす。植える誤りで落ちる (6.3) |
 | [新] 型の等しさ | mainの単一化だけがする。型の間の包含は、型を持つCore IRの検査がreleaseで走るまでmainに入れない |
 | [新] 開くパターンの定数 | 本体の終わりの確かめ (U4。release)。隠した領域の数を宣言と比べ、それぞれが、その範囲の見張る、ほかと違う領域の定数であることを見る。`Shape::build`が型を正しい番号の所へ置くことは信じる |
 | [新] rowの多重度 | 名前の付いたテストだけ (`arenaMultiDirect`、`arenaMultiRowVar`、`arenaMultiPartial`)。ふつうのラベルが末尾に入る道は`bind_row`だけで、そこが上限を求める。許しは`bind_row`を通らないが、externのエフェクトの多重度は`Never`か`Once`だけである |
@@ -704,7 +706,7 @@ U4とCloseで、U0の親で同じ日に測ったmainと比べて表を出す。[
 
 「流していない」は`hr2`の最後の形についてである。前の形で通った結果は、最後の形の結果とは読まない。どれも、通るまでCloseしない。
 
-植える誤り。どれも、名前の付いたテストが落ちることを確かめて戻す。[新] の行は`s0/plants.py`がreleaseの`eml`で流し (項目の数の2行だけは、debug assertionsを入れる)、**断るはずのプログラムを1つも受け入れない**ことを確かめる。ただし、Kindの4行 (多重度、`ref`の印、`ref`と`get`のスキーム) はreleaseの確かめの範囲の外なので (5.5)、名前の付いたプログラムかテストが気づくことを確かめる。U4では`python3 s0/plants.py TREE TARGET NEW arena tests/ui APPENDIX/programs s0/programs`である。数は、`Arena`を使う302本か303本で、気づいたプログラムの数である。「受け入れ」と書いた行は、受け入れてしまった数である [V]。
+植える誤り。どれも、名前の付いたテストが落ちることを確かめて戻す。[新] の行は`s0/plants.py`がreleaseの`eml`で流し、**断るはずのプログラムを1つも受け入れない**ことを確かめる。ただし、Kindの4行 (多重度、`ref`の印、`ref`と`get`のスキーム) はreleaseの確かめの範囲の外なので (5.5)、名前の付いたプログラムかテストが気づくことを確かめる。U4では`python3 s0/plants.py TREE TARGET NEW arena tests/ui APPENDIX/programs s0/programs`である。数は、`Arena`を使う302本か303本で、気づいたプログラムの数である。「受け入れ」と書いた行は、受け入れてしまった数である [V]。
 
 | 誤り | 止まるもの | 試作 | 単位 |
 |---|---|---:|---|
@@ -722,8 +724,8 @@ U4とCloseで、U0の親で同じ日に測ったmainと比べて表を出す。[
 | [新] 束縛の時の脱出を記録しない | 同じ、`arenaStaleBeforeOpen`、`heap_escape_through_operation` | 12 | U4 |
 | [新] 決まっていない領域を、診断なしに`Error`にする | `has_error_types`のassert、`regionInRowVar` | 158 | U4 |
 | [新] `eml_hir`が、見つからない型の名前を診断しない | `has_error_types`のassert (`errRef`)、小さな検査 (`regionErrorInSignature`) | 3 | U3B、U4 |
-| [新] `fit`の項目を積まない | `asked`とのassert | 302 (debug) | U3B |
-| [新] `include_use`の項目を積まない | 同じ | 7 (debug) | U3B |
+| [新] `fit`の項目を積まない | `asked`とのassert | 302 | U3B |
+| [新] `include_use`の項目を積まない | 同じ | 7 | U3B |
 | [新] 残した型引数のないラベルを運ばない (`C1`) | 乱数のテスト。releaseの`eml check`は、運んだラベルが要る正しい3本 (`chain40`、`local_functions`、`regionThroughALongChain`) をE2002で断る | 1,608本で受け入れ0 | U3C、U4 |
 | [新] 本体を読み終えた後にもラベルを残す (`C2`) | 乱数のテスト | | U3C、U4 |
 | [新] 節の本体を結果と合わせない (`C3`) | `handlerClauseOfAnotherType` | 受け入れ1 | U3C、U4 |

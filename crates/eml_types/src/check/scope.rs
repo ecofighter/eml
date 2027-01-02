@@ -117,7 +117,7 @@ impl BodyCheck<'_, '_> {
     pub(super) fn start_solving(&mut self) {
         self.settle();
         assert_eq!(self.table.level, 0, "every scope is left before solving");
-        debug_assert_eq!(
+        assert_eq!(
             self.uses.len(),
             self.table.asked,
             "the reading lists every use that it asks the table to solve"
