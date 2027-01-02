@@ -8,3 +8,5 @@ error[E1002]: cannot find type variable `b`
   |
 3 | id x = (x : b)
   |             ^ not found in the signature
+  |
+  = help: a type in a body can name only the variables of the signature; if `b` stands for a region that a pattern opens, leave the type out, take the part with a pattern, or move this code into a top-level function with the region in its signature

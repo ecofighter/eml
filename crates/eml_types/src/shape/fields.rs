@@ -95,7 +95,7 @@ impl FieldTable {
                         }
                     }
                     ShapeNode::Rigid(param) => hold(1 + *param),
-                    ShapeNode::Error => {}
+                    ShapeNode::EmptyRegion | ShapeNode::Error => {}
                 }
             }
         }

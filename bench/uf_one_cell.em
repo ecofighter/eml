@@ -2,13 +2,15 @@
 -- 引き、書きは`swap`で配列を穴と入れ替えてから書き戻す。穴はループの前で1度だけ作る
 import std.Array
 import std.Env
-import std.Heap (Heap, Ref, run_heap, new, get, set, swap)
+import std.Arena (Heap, Ref, NewArena (..), finish, ref, get, set, swap)
 import std.String
 
 uf : Int -> Int -> <Panic> Int
-uf n m = run_heap (fn () ->
-  let parent = new (Array.tabulate n (fn i -> i))
-  let sizes = new (Array.make n 1)
+uf n m =
+  let New a = Arena.new ()
+  use rg <- finish a
+  let parent = ref rg (Array.tabulate n (fn i -> i))
+  let sizes = ref rg (Array.make n 1)
   let hole = Array.make 0 0
   let write c i v =
     let a = swap c hole
@@ -37,7 +39,7 @@ uf n m = run_heap (fn () ->
       else
         write parent b a
         write sizes a (sa + sb))
-  comps)
+  comps
 
 main : Unit -> <IO, Panic> Unit
 main () =

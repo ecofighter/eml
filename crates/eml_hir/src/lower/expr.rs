@@ -49,9 +49,6 @@ pub(super) struct BodyLowering<'a> {
     /// 今下ろしているorパターンの選択肢。入れ子のorパターンほど後ろにある。
     or_frames: Vec<OrFrame>,
     vars: Arena<Var>,
-    heap_sites: Vec<ExprId>,
-    /// `heap_sites`の頭の集合。同じ頭を2度記録しないことを、列を端から探さずに確かめる。
-    heap_site_set: FxHashSet<ExprId>,
     /// 本体の最初の `var` の地点が使う、合成のエフェクトの番号。本体を下ろした後で `lower_bodies` が `vars` の順に
     /// この番号からエフェクトを置く。本体の変換はモジュールの表を書き換えられないためである。
     first_var_effect: EffectId,
@@ -178,8 +175,6 @@ impl<'a> BodyLowering<'a> {
             group_start: 0,
             or_frames: Vec::new(),
             vars: Arena::new(),
-            heap_sites: Vec::new(),
-            heap_site_set: FxHashSet::default(),
             first_var_effect,
         }
     }
@@ -244,10 +239,7 @@ impl<'a> BodyLowering<'a> {
             group_members: ArenaMap::default(),
             fn_clauses: self.fn_clauses,
             vars: self.vars,
-            heap_sites: self.heap_sites,
         };
-        // 地点は内側の適用から記録する。頭の式は引数より先に作るので、頭の順がソースの順である
-        body.heap_sites.sort();
         // 節は本体を下ろした後で記録するので、入れ子の節が先に並ぶ。型検査は`k`で二分探索する
         body.fn_clauses.sort_by_key(|clause| clause.k);
         // 組は名前を束縛してから本体を変換するので、局所変数の番号の順が外側の組を先にする
@@ -669,20 +661,13 @@ impl<'a> BodyLowering<'a> {
         }
     }
 
-    /// `(f a) b`を、引数の揃った1つの呼び出しとして型検査できるように、入れ子の呼び出しを平たくする。頭が
-    /// `run_heap`なら、その地点を記録する (docs/spec/types.mdの「`run_heap`の適用」)。
+    /// `(f a) b`を、引数の揃った1つの呼び出しとして型検査できるように、入れ子の呼び出しを平たくする。
     pub(super) fn call(
         &mut self,
         callee: ExprId,
         mut args: Vec<ExprId>,
         range: TextRange,
     ) -> ExprId {
-        if let ExprKind::Path(Res::Item(ValueItem::Function(f))) = self.exprs[callee].kind
-            && Some(f) == self.lang.run_heap
-            && self.heap_site_set.insert(callee)
-        {
-            self.heap_sites.push(callee);
-        }
         if let ExprKind::Call {
             callee: inner,
             args: inner_args,
@@ -1452,6 +1437,21 @@ impl<'a> BodyLowering<'a> {
                 return PatKind::Missing;
             }
         };
+        // 選択肢ごとに別の領域を開くので、選択肢が同じ変数を結べない (docs/spec/types.mdの「隠した領域」)
+        if !self.or_frames.is_empty() && !self.constructor(ctor).hidden.is_empty() {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    codes::OPENING_IN_OR_PATTERN,
+                    format!(
+                        "`{}` hides a region and cannot be opened in an or-pattern",
+                        at.written()
+                    ),
+                    Label::new(self.file, range, "opened here"),
+                )
+                .with_help("write one arm for each alternative"),
+            );
+            return PatKind::Missing;
+        }
         let expected = self.constructor(ctor).fields.len();
         if args.len() != expected {
             let given = format!("{} {} given", args.len(), was(args.len()));

@@ -1,0 +1,30 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaListOtherOwner.em
+---
+error[E2002]: `finish` performs `Heap h1`, which the signature of `go` does not allow
+  --> check-fail/types/arenaListOtherOwner.em:35:3
+   |
+30 | go : Parsed -> Parsed -> <Panic> Int
+   |                --------------------- the row of this signature does not include it
+31 | go p q =
+32 |   let Parsed a t = p
+   |       ---------- `h1` is the region opened here
+...
+35 |   finish b (fn _ -> sum u + sum (if True then t else u))
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaListOtherOwner.em:35:54
+   |
+32 |   let Parsed a t = p
+   |       ---------- `h1` is the region opened here
+33 |   let Parsed b u = q
+   |       ---------- `h2` is the region opened here
+34 |   close a
+35 |   finish b (fn _ -> sum u + sum (if True then t else u))
+   |                             --- argument 1 of `sum`
+   |                                                      ^ expected `Tree h1`, found `Tree h2`

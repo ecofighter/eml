@@ -15,7 +15,7 @@ use eml_sched::config::Sched;
 use eml_sched::{Control, Limits};
 use eml_test_support::{RecordingHost, capture, link, on_run_thread};
 
-use crate::common::native::{program, unverified};
+use crate::common::native::{interrupting_host, program, unverified};
 
 /// 根の誤った読み書きでrunを終えるfault。
 const ROOT_MISUSE: RunFault = RunFault::Extern(Fault::Heap(HeapError::RootMisuse));
@@ -622,6 +622,66 @@ grow k s = if k == 0 then s else grow (k - 1) (s ++ s)
                 ok(session.run(loaded));
                 assert_eq!(out.contents(), "56\n", "{fail}");
                 assert_eq!(session.close(Census::Check), Ok(()), "{fail}");
+            }
+        }
+    })
+}
+
+/// 割り込みと確保量の上限が、領域を開いたまま回るループを止める。持ち回る領域と、その周が開いた領域は、セルの持つ文字列ごと
+/// 回復が捨て、`close`は漏れを報告しない (docs/spec/object-model.mdの「回復」)。割り込みは周の中の書き込みが立て、`within`の中の
+/// ループの頭が読む。
+#[test]
+fn a_loop_that_holds_regions_is_stopped_without_a_leak() {
+    let prefix = [
+        "import std.Arena as Arena (Heap, NewArena (..), Region, finish, get, ref, within)",
+        "\
+fill : Region h -> Int -> Int -> <Heap h, IO, Panic> Unit
+fill outer said n =
+  if n == said then println \"round\" else ()
+  let New a = Arena.new ()
+  finish a (fn g ->
+    let mine = ref g (show n)
+    let _ = ref outer (get mine)
+    ())
+  fill outer said (n + 1)
+",
+        "\
+hold : Int -> <IO, Panic> Unit
+hold said =
+  let New a = Arena.new ()
+  let ((), a) = within a (fn g -> fill g said 0)
+  Arena.close a
+",
+        "let x = show 56",
+    ];
+    let cases = [
+        ("hold 20", "interrupted in `fill", "round\n"),
+        ("hold (0 - 1)", "the memory limit is exceeded in `", ""),
+    ];
+    on_run_thread(|| {
+        for (fail, expected, printed) in cases {
+            let programs = recovery_inputs(&prefix, fail, "let y = x ++ x");
+            for mode in [CompileMode::Debug, CompileMode::Release] {
+                let control = Arc::new(Control::new(Limits {
+                    max_bytes: 4 << 20,
+                    ..Limits::default()
+                }));
+                let config = RunConfig::new(Clock::virtual_time())
+                    .with_mode(mode)
+                    .with_control(Arc::clone(&control));
+                let (host, out) = interrupting_host(&control);
+                let mut session = NativeSession::new(&config, host);
+                let first = extend(&mut session, &programs[0]).unwrap();
+                ok(session.run(first));
+                let failing = extend(&mut session, &programs[1]).unwrap();
+                let error = session.run(failing).unwrap_err();
+                assert!(error.to_string().starts_with(expected), "{error}");
+                assert!(!error.is_broken(), "{error:?}");
+                assert_eq!(out.lock().unwrap().as_slice(), printed.as_bytes());
+                control.clear();
+                let last = extend(&mut session, &programs[2]).unwrap();
+                ok(session.run(last));
+                assert_eq!(session.close(Census::Check), Ok(()), "{fail}, {mode:?}");
             }
         }
     })

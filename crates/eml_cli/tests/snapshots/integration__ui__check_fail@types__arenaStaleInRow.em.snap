@@ -1,0 +1,117 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaStaleInRow.em
+---
+error[E2002]: `go` performs `Heap h1`, which the signature of `actOut` does not allow
+  --> check-fail/types/arenaStaleInRow.em:25:18
+   |
+19 | actOut : Unit -> <IO, Panic> Unit
+   |          ------------------------ the row of this signature does not include it
+20 | actOut () =
+21 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+...
+25 |   println (show (go act))
+   |                  ^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `finish` performs `Heap h1`, which the signature of `actOther` does not allow
+  --> check-fail/types/arenaStaleInRow.em:34:18
+   |
+27 | actOther : Unit -> <IO, Panic> Unit
+   |            ------------------------ the row of this signature does not include it
+28 | actOther () =
+29 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+...
+34 |   println (show (finish b (fn _ -> go act)))
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `finish` performs `Heap h1`, which the signature of `actInOther` does not allow
+  --> check-fail/types/arenaStaleInRow.em:40:18
+   |
+36 | actInOther : Unit -> <IO, Panic> Unit
+   |              ------------------------ the row of this signature does not include it
+37 | actInOther () =
+38 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+39 |   let New b = Arena.new ()
+40 |   println (show (finish b (fn gb ->
+   |                  ^^^^^^^^^^^^^^^^^^ this call performs `Heap h1`
+...
+48 |       | None -> 0)))
+   |       ^^^^^^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `f` performs `Heap h1`, which the signature of `wrapAfter` does not allow
+  --> check-fail/types/arenaStaleInRow.em:56:18
+   |
+50 | wrapAfter : Unit -> <IO, Panic> Unit
+   |             ------------------------ the row of this signature does not include it
+51 | wrapAfter () =
+52 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+...
+56 |   println (show (f ()))
+   |                  ^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `one` performs `Heap h1`, which the signature of `oneAfter` does not allow
+  --> check-fail/types/arenaStaleInRow.em:63:18
+   |
+58 | oneAfter : Unit -> <IO, Panic> Unit
+   |            ------------------------ the row of this signature does not include it
+59 | oneAfter () =
+60 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+...
+63 |   println (show (one None (fn () -> get r)))
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `go` performs `Heap h1`, which the signature of `liftAfter` does not allow
+  --> check-fail/types/arenaStaleInRow.em:71:18
+   |
+65 | liftAfter : Unit -> <IO, Panic> Unit
+   |             ------------------------ the row of this signature does not include it
+66 | liftAfter () =
+67 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+...
+71 |   println (show (go act))
+   |                  ^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `finish` performs `Heap h1`, which the signature of `liftOtherOpen` does not allow
+  --> check-fail/types/arenaStaleInRow.em:80:18
+   |
+73 | liftOtherOpen : Unit -> <IO, Panic> Unit
+   |                 ------------------------ the row of this signature does not include it
+74 | liftOtherOpen () =
+75 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+...
+80 |   println (show (finish b (fn gb -> one (Some (ref gb 1)) (fn () -> go act))))
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `go` performs `Heap h1`, which this lambda does not allow
+  --> check-fail/types/arenaStaleInRow.em:88:46
+   |
+84 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+...
+88 |     let run : Unit -> <Panic> Int = fn () -> go act
+   |               ------------------- this annotation does not allow it
+   |                                              ^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed

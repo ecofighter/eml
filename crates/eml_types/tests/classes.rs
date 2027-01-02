@@ -73,9 +73,9 @@ fn an_instance_context_is_needed_where_the_instance_is_used() {
     );
     let checked = check(&text);
     insta::assert_snapshot!(eml_test_support::full(checked.files(), &checked.diagnostics), @"
-    E2006 12:5 no instance of `Same` for `Int -> <Panic | _> Int`
-      12:5 `same` requires `Same (Box (Int -> <Panic | _> Int))`
-      note: `Same (Box (Int -> <Panic | _> Int))` needs `Same (Int -> <Panic | _> Int)`
+    E2006 12:5 no instance of `Same` for `Int -> <Panic> Int`
+      12:5 `same` requires `Same (Box (Int -> <Panic> Int))`
+      note: `Same (Box (Int -> <Panic> Int))` needs `Same (Int -> <Panic> Int)`
     ");
 }
 
@@ -102,7 +102,7 @@ fn a_missing_instance_wins_over_an_undecided_type_in_one_reference() {
     );
     assert_eq!(
         lines(&text),
-        ["E2006 13:19 no instance of `Same` for `Int -> <Panic | _> Int`"]
+        ["E2006 13:19 no instance of `Same` for `Int -> <Panic> Int`"]
     );
 }
 

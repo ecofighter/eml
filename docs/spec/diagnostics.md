@@ -105,7 +105,7 @@ struct Fix {
 | E1035 | `DUPLICATE_INSTANCE` | 同じ (クラス, 型) の2つ目の instance。`deriving` との重なりと、同じ `deriving` に2回書いたクラスを含む |
 | E1036 | `MISSING_METHOD` | 既定のないメソッドを、instance が定義していない |
 | E1037 | `UNKNOWN_METHOD` | クラスにないメソッドを、instance が定義した |
-| E1038 | `NOT_DERIVABLE` | `deriving` に、Prelude の `Eq`、`Ord`、`Show` 以外のクラスを書いた |
+| E1038 | `NOT_DERIVABLE` | `deriving`に、Preludeの`Eq`、`Ord`、`Show`以外のクラスを書いた。または、領域を隠す`data`に`deriving`を書いた |
 | E1039 | `INVALID_INSTANCE_HEAD` | instance の頭が、`data` か extern の型のコンストラクタに互いに異なる型変数を適用した形でない |
 | E1040 | `INVALID_CONSTRAINT` | 制約を書けない位置の制約 (extern と操作のシグネチャ)、型に現れない型変数への制約、頭やクラスの型変数でない型変数への文脈、クラスの型変数への制約を持つメソッドのシグネチャ、クラスの型変数を含まないメソッドのシグネチャ、制約の形 (クラスと1つの型変数) でない文脈 ([宣言](declarations.md) の「宣言の検査」) |
 | E1041 | `NOT_A_CLASS` | クラスを書く位置 (制約、instance のクラス、`deriving`) の名前が、型かエフェクトを指す |
@@ -132,11 +132,16 @@ struct Fix {
 | E1063 | `SELF_IMPORT` | 自分をimportするモジュール ([モジュールと名前解決](modules.md)の「import の循環」) |
 | E1064 | `UNKNOWN_PACKAGE` | importのパッケージのセグメントが、importするモジュールに見えるキーでない ([モジュールと名前解決](modules.md)の「import」) |
 | E1065 | `UNSAFE_NOT_PERMITTED` | `unsafe`の許しのないパッケージのモジュールの、`extern "C"`の宣言か`link`のitem ([unsafeの機能](unsafe.md)の「`unsafe`の許し」) |
+| E1066 | `REGION_ARGUMENT` | 領域の位置に、型変数でない型を書いた。領域をとるクラスのinstanceを含む ([型とKind](types.md)の「領域の型引数」) |
+| E1067 | `HIDDEN_NOT_REGION` | `forall`が隠した変数を、どのフィールドも領域として使わないか、型かrowとして使った ([型とKind](types.md)の「隠した領域」) |
+| E1068 | `OPENING_IN_OR_PATTERN` | 領域を隠すコンストラクタを、orパターンの中で開いた ([型とKind](types.md)の「隠した領域」) |
+| E1069 | `MIXED_REGION` | 1つの型変数を、領域と型の両方に使った ([型とKind](types.md)の「領域の型引数」) |
+| E1070 | `UNNAMED_REGION` | 宣言に書いた名前の型で、`Heap`の項目だけが領域を名指す ([型とKind](types.md)の「領域の型引数」) |
 | E2001 | `TYPE_MISMATCH` | 型の不一致。呼び出しの row のエフェクトの型引数が今の row と一致しない場合を含む |
-| E2002 | `EFFECT_NOT_IN_ROW` | シグネチャの row に含まれないエフェクトを起こした。ラムダの本体の場合を含む |
+| E2002 | `EFFECT_NOT_IN_ROW` | シグネチャのrowに含まれないエフェクトを起こした。ラムダの本体の場合と、本体を読み終えてから許しが足りないと分かった呼び出しを含む |
 | E2003 | `MISSING_MAIN` | エントリのモジュールに `main` がない。import した `main` は数えない。`eml run` のときだけ出す |
 | E2004 | `INVALID_MAIN_TYPE` | `main`のシグネチャが、rowのラベルが`IO`と`Panic`と、`std.Async`を読み込んでいれば高々1回の`Async`だけの`Unit -> <…> Unit`でない。文言は書けるラベルのrowを示し、`std.Async`を読み込んでいれば`with each label optional`、いなければ`with either label optional`で終わる ([モジュールと名前解決](modules.md)の「モジュール」) |
-| E2005 | `INFINITE_TYPE` | 無限の型 (単一化の occurs check)。row のラベルの型引数を通して、型変数か row 変数が自分自身の中に現れる場合を含む |
+| E2005 | `INFINITE_TYPE` | 無限の型(単一化のoccurs check)。rowのラベルの型引数を通して、型変数かrow変数が自分自身の中に現れる場合と、呼び出しの包含がrowにラベルを限りなく足す場合を含む([型とKind](types.md)の「呼び出しの包含を解く」) |
 | E2006 | `NO_INSTANCE` | 制約 `C T` を満たす instance がない。上位クラスの instance がないこと、導出した instance のフィールドの型が instance を持たないことを含む ([型と Kind](types.md) の「制約の解決」) |
 | E2009 | `AMBIGUOUS_CONSTRAINT` | 制約の型が最後まで決まらない。`:type` の問い合わせでは、型に現れない型変数を `Unit` とみなして解けないとき |
 | E2010 | `LINEAR_INSTANCE_HEAD` | `Unr` のクラスの instance の頭が `Unr` でない ([型と Kind](types.md) の「`Unr` のクラス」) |
@@ -152,9 +157,9 @@ struct Fix {
 | E2021 | `PRIVATE_FIELD` | 抽象型のフィールドを、宣言したモジュールの外で射影か更新した ([モジュールと名前解決](modules.md) の「公開の範囲」) |
 | E2022 | `FFI_UNSUPPORTED_TYPE` | `extern "C"`の関数のシグネチャの型が、Cの型に対応しない。表にない型、引数の`Int`と結果`R`の`Int`のほかに書いた`as`、借りた引数を返さない結果の組 ([unsafeの機能](unsafe.md)の「型の対応」) |
 | E2023 | `FFI_EFFECTS` | `extern "C"`の関数の行が、`pure`、狭める引数、ハンドルの結果、`blocking`から決まる行と違う。内側の矢印の行を含む ([unsafeの機能](unsafe.md)の「型の対応」) |
-| E2024 | `REGION_ESCAPES` | `run_heap`の領域の値が適用の外へ出うる。引数の範囲の外の深さの推論の変数を、地点の領域の定数`h`を含む型かrowに束縛した ([型と Kind](types.md)の「`run_heap`の適用」) |
-| E2025 | `RUN_HEAP_UNAPPLIED` | `run_heap`を、引数への適用の頭でない所で使った ([型と Kind](types.md)の「`run_heap`の適用」) |
+| E2024 | `REGION_ESCAPES` | パターンが開いた領域の値が、パターンの変数の範囲の外へ出うる。範囲の外の深さの推論の変数を、開いた領域の定数`h`を含む型かrowに束縛した ([型とKind](types.md)の「隠した領域」) |
 | E2026 | `OPERATION_VAR_ESCAPES` | handlerの節の操作ごとの型変数かrow変数が節の外へ出うる。節の外の深さの推論の変数を、その変数を含む型かrowに束縛した ([型と Kind](types.md)の「操作の型変数の範囲」) |
+| E2027 | `UNDECIDED_REGION` | 領域のラベルの足りないrowが、どの型も決めない領域のラベルを持つ ([型とKind](types.md)の「許しのラベルを決める」) |
 | E3001 | `LINEAR_VALUE_MISUSED` | 線形な値の誤った使い方のうち、E3002〜E3005 に当たらないもの (関数への受け渡し、型の単一化、ラムダや節の捕獲、再帰するローカル関数の組の関数の捕獲、操作の型が節に求める制約) |
 | E3002 | `LINEAR_VALUE_USED_TWICE` | 線形な値を、ある経路で2回以上使った。配列の変数を、ある経路で2回以上取り出した場合を含む |
 | E3003 | `LINEAR_VALUE_NOT_CONSUMED` | 線形な値を、ある経路で使わなかった。配列の変数を、ある経路で取り出さなかった場合を含む |

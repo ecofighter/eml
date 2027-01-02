@@ -1,0 +1,21 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/infiniteLabelArgument.em
+---
+error[E2005]: this expression would have an infinite type
+  --> check-fail/types/infiniteLabelArgument.em:23:15
+   |
+23 |   let q = g v u
+   |               ^ infinite type
+
+error[E2002]: `i` performs `J`, which the signature of `top` does not allow
+  --> check-fail/types/infiniteLabelArgument.em:24:3
+   |
+18 | top : Unit -> Int
+   |       ----------- the row of this signature does not include it
+...
+24 |   i ()
+   |   ^^^^ this call performs `J`
+   |
+   = help: add `J` to the row of the signature of `top`, as in `-> <J> ...`

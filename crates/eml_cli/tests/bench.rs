@@ -1884,18 +1884,18 @@ fn vec_mut() {
 fn uf() {
     insta::assert_debug_snapshot!(stats("uf", "388\n"), @"
     RunStats {
-        evidence_steps: 40000,
+        evidence_steps: 0,
         yields: 0,
         yield_frames: 0,
         unwound_frames: 0,
         string_bytes_copied: 3,
-        rc_increments: 40001,
-        rc_decrements: 40026,
-        boxes: 119225,
-        unboxes: 567138,
-        allocations: 26,
+        rc_increments: 0,
+        rc_decrements: 21,
+        boxes: 119224,
+        unboxes: 567137,
+        allocations: 22,
         reuses: 0,
-        peak_objects: 24,
+        peak_objects: 21,
         tasks: 0,
         parks: 0,
         dropped_failures: 0,
@@ -1915,18 +1915,18 @@ fn uf() {
 fn uf_one_cell() {
     insta::assert_debug_snapshot!(stats("uf_one_cell", "388\n"), @"
     RunStats {
-        evidence_steps: 2,
+        evidence_steps: 0,
         yields: 0,
         yield_frames: 0,
         unwound_frames: 0,
         string_bytes_copied: 3,
-        rc_increments: 412130,
-        rc_decrements: 412140,
-        boxes: 59227,
-        unboxes: 235011,
-        allocations: 11,
+        rc_increments: 412127,
+        rc_decrements: 412133,
+        boxes: 59226,
+        unboxes: 235010,
+        allocations: 7,
         reuses: 0,
-        peak_objects: 9,
+        peak_objects: 6,
         tasks: 0,
         parks: 0,
         dropped_failures: 0,
@@ -1946,18 +1946,18 @@ fn uf_one_cell() {
 fn uf_poly() {
     insta::assert_debug_snapshot!(stats("uf_poly", "388\n"), @"
     RunStats {
-        evidence_steps: 40000,
+        evidence_steps: 0,
         yields: 0,
         yield_frames: 0,
         unwound_frames: 0,
         string_bytes_copied: 3,
-        rc_increments: 40001,
-        rc_decrements: 40026,
-        boxes: 119225,
-        unboxes: 567138,
-        allocations: 26,
+        rc_increments: 0,
+        rc_decrements: 21,
+        boxes: 119224,
+        unboxes: 567137,
+        allocations: 22,
         reuses: 0,
-        peak_objects: 24,
+        peak_objects: 21,
         tasks: 0,
         parks: 0,
         dropped_failures: 0,
@@ -1977,18 +1977,18 @@ fn uf_poly() {
 fn vec_swap() {
     insta::assert_debug_snapshot!(stats("vec_swap", "100000 0 50000 99999\n"), @"
     RunStats {
-        evidence_steps: 1,
+        evidence_steps: 0,
         yields: 0,
         yield_frames: 0,
         unwound_frames: 0,
         string_bytes_copied: 81,
-        rc_increments: 100003,
-        rc_decrements: 100034,
+        rc_increments: 100001,
+        rc_decrements: 100028,
         boxes: 100015,
         unboxes: 3,
-        allocations: 32,
+        allocations: 28,
         reuses: 0,
-        peak_objects: 12,
+        peak_objects: 9,
         tasks: 0,
         parks: 0,
         dropped_failures: 0,
@@ -2741,14 +2741,14 @@ fn unwind_points() {
     tree: 18
     tree_by_hand: 18
     tree_map: 20
-    uf: 75
-    uf_one_cell: 65
-    uf_poly: 75
+    uf: 57
+    uf_one_cell: 54
+    uf_poly: 57
     uf_var: 71
     upsert: 31
     upsert_by_hand: 31
     vec_mut: 39
-    vec_swap: 50
+    vec_swap: 38
     words_loop: 11
     scripts/wc: 56
     scripts/grep: 61

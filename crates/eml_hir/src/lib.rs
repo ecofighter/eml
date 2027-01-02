@@ -67,7 +67,7 @@ pub const STD: &[(&str, &str)] = &[
     ("Async.em", include_str!("../../../std/Async.em")),
     ("Chan.em", include_str!("../../../std/Chan.em")),
     ("Atomic.em", include_str!("../../../std/Atomic.em")),
-    ("Heap.em", include_str!("../../../std/Heap.em")),
+    ("Arena.em", include_str!("../../../std/Arena.em")),
     ("Net.em", include_str!("../../../std/Net.em")),
     ("Stream.em", include_str!("../../../std/Stream.em")),
     ("Exec.em", include_str!("../../../std/Exec.em")),
@@ -151,4 +151,9 @@ pub mod codes {
     pub const SELF_IMPORT: ErrorCode = ErrorCode(1063);
     pub const UNKNOWN_PACKAGE: ErrorCode = ErrorCode(1064);
     pub const UNSAFE_NOT_PERMITTED: ErrorCode = ErrorCode(1065);
+    pub const REGION_ARGUMENT: ErrorCode = ErrorCode(1066);
+    pub const HIDDEN_NOT_REGION: ErrorCode = ErrorCode(1067);
+    pub const OPENING_IN_OR_PATTERN: ErrorCode = ErrorCode(1068);
+    pub const MIXED_REGION: ErrorCode = ErrorCode(1069);
+    pub const UNNAMED_REGION: ErrorCode = ErrorCode(1070);
 }

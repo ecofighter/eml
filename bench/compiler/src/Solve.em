@@ -1,16 +1,18 @@
 -- 制約を作った順に解く。変数ごとに束縛のセルを持つunion-findで、たどった道を根に縮める。規則はdocs/implementation/benchmarks.mdの
 -- 「小さなコンパイラ」にある
-import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.Arena (Heap, Ref, Region, NewArena (..), finish, ref, get, set)
 import std.Array
 import std.List
 import Syntax (Diag)
 import Core (Ty(..), Constraint(..), failure)
 
 pub solve : Int -> Array Constraint -> <Panic> Option Diag
-solve n cs = run_heap (solve_in n cs)
+solve n cs =
+  let New a = Arena.new ()
+  finish a (fn r -> solve_in n cs r)
 
-solve_in : Int -> Array Constraint -> Unit -> <Heap h, Panic> Option Diag
-solve_in n cs () = go (Array.tabulate n (fn _ -> new None)) cs 0
+solve_in : Int -> Array Constraint -> Region h -> <Heap h, Panic> Option Diag
+solve_in n cs rg = go (Array.tabulate n (fn _ -> ref rg None)) cs 0
 
 -- 最初に解けなかった制約が診断になる。型は、そこまでに解いた分を当てて書く
 go : Array (Ref h (Option Ty)) -> Array Constraint -> Int -> <Heap h, Panic> Option Diag

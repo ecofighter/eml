@@ -3,14 +3,15 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/types/heap_local_recursion.em
 ---
-error[E2024]: a value of the region `h1` can escape its `run_heap`
- --> check-fail/types/heap_local_recursion.em:8:20
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+ --> check-fail/types/heap_local_recursion.em:8:45
   |
-6 |   let go n prev = run_heap (fn () ->
-  |            ---- `prev` is bound outside `run_heap`
-  |                   -------- the region `h1` of this `run_heap`
-7 |     let r = new n
-8 |     if n == 0 then get prev else go (n - 1) r)
-  |                    ^^^^^^^^ here the type of `prev` comes to mention `h1`
+6 |   let go n prev = (let New own = Arena.new () in finish own (fn rg ->
+  |            ---- `prev` is bound outside the scope of this pattern
+  |                        ------- the region `h1` is opened here
+7 |     let r = ref rg n
+8 |     if n == 0 then get prev else go (n - 1) r))
+  |                                             ^ here the type of `prev` comes to mention `h1`
   |
-  = note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
+  = note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+  = help: return it together with its `Arena`, in a `data` that hides the region

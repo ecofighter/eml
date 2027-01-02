@@ -1,6 +1,6 @@
 -- レイアウト。docs/spec/layout.mdの「文脈のスタック」の規則1、2、3、4、6を、部分集合の分だけ当てて`Open`、`Sep`、
 -- `Close`を入れる。部分集合には補間、`;`、レコード、複数行の文字列がないので、規則5と7とE0015は要らない。最初の誤りで止まる
-import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.Arena (Heap, Ref, Region, NewArena (..), finish, ref, get, set)
 import std.Array
 import Syntax (Kind(..), Tok(..), Diag(..), tok_text, tok_line, tok_col, is_sym)
 import Buf (Buf, buf, push, freeze)
@@ -11,12 +11,14 @@ data Ctx =
   | Row
 
 pub layout : Array Tok -> <Panic> Result Diag (Array Tok)
-layout toks = run_heap (layout_in toks)
+layout toks =
+  let New a = Arena.new ()
+  finish a (fn r -> layout_in toks r)
 
-layout_in : Array Tok -> Unit -> <Heap h, Panic> Result Diag (Array Tok)
-layout_in toks () =
-  let out = buf ()
-  let stack = new [Block 0]
+layout_in : Array Tok -> Region h -> <Heap h, Panic> Result Diag (Array Tok)
+layout_in toks rg =
+  let out = buf rg
+  let stack = ref rg [Block 0]
   match walk toks out stack 0 with
     | Some d -> Err d
     | None -> Ok (freeze out)

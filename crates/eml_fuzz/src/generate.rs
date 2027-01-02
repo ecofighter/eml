@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use crate::choice::Choices;
 use crate::layers::layers;
+use crate::regions::regions;
 use crate::ty::{Fun, Label, Names, Row, Subst, Ty, VAR, unify};
 
 /// 中身の分からない閉包を呼ぶ費用。閉包と節の本体の費用の上限でもある。
@@ -149,6 +150,9 @@ fn pad(ind: usize) -> String {
 /// 100個のプログラムのうち、`layers`の関数を入れる数。
 const LAYERS: usize = 35;
 
+/// 100個のプログラムのうち、`regions`の式を入れる数。
+const REGIONS: usize = 30;
+
 /// 100個の`par`の子のうち、`()`のほかにも引数を待つ関数にする数。
 const WAITING: usize = 15;
 
@@ -217,6 +221,12 @@ impl Gen<'_> {
             self.functions.extend(functions);
             main = main.replacen("main () =\n", &format!("main () =\n{lines}"), 1);
         }
+        if self.c.chance(REGIONS) {
+            self.shape("regions");
+            let (functions, lines) = regions(self.c);
+            self.functions.extend(functions);
+            main = main.replacen("main () =\n", &format!("main () =\n{lines}"), 1);
+        }
         let mut shapes = std::mem::take(&mut self.shapes);
         for f in reached(&self.functions, &main) {
             out += &f.text;
@@ -225,6 +235,15 @@ impl Gen<'_> {
         out += &main;
         let mut head = String::new();
         for (used, line) in [
+            (
+                out.contains("Arena."),
+                "import std.Arena (Arena, Heap, Ref, Region, NewArena (..), within, finish, ref, get, set)\n",
+            ),
+            (
+                out.contains("Fail Int"),
+                "import std.Fail (Fail, fail, to_result)\n",
+            ),
+            (out.contains("= par (fn"), "import std.Par (par)\n"),
             (out.contains("Par."), "import std.Par\n"),
             (concurrent, "import std.Async (Async)\n"),
             (out.contains("Chan."), "import std.Chan\n"),

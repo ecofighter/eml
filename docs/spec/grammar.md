@@ -23,7 +23,7 @@ item        ::= 'pub'? 'abstract'? ('extern' extern_decl | 'extern' string c_dec
               | link_decl
 decl        ::= signature | data_item | type_item | effect_item | fixity_item | class_item
 
-extern_decl ::= signature | 'data' UIDENT LIDENT* | 'effect' UIDENT ('where' block(op_decl))?
+extern_decl ::= signature | 'data' UIDENT LIDENT* | 'effect' UIDENT LIDENT* ('where' block(op_decl))?
 c_decl      ::= c_attr* (c_signature | 'data' UIDENT ('drop' string)?)
 c_attr      ::= 'pure' | 'blocking' | 'symbol' string
 c_signature ::= var ':' context? type                    -- type の中の qcon の原子に 'as' LIDENT を付けられる
@@ -37,10 +37,11 @@ context     ::= (btype | '(' btype (',' btype)* ')') '=>'
 
 data_item   ::= 'data' UIDENT tparam* (':' UIDENT)? ('=' alts)? deriving?
 tparam      ::= LIDENT | '<' LIDENT '>'                   -- 後者は row の型引数
-alts        ::= block(alt) | alt+
-alt         ::= '|' UIDENT type_atom*
-              | '|' UIDENT '{' list(ftype) '}'            -- 名前付きのフィールド
-              | '|' btype CONOP btype                     -- 中置のコンストラクタ
+alts        ::= block(alt) | alt+                         -- 最初のaltだけは'|'を省ける
+alt         ::= '|'? ('forall' LIDENT+ '.')? alt_body     -- forallは隠した領域
+alt_body    ::= UIDENT type_atom*
+              | UIDENT '{' list(ftype) '}'                -- 名前付きのフィールド
+              | btype CONOP btype                         -- 中置のコンストラクタ
 ftype       ::= LIDENT ':' type
 deriving    ::= 'deriving' (qcon | '(' qcon (',' qcon)* ')')
 type_item   ::= 'type' UIDENT LIDENT* '=' type
@@ -124,7 +125,7 @@ command     ::= CMD_START (CMD_TEXT | CMD_QUOTE | ESCAPE | '\{' '..'? expr INTER
 
 - `import_item` は、ファイルの先頭で宣言より前に書く。宣言の後の `import_item` は E0011 にする。`import_name` の `'(' OP ')'` は `:` で始まらない演算子なので、`((:+))` も E0011 にする。CST はどちらも組む ([モジュールと名前解決](modules.md) の「import」)
 - 小文字のセグメントを持てるのは`import_item`の`package`だけで、`qvar`と`qcon`の修飾のセグメントは大文字の名前だけである。`std.Fs`の字句は`LIDENT`、`.`、`UIDENT`で、CSTでは`package`を`PACKAGE`のノードにして、モジュールのパスの`PATH`の前に置く。`.`の前後に空白を置いた`import std .Fs`はE0010にする。パッケージの後に`.`がない`import std`と`import foo (x)`は、``expected `.` and a module name after the package `std` ``のE0011にする。`.`の後が大文字の名前でない`import std.fs`と`import a.b.X`は、``expected a module name``のE0011にする。どちらのimportもモジュールを読まない
-- `extern`は宣言の修飾子で、`pub`の後に書く。後ろに続けられるのは、等式のないシグネチャ、`=`とKindの宣言のない`data` (型引数は型変数の名前だけ)、型引数なしの`effect`だけである。`effect`には、普通の`effect`と同じく`where`と操作の並びを書ける。ほかの形 (`extern type`、`extern infixl`、`extern data T = …`、`extern effect E = …`、型引数のある`effect`、`extern pub`) はE0011にする。`extern`を書けるのは標準ライブラリのモジュールだけで、ユーザーのモジュールに書くとHIRでE1033になる ([内部の機能](internal.md)の「`extern`」)
+- `extern`は宣言の修飾子で、`pub`の後に書く。後ろに続けられるのは、等式のないシグネチャ、`=`とKindの宣言のない`data` (型引数は型変数の名前だけ)、`=`のない`effect`だけである。`effect`には、普通の`effect`と同じく`where`と操作の並びを書ける。ほかの形(`extern type`、`extern infixl`、`extern data T = …`、`extern effect E = …`、`extern pub`)はE0011にする。`extern`を書けるのは標準ライブラリのモジュールだけで、ユーザーのモジュールに書くとHIRでE1033になる([内部の機能](internal.md)の「`extern`」)
 - `extern` の直後に文字列を書くと、その文字列が ABI で、C の関数か C の型の宣言 `c_decl` になる。`pub` と `abstract` の扱いは `extern` と同じである。ABI の後に書けるのは、署名と、型引数のない `data` だけである。C の型は不透明なハンドルで、型引数を持たないためである。ほかの項目 (`effect` を含む) は `extern` のトークンに E0011 を出す。`effect` は `extern effect` として読み (`where` は書かなくてよい)、ほかは `extern` のない項目として読む。`data` の名前の後の型引数は E0011 にし、名前として読んで回復する。instance の `extern` の行の後に文字列を書くと、その文字列に E0011 を出す。後ろのメソッドの名前は読み、行の残りは誤りを重ねずに読み飛ばす。HIR はそのメソッドを定義したものに数え、E1033 も E1036 も出さない
 - 属性の語`pure`、`blocking`、`symbol`はキーワードでなく`LIDENT`で、`extern` (とABI)の直後で、次のトークンが`:`でない間だけ属性として読む。そのため`extern "C" pure : Float -> Float`は`pure`という名前の署名で、`extern "C" pure pure : …`は属性`pure`の付いた`pure`の署名である。次の形はE0018にし、属性は読んで回復する。属性の指摘は、同じ文を宣言ごとに1回だけ、最初の所で出す
   - 同じ属性を2回以上書いた(`` `pure` is written twice ``)。属性ごとに2度目の位置で出す
@@ -150,10 +151,12 @@ command     ::= CMD_START (CMD_TEXT | CMD_QUOTE | ESCAPE | '\{' '..'? expr INTER
 - `pub` は `class` に付けられる。`pub instance` は E0011 にする。instance は名前を持たず、いつもプログラム全体で見えるためである ([モジュールと名前解決](modules.md) の「instance の一貫性」)。`class` と `instance` のブロックの中の `pub` も E0011 にする。メソッドはクラスと一緒に公開するためである
 - `class` の `where` のブロックには、メソッドのシグネチャと既定のメソッドの等式を並べる。`instance` の `where` のブロックには、メソッドの等式と `extern` の行だけを書ける。メソッドの型はクラスが決めるので、`instance` のブロックのシグネチャは E0011 にする (Haskell 98 と同じ)。CST には組んで回復する。`where` のない `class` と `instance` も書ける
 - instance の頭は `type_atom` として読む。頭の形 (型コンストラクタに互いに異なる型変数を適用したもの) は HIR で検査する。そのため `instance Eq a`、`instance Eq (Int, Int)`、`instance Eq (Option Int)` は、構文の誤りでなく E1039 になる
-- `deriving` は、`data` の最後の選択肢の後に置く。最後の選択肢と同じ行、選択肢のブロックの項目 (`|` と同じ列)、最後の選択肢の続きの行 (`|` より深い字下げ)、ブロックを閉じた後の続きの行 (`data` より深く `|` より浅い字下げ) のどれに書いてもよい。parser は、最後の選択肢の型を読む途中でも、ブロックの項目の始まりでも、ブロックを閉じた後でも `deriving` を受け付ける。`deriving` の後に選択肢が続いたら E0011 にする。選択肢のブロックの `deriving` は選択肢に数えないので、`=` の後のブロックに `deriving` しかなければ、`=` の後に選択肢がない誤り (E0011) にする。そのときは `deriving` がいくつあっても1件だけ報告する。`deriving` の句は1つの `data` に1つだけ書ける。2つ目からの句は E0011 にするが、クラスは読み、すべての句のクラスを導出する。使う位置に instance がない誤り (E2006) を連鎖させないためである
+- `data`の最初の選択肢の前の`|`は、選択肢をブロックに並べても同じ行に並べても省ける。構文木の節の並びは、`|`があってもなくても同じである。ブロックの2つ目からの選択肢に`|`がなければE0011にし、選択肢としては読む
+- 選択肢の`forall h k.`は、コンストラクタの前に1つだけ書ける。parserは選択肢の始まりの`forall`だけを受け付け、ほかの位置の`forall`はE0011にする。CSTは`HIDDEN_VARS`の節点で組み、typed ASTは`ast::HiddenVars`である。隠した変数が領域かはHIRで検査する ([型とKind](types.md)の「隠した領域」)
+- `deriving`は、`data`の最後の選択肢の後に置く。最後の選択肢と同じ行、選択肢のブロックの項目 (選択肢と同じ列)、最後の選択肢の続きの行 (選択肢より深い字下げ)、ブロックを閉じた後の続きの行 (`data`より深く選択肢より浅い字下げ)のどれに書いてもよい。parserは、最後の選択肢の型を読む途中でも、ブロックの項目の始まりでも、ブロックを閉じた後でも`deriving`を受け付ける。`deriving`の後に選択肢が続いたらE0011にする。選択肢のブロックの`deriving`は選択肢に数えないので、`=`の後のブロックに`deriving`しかなければ、`=`の後に選択肢がない誤り (E0011)にする。そのときは`deriving`がいくつあっても1件だけ報告する。`deriving`の句は1つの`data`に1つだけ書ける。2つ目からの句はE0011にするが、クラスは読み、すべての句のクラスを導出する。使う位置にinstanceがない誤り (E2006)を連鎖させないためである
 
   ```haskell
-  data Color = | Red | Green deriving (Eq, Show)
+  data Color = Red | Green deriving (Eq, Show)
 
   data Option a =
     | None

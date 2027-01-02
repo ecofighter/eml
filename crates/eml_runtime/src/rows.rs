@@ -260,6 +260,9 @@ macro_rules! rows {
     (@placeholder tobj) => {
         $crate::__rt::Word::UNIT
     };
+    (@placeholder region) => {
+        $crate::__rt::Word::UNIT
+    };
     (@placeholder unit) => {
         $crate::__rt::Word::UNIT.bits() as i64
     };
@@ -286,6 +289,10 @@ macro_rules! rows {
         ::eml_extern::Repr::Unit
     };
     (@repr int) => {
+        ::eml_extern::Repr::Int
+    };
+    // 数えない番地だが、エントリはポインタのまま受け渡す
+    (@repr region) => {
         ::eml_extern::Repr::Int
     };
     (@repr enum) => {

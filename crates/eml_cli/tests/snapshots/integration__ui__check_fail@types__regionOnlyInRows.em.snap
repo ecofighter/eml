@@ -1,0 +1,121 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/regionOnlyInRows.em
+---
+error[E1070]: only `Heap` entries name the regions `x` and `y`
+ --> check-fail/types/regionOnlyInRows.em:5:23
+  |
+5 | both : (Unit -> <Heap x, Heap y> Int) -> <Heap x, Heap y> Int
+  |                       ^ a `Heap` entry does not name a region
+  |                               - a `Heap` entry does not name a region
+  |
+  = help: write a row variable for these effects, such as `<e>`
+  = help: or take a value whose type names the region, such as a `Ref x a` or a `Region x`
+
+error[E1070]: only `Heap` entries name the region `h`
+ --> check-fail/types/regionOnlyInRows.em:8:33
+  |
+8 | skip : (Unit -> <e> a) -> <Heap h | e> a
+  |                                 ^ a `Heap` entry does not name a region
+  |
+  = help: drop the entry if the function touches no cell of `h`
+  = help: or take a value whose type names the region, such as a `Ref h a` or a `Region h`
+
+error[E1070]: only `Heap` entries name the region `x`
+  --> check-fail/types/regionOnlyInRows.em:11:24
+   |
+11 | quiet : (Unit -> <Heap x | e> Int) -> <e> Int
+   |                        ^ a `Heap` entry does not name a region
+   |
+   = help: write a row variable for these effects, such as `<e>`
+   = help: or take a value whose type names the region, such as a `Ref x a` or a `Region x`
+
+error[E1070]: only `Heap` entries name the region `x`
+  --> check-fail/types/regionOnlyInRows.em:14:29
+   |
+14 | runAndKeep : (Unit -> <Heap x | e> Int) -> <Heap x | e> (Unit -> <e> Int)
+   |                             ^ a `Heap` entry does not name a region
+   |
+   = help: write a row variable for these effects, such as `<e>`
+   = help: or take a value whose type names the region, such as a `Ref x a` or a `Region x`
+
+error[E1070]: only `Heap` entries name the region `y`
+  --> check-fail/types/regionOnlyInRows.em:20:44
+   |
+20 | half : Ref x Int -> (Unit -> <Heap x, Heap y> Int) -> <Heap x, Heap y> Int
+   |                                            ^ a `Heap` entry does not name a region
+   |
+   = help: write a row variable for these effects, such as `<e>`
+   = help: or take a value whose type names the region, such as a `Ref y a` or a `Region y`
+
+error[E1070]: only `Heap` entries name the region `x`
+  --> check-fail/types/regionOnlyInRows.em:23:30
+   |
+23 | runAll : List (Unit -> <Heap x> Int) -> <Heap x> Unit
+   |                              ^ a `Heap` entry does not name a region
+   |
+   = help: write a row variable for these effects, such as `<e>`
+   = help: or take a value whose type names the region, such as a `Ref x a` or a `Region x`
+
+error[E1070]: only `Heap` entries name the region `x`
+  --> check-fail/types/regionOnlyInRows.em:31:21
+   |
+31 | size : Int -> <Heap x> Int
+   |                     ^ a `Heap` entry does not name a region
+   |
+   = help: drop the entry if the function touches no cell of `x`
+   = help: or take a value whose type names the region, such as a `Ref x a` or a `Region x`
+
+error[E1070]: only `Heap` entries name the region `h`
+  --> check-fail/types/regionOnlyInRows.em:37:47
+   |
+37 | data Hidden = forall h. Hidden (Unit -> <Heap h> Int)
+   |                                               ^ a `Heap` entry does not name a region
+   |
+   = help: hide no region and give `Hidden` a row parameter for these effects, as in `data Hidden <e>`
+   = help: or add a field of type `Arena h`, which alone lets an opened `Hidden` touch the cells of the region
+
+error[E1070]: only `Heap` entries name the region `h`
+  --> check-fail/types/regionOnlyInRows.em:39:57
+   |
+39 | data HiddenRow <e> = forall h. HiddenRow (Unit -> <Heap h | e> Int)
+   |                                                         ^ a `Heap` entry does not name a region
+   |
+   = help: hide no region and let the row parameter `<e>` of `HiddenRow` stand for these effects
+   = help: or add a field of type `Arena h`, which alone lets an opened `HiddenRow` touch the cells of the region
+
+error[E1070]: only `Heap` entries name the region `x`
+  --> check-fail/types/regionOnlyInRows.em:42:32
+   |
+42 |   tagged : t -> (Unit -> <Heap x> Int) -> <Heap x> Int
+   |                                ^ a `Heap` entry does not name a region
+   |
+   = help: write a row variable for these effects, such as `<e>`
+   = help: or take a value whose type names the region, such as a `Ref x a` or a `Region x`
+
+error[E1070]: only `Heap` entries name the region `x`
+  --> check-fail/types/regionOnlyInRows.em:51:39
+   |
+51 | nested : (Unit -> <Ask (Unit -> <Heap x> Int)> Int) -> Int
+   |                                       ^ a `Heap` entry does not name a region
+   |
+   = help: write a row variable for these effects, such as `<e>`
+   = help: or take a value whose type names the region, such as a `Ref x a` or a `Region x`
+
+error[E1070]: only `Heap` entries name the region `x`
+  --> check-fail/types/regionOnlyInRows.em:55:25
+   |
+55 |   keep : (Unit -> <Heap x> Int) -> Unit
+   |                         ^ a `Heap` entry does not name a region
+   |
+   = help: make the region a parameter of the effect, as in `effect Keep x`: the entry `Keep x` then names it
+
+error[E1070]: only `Heap` entries name the regions `x` and `y`
+  --> check-fail/types/regionOnlyInRows.em:60:34
+   |
+60 |   steps : (Unit -> <Heap h, Heap x, Heap y> Int) -> Int
+   |                                  ^ a `Heap` entry does not name a region
+   |                                          - a `Heap` entry does not name a region
+   |
+   = help: make the region a parameter of the effect, as in `effect Steps h x y`: the entry `Steps h x y` then names it

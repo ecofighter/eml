@@ -471,7 +471,7 @@ mod tests {
 
     /// 失敗しない行は、確保量の上限を使い切った`Ctx`でも`Ok`を返す。表の行は、どれも変種の名前の本体で呼ぶ。表は、物体を
     /// 返して失敗しないすべての行を持つ。除くのは次の行である。`Par`はexternの命令でなく、`NetPeerAddr`と
-    /// `StreamSource`の本体はタスクの行のmoduleにある。`std.Heap`の行は、本体が`rows::region`にあるうえ、この速い
+    /// `StreamSource`の本体はタスクの行のmoduleにある。`std.Arena`の行は、本体が`rows::region`にあるうえ、この速い
     /// モードの`Ctx`では確かめられない。`HeapGet`と`HeapSwap`は、速いモードではいつも内部の誤りを返し
     /// (docs/spec/object-model.mdの「領域とchunk」)、どの行にも生きている領域が要るためである。`rows::region`の
     /// テストが、検査モードの`Ctx`で同じことを確かめる。
@@ -552,7 +552,8 @@ mod tests {
                 Extern::Par,
                 Extern::NetPeerAddr,
                 Extern::StreamSource,
-                Extern::HeapRegionNew,
+                Extern::HeapArenaNew,
+                Extern::HeapArenaAfter,
                 Extern::HeapGet,
                 Extern::HeapSwap,
             ];

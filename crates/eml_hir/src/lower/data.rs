@@ -70,6 +70,8 @@ impl ItemLowering<'_> {
                 self.module,
                 types.alloc(TypeDef {
                     name: item.name.clone(),
+                    region_params: Vec::new(),
+                    hidden: Vec::new(),
                     generics,
                     params,
                     types: Arena::new(),
@@ -144,19 +146,29 @@ impl ItemLowering<'_> {
                 // 抽象型のフィールドは外から見えないので、非公開の型が現れても裏口にならない
                 // (docs/spec/modules.md の「公開の範囲」)
                 let exposed = item.public && !def.abstract_ctors;
+                let first = def.hidden.len() as u32;
+                def.hidden.extend(constructor.hidden.iter().cloned());
                 let mut lowering = TypeLowering {
                     file: self.file,
                     types: &mut def.types,
                     generics: &mut def.generics,
                     items: self.resolver,
-                    vars: Vars::Data,
+                    vars: Vars::Data {
+                        hidden: &constructor.hidden,
+                        first,
+                    },
                     public_item: exposed.then_some(constructor.name.as_str()),
                     c_widths: None,
                     diagnostics: &mut *self.diagnostics,
                 };
                 let alt = constructor.ptr.to_node(self.root);
                 let mut field_indices = FxHashMap::default();
-                let (fields, field_names) = match alt.record_fields() {
+                // 領域を隠すコンストラクタの名前付きのフィールドは、パーサがE0011にした。位置のフィールドとして読み、
+                // 射影と更新に隠した領域を見せない
+                let record = alt
+                    .record_fields()
+                    .filter(|_| constructor.hidden.is_empty());
+                let (fields, field_names) = match record {
                     // 型のないフィールドの宣言 (構文の誤り) も `Error` の型で置き、名前と型の番号をそろえる
                     Some(record) => {
                         let mut fields = Vec::new();
@@ -218,6 +230,7 @@ impl ItemLowering<'_> {
                     constructors.alloc(Constructor {
                         name: constructor.name.clone(),
                         ty,
+                        hidden: first..first + constructor.hidden.len() as u32,
                         tag: declared.len() as u32,
                         fields,
                         fixity,

@@ -1,0 +1,10 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}--- runtime error ---\\n{error}\\n{trace}{written}\")"
+input_file: tests/ui/run-fail/heap/arenaLoopMemory.em
+---
+--- stdout ---
+before
+--- stderr ---
+--- runtime error ---
+the memory limit is exceeded in `grow@[Unit]`

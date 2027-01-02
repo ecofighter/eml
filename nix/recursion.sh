@@ -183,7 +183,6 @@ ROWS=$(
 <eml_types::check::body::BodyCheck>::broken_handle E0013
 <eml_types::check::body::BodyCheck>::call E0013
 <eml_types::check::body::BodyCheck>::check_against_error E0013
-<eml_types::check::body::BodyCheck>::check_argument E0013
 <eml_types::check::body::BodyCheck>::check_expr E0013
 <eml_types::check::body::BodyCheck>::check_index E0013
 <eml_types::check::body::BodyCheck>::check_lambda E0013
@@ -201,7 +200,6 @@ ROWS=$(
 <eml_types::check::body::BodyCheck>::op_clause E0013
 <eml_types::check::body::BodyCheck>::projection E0013
 <eml_types::check::body::BodyCheck>::record E0013
-<eml_types::check::body::BodyCheck>::region_argument E0013
 <eml_types::check::body::BodyCheck>::stmts E0013
 <eml_types::check::body::BodyCheck>::tuple_pattern E0013
 <eml_types::check::body::BodyCheck>::update E0013
@@ -307,7 +305,7 @@ eml_syntax::grammar::types::type_in E0013
 eml_syntax::grammar::types::type_in_inner E0013
 eml_types::check::has_error E0013
 eml_types::check::row_has_error E0013
-eml_types::check::visit_outside_handles E0013
+eml_types::check::visit_values E0013
 eml_types::data::collect E0013
 eml_types::data::collect_label_variance E0013
 eml_types::data::collect_variance E0013

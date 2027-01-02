@@ -217,7 +217,7 @@ app/
 
 ## 標準ライブラリ
 
-標準ライブラリは、リポジトリの2つのツリー`core/`と`std/`のモジュールで、処理系のバイナリに埋め込まれている。`core/`は`Prelude.em`だけからなり、`std/`は`Prelude.em`、`FileIn.em`、`FileOut.em`、`Fs.em`、`List.em`、`String.em`、`Env.em`、`Stdin.em`、`Stdout.em`、`Stderr.em`、`Proc.em`、`Yield.em`、`Fail.em`、`State.em`、`Iter.em`、`Float.em`、`Char.em`、`Byte.em`、`Bytes.em`、`Array.em`、`MutArray.em`、`UnboxedArray.em`、`MutUnboxedArray.em`、`Map.em`、`Set.em`、`Par.em`、`Async.em`、`Chan.em`、`Atomic.em`、`Heap.em`、`Net.em`、`Stream.em`、`Exec.em`、`Signal.em`、`Tls.em`、`Http.em`、`Gui.em`、`Test.em`からなる。各モジュールの関数は[標準ライブラリ](stdlib.md)にある。標準ライブラリのモジュールだけが`extern`を書ける ([内部の機能](internal.md)の「`extern`」)。
+標準ライブラリは、リポジトリの2つのツリー`core/`と`std/`のモジュールで、処理系のバイナリに埋め込まれている。`core/`は`Prelude.em`だけからなり、`std/`は`Prelude.em`、`FileIn.em`、`FileOut.em`、`Fs.em`、`List.em`、`String.em`、`Env.em`、`Stdin.em`、`Stdout.em`、`Stderr.em`、`Proc.em`、`Yield.em`、`Fail.em`、`State.em`、`Iter.em`、`Float.em`、`Char.em`、`Byte.em`、`Bytes.em`、`Arena.em`、`Array.em`、`MutArray.em`、`UnboxedArray.em`、`MutUnboxedArray.em`、`Map.em`、`Set.em`、`Par.em`、`Async.em`、`Chan.em`、`Atomic.em`、`Net.em`、`Stream.em`、`Exec.em`、`Signal.em`、`Tls.em`、`Http.em`、`Gui.em`、`Test.em`からなる。各モジュールの関数は[標準ライブラリ](stdlib.md)にある。標準ライブラリのモジュールだけが`extern`を書ける ([内部の機能](internal.md)の「`extern`」)。
 
 - 標準ライブラリのモジュールの正式な名前は、ツリーの名前を前に付けたものである。2つのPreludeは`core.Prelude`と`std.Prelude`で、`std/Fs.em`は`std.Fs`である。IR、instanceとexternの名前、実行系の行の名前、表示、診断のどの層でも、この名前を使う。診断に出すパスは`<core>/Prelude.em`、`<std>/Prelude.em`、`<std>/Fs.em`のように書き、手元の相対パスと区別する
 - 利用者のモジュールは、標準ライブラリのモジュールをパッケージのセグメントを付けてimportする (`import std.Fs`、`import std.Fs as F`、`import std.Fs (read_text)`)。パッケージのセグメントのない`import Fs`は、利用者の根の`Fs.em`だけを探す (上の「import」)
@@ -316,7 +316,7 @@ run n =
 - 値の名前空間には、変数、関数、エフェクトの操作、クラスのメソッド、コンストラクタを置く。エフェクトの操作とメソッドは関数と同じく import する。変数・関数・操作・メソッドは小文字、コンストラクタは大文字で始まるので、字句の上で区別できる
 - 型の名前空間には、型名、エフェクト名、クラス名を置く
 - クラスを書く位置 (制約、instance の頭のクラス、`deriving`) の名前は型の名前空間で引き、型かエフェクトに当たれば E1041 にする。型を書く位置の名前がクラスに当たれば E1043 にする
-- 型とコンストラクタは別の名前空間にあるので、同じ名前を持てる (`data Point = | Point Int Int`)
+- 型とコンストラクタは別の名前空間にあるので、同じ名前を持てる (`data Point = Point Int Int`)
 - 名前付きのレコードのフィールドの名前は、どの名前空間にも入れない。作る式とパターンのコンストラクタは、ほかのコンストラクタと同じく名前で引く (`M.Person { … }`)。射影と更新のフィールドは値の型から引き ([型と Kind](types.md) の「フィールドの解決」)、型の名前がそのモジュールで見えている必要はない。フィールドの見える範囲はコンストラクタと同じで、`pub data` のフィールドはどこからも射影と更新ができる。外のモジュールの抽象型 (`pub abstract data`) のフィールドは、射影も更新も E2021 になる (下の「公開の範囲」)
 - 同じ名前空間でのトップレベルの定義の重複はエラーとする。クラスが型、エフェクト、ほかのクラスと名前が重なれば重複エラーになる。メソッドはエフェクトの操作と同じく、関数、操作、コンストラクタ、ほかのメソッドと名前が重なれば重複エラーになる。既定のメソッドの本体と instance のメソッドの本体は名前の表に入らず、重複にも数えない。エフェクトの操作はトップレベルの値なので、操作名がトップレベルの関数名や他の操作名 (別のエフェクトの操作を含む) と重なれば重複エラーになる。別々の `data` が同じ名前のコンストラクタを持つ場合も同じである。同じ名前の操作を使い分けたいときは、別のモジュールに置いて修飾付きの名前 (`Reader.get`) で区別する
 - 重複は次の3つの規則で扱う

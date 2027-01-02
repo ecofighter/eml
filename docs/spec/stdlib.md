@@ -928,7 +928,7 @@ pub effect State s where
 ## `Iter`
 
 ```haskell
-pub abstract data Iter <e> a = | Iter (once Unit -> <e> Option (a, Iter <e> a))
+pub abstract data Iter <e> a = Iter (once Unit -> <e> Option (a, Iter <e> a))
 ```
 
 | 関数 | 型 |
@@ -1343,51 +1343,98 @@ body () =
 - rowは`IO`だけで、タスクの外でも、REPLの入力をまたいでも使え、実行時エラーで捨てたrunの`add`も残る
 - 速いコードは`add`、`load`、`store`をインラインのアトミックな命令1つにし、検査モードのコードは語を表で確かめるエントリを呼ぶ ([ネイティブの実行系](native.md)の「行の下ろし方」)。`new`の行は、エントリの呼び出しに下ろす
 
-## `std.Heap`
+## `std.Arena`
 
-`std.Heap`は、領域の中の書き換えられるセル`Ref h a`のモジュールである。`run_heap`が新しい領域で本体を走らせ、本体の中で`new`がセルを作る。セルは`run_heap`が終わると一緒に終わる。
+`std.Arena`は、領域の中の書き換えられるセル`Ref h a`のモジュールである。領域の持ち主は`Lin`の値`Arena h`で、`Arena.new ()`が作る。セルに触る計算は、持ち主を渡した`within`か`finish`の本体の中で走る。
 
 ```haskell
-import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.Arena (Ref, Heap, NewArena (..), finish, ref, get, set)
 
 bump : Ref h Int -> <Heap h, Panic> Unit
 bump r = set r (get r + 1)
 
 main : Unit -> <IO, Panic> Unit
 main () =
-  let n = run_heap (fn () ->
-    let r = new 0
+  let New a = Arena.new ()
+  println (show (finish a (fn rg ->
+    let r = ref rg 0
     bump r
     bump r
-    get r)
-  println (show n)
+    get r)))
 ```
 
 | 名前 | 型 | 実装 |
 |---|---|---|
-| `Ref h a` | `Unr`の即値の型 | extern |
-| `Heap h` | 抽象エフェクト。操作`alloc : a -> Ref h a`は外から呼べない | |
-| `run_heap` | `(Unit -> <Heap h \| e> a) -> <e> a` | eml |
-| `new` | `a -> <Heap h> Ref h a` | eml |
+| `Arena h` | 領域の持ち主。`Lin`の型 | extern |
+| `Region h` | 領域の名札。`ref`に渡す`Unr`の型 | extern |
+| `Ref h a` | 領域の中のセル。`Unr`の即値の型 | extern |
+| `Heap h` | 領域`h`のセルに触ってよいという許し。操作はない | extern |
+| `NewArena` | `data NewArena = forall h. New (Arena h)` | eml |
+| `new` | `Unit -> NewArena` | eml |
+| `within` | `Arena h -> (Region h -> <Heap h \| e> b) -> <e> (b, Arena h)` | eml |
+| `finish` | `Arena h -> (Region h -> <Heap h \| e> b) -> <e> b` | eml |
+| `close` | `Arena h -> Unit` | extern |
+| `ref` | `Region h -> a -> <Heap h> Ref h a` | extern |
 | `get` | `Ref h a -> <Heap h> a` | extern |
 | `set` | `Ref h a -> a -> <Heap h> Unit` | extern |
 | `swap` | `Ref h a -> a -> <Heap h> a` | extern |
 | `Eq (Ref h a)`の`==` | `Ref h a -> Ref h a -> Bool` | extern |
 
-- `Ref h a`は、領域`h`の1つのslotの番地を語に持つ即値である。`a`によらず`Unr`で、型引数は両方の変位である。`get`、`set`、`swap`の行は`a`を`Unr`に固定するので、`Lin`の値はセルに入らない ([内部の機能](internal.md)の「`extern`」)
-- `get r`はセルの値を返す。セルは値を持ったままである。`set r x`はセルの値を`x`に替え、古い値を手放す。`swap r x`は`x`をセルに入れ、古い値を写さずに返す。その場の更新は、仮の値`hole`で`let v = swap r hole`とし、`set r (f v)`で戻す
-- 2つの`Ref`は、同じセルを指すときに等しい。`Ref`は`Show`も`Ord`も持たない。`extern "C"`の宣言は`Ref`を受け渡せない (E2022)
-- `Heap h`は抽象エフェクトで、`std.Heap`の外からは操作をperformできない ([エフェクト](effects.md)の「抽象エフェクト」)。領域の型`Region`と、領域を作る`region_new`、セルを作る`region_alloc`は`pub`でない
-- `get`、`set`、`swap`は失敗せず、externのエフェクトを起こさない。領域を作るか触る行はどれも`Stateful`で、どのパスも消さず、並べ替えない ([LIR](lir.md)の「縮約」)
-- `run_heap body`は新しい領域を作り、`body ()`を走らせる。`new x`は、いちばん内側の`Heap`の領域に`x`を持つセルを作る。`run_heap`は適用の頭でだけ使える (E2025)。セルや、セルを使う関数は、適用の外へ出せない (E2024)。規則は[型と Kind](types.md)の「`run_heap`の適用」にある
-- 領域は`run_heap`のhandlerの`Lin`の状態である。`run_heap`が戻ったとき、`Panic`などの中断で抜けたとき、領域を持つ継続を手放したときに、同じ道で領域を手放す。`new`、`get`、`set`、`swap`は、どれも値の型に`Unr`を求める
-- セルとその値は、領域を手放すまで残る。領域を手放すと、すべてのセルを解放し、セルの値も手放す ([オブジェクトモデル](object-model.md)の「領域とchunk」)。使わなくなったセルも、`run_heap`が終わるまで記憶を持ち続ける
-- セルはどれも同じ形のslotなので、`Float`の値は`set`のたびに箱に入る
-- `Heap h`は`never`でない操作`alloc`を持つので、yieldしうるラベルである ([型とKind](types.md)の「row の具体化の記録」)。そのため、`Heap h`をrowに持つ関数は、`var`の範囲と同じく`yields`の関数になり、末尾でない呼び出しにyieldの確かめが残る ([Core IR](core-ir.md)の「`yields` の印」)
-- 領域を持つ継続をほかのworkerへ移すと、移しは領域を1回たどり、rcが1より大きいslotの値に共有の印を付ける
-- `swap r hole`と、それに続く`set r (f v)`の間で`Panic`が起きると、セルには`hole`が残る
+- `New a`のパターンは領域を開き、`h`に新しい名前を付ける ([型とKind](types.md)の「隠した領域」)。その名前を持つ型は、パターンの変数の範囲の外へ出せない (E2024)。1つの領域の名前に、持ち主はいつも1つである
+- `within a body`は、`body`に名札を渡して走らせ、本体の値と持ち主を返す。同じ領域を後でまた使える。`finish a body`は、本体が終わると領域を手放す。`close a`は、本体を走らせずに手放す
+- rowから`Heap h`を外せるのは、持ち主を受け取る`within`と`finish`だけである ([エフェクト](effects.md)の「組み込みの`Heap`」)。持ち主は`Lin`なので、手放した後には使えない。この2つで、領域のセルに触る計算は領域が生きている間だけ走る
+- `ref rg x`は、`x`を持つ新しいセルを作る。`get r`はセルの値を返し、セルは値を持ったままである。`set r x`はセルの値を`x`に替え、古い値を手放す。`swap r x`は`x`をセルに入れ、古い値を写さずに返す。その場の更新は、仮の値`hole`で`let v = swap r hole`とし、`set r (f v)`で戻す
+- `Ref h a`は、領域`h`の1つのslotの番地を語に持つ即値である。`a`によらず`Unr`で、型引数は両方の変位である。`ref`、`get`、`set`、`swap`は値の型に`Unr`を求めるので、`Lin`の値はセルに入らない ([内部の機能](internal.md)の「`extern`」)
+- 2つの`Ref`は、同じセルを指すときに等しい。`Ref`は`Show`も`Ord`も持たない。`extern "C"`の宣言は`Arena`、`Region`、`Ref`を受け渡せない (E2022)
+- どの行も失敗せず、`IO`も`Panic`も起こさない。領域を作るか触る行はどれも`Stateful`で、どのパスも消さず、並べ替えない ([LIR](lir.md)の「縮約」)
+- `arenaNew`、`arenaOpen`、`arenaAfter`は公開しない。`arenaNew`を呼ぶのは`new`だけで、その結果をすぐ`New`に入れる。`arenaAfter`は持ち主をそのまま返し、本体のアクセスを、持ち主の後の使い方より前に留める ([LIR](lir.md)の「実行の前提」)
 
-密な表は、`Array`を持つ1つのセル`Ref h (Array a)`に入れ、`swap`で取り出して書き換え、`set`で戻す。セルが配列のただ1つの参照を持つので、`Array.set`はその場で書き換える。要素ごとのセルを配列に持つ形 (`Array (Ref h a)`) は、アクセスのたびに、配列の要素とslotの2度ロードを払う ([計測の基準](../implementation/benchmarks.md)の「`Ref`のセルの費用」)。
+持ち主とそのセルを1つの値で返すときは、領域を隠す`data`に入れる。`Unit -> (Arena h, Ref h Int)`のような型の関数は、領域の名前を呼ぶ側に選ばせるので書けない (E2001)。
+
+```haskell
+data Stack = forall h. Stack (Arena h) (Ref h (List Int))
+
+empty : Unit -> Stack
+empty () =
+  let New a = Arena.new ()
+  let (top, a) = within a (fn rg -> ref rg [])
+  Stack a top
+
+items : Stack -> List Int
+items (Stack a top) = finish a (fn _ -> get top)
+```
+
+セルの表をライブラリの型にするときは、中身の型`data Tab h`と、隠す型`data NewTab = forall h. NewTab (Arena h) (Tab h)`の2つにする。使う側は`NewTab`を開き、自分の`within`の本体で`Tab h`を使う。隠した型だけを公開すると、使う側は自分の`within`を書けない。
+
+関数のシグネチャは次のように書く。
+
+- セルに触る関数は、rowに`Heap h`を書く
+- セルを作る関数は、`Region h`を取る
+- 関数を受け取る関数は、`<e>`のrow変数を書く。`(Unit -> <Heap x> Int) -> <Heap x> Int`のように、`Heap`の項目だけが領域を名指す型は書けない (E1070。[型とKind](types.md)の「領域の型引数」)
+
+使い方には次の制限がある。
+
+- セルは、`close`、`finish`か、持ち主の暗黙の後始末のときに、領域ごとにまとめて解放する ([オブジェクトモデル](object-model.md)の「領域とchunk」)。使わなくなったセルも、最後に入れた値を持ち続ける。長く生きる領域では、リンクを`None`にして切るか、空いたセルを使い回す
+- 本体が`Panic`などの中断で`within`か`finish`を抜けると、持ち主はその場で手放され、後では使えない (E3002。[線形性](linearity.md)の「暗黙の後始末」)。失敗の後も領域を使うなら、`within`の本体の中で捕まえる
+- 1つの領域を、`par`の2つの子が同時に読むことはできない。子のrowに`Heap h`は書けないためである (E2002)。先に`get`して値を渡す。領域を子に移すことはできる
+- `multi`の操作を、領域の本体をまたいで起こすことはできない。継続が`Lin`の持ち主を捕まえるためである (E3006)。操作を本体の中で扱う。継続を2度再開すると、どちらも同じセルを見る
+- `swap r hole`と、それに続く`set r (f v)`の間で`Panic`が起きると、セルには`hole`が残る
+- セルはどれも同じ形のslotなので、`Float`の値は`set`のたびに箱に入る
+- 領域を持つ継続をほかのworkerへ移すと、移しは領域を1回たどり、rcが1より大きいslotの値に共有の印を付ける
+
+```haskell
+guarded : Unit -> <Panic> (Bool, Int)
+guarded () =
+  let New a = Arena.new ()
+  let ((r, failed), a) = within a (fn rg ->
+    let r = ref rg 1
+    (r, match try_panic (fn () -> check r) with | Ok _ -> False | Err _ -> True))
+  (failed, finish a (fn _ -> get r))
+```
+
+`check r`が失敗しても、`try_panic`が本体の中で捕まえるので、`finish`は同じ領域を使える。
+
+密な表は、`Array`を持つ1つのセル`Ref h (Array a)`に入れ、`swap`で取り出して書き換え、`set`で戻す。セルが配列のただ1つの参照を持つので、`Array.set`はその場で書き換える。要素ごとのセルを配列に持つ形 (`Array (Ref h a)`) は、アクセスのたびに、配列の要素とslotの2度のロードを払う ([計測の基準](../implementation/benchmarks.md)の「`Ref`のセルの費用」)。
 
 ## `std.Net`
 
@@ -1884,7 +1931,7 @@ test result: FAILED. 1 passed; 1 failed
   - 実際の全文を書くのは、インラインの`"""`の期待値にそのまま貼れるようにするためである。想定するのは、テストのファイルに直接書ける大きさの出力である
   - `"""`の値は最後の改行を持たない ([字句](lexical.md)の「複数行の文字列」)。改行で終わる期待値は、閉じる`"""`の前に空の行を書く
 - 本体のrowは`<Check, IO, Panic>`に固定し、閉じる。閉じた本体と開いた本体を1つの列に並べられるようにするためである。rowがこれより小さい本体は、そのまま渡せる。ラムダ、`<Check, Panic>`のような閉じたrowのトップレベルの関数、`<Check | e>`の開いたrowの関数がこれに当たる。このrowから次のことが決まる
-  - 本体は、自分で`run_heap`を呼び、その中で確かめてよい (上の「`std.Heap`」)
+  - 本体は、自分で領域を作り、`finish`の本体の中で確かめてよい (上の「`std.Arena`」)
   - rowに`Async`がないので、本体は`std.Async`を使えない
   - `par`の子のrowは`<Panic>`なので、子は`Check`を起こせない (上の「`std.Par`」)
   - 本体が`exit`を呼ぶと、要約の行を書かずにプログラムが終わる

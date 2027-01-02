@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaParShare.em
+---
+error[E2002]: `get` performs `Heap h`, which this lambda does not allow
+  --> check-fail/types/arenaParShare.em:10:32
+   |
+10 |     let (x, y) = par (fn () -> get p) (fn () -> get p)
+   |                  --- argument 1 of `par` does not allow it
+   |                                ^^^^^ this call performs `Heap h`
+
+error[E2002]: `get` performs `Heap h`, which this lambda does not allow
+  --> check-fail/types/arenaParShare.em:10:49
+   |
+10 |     let (x, y) = par (fn () -> get p) (fn () -> get p)
+   |                  --- argument 2 of `par` does not allow it
+   |                                                 ^^^^^ this call performs `Heap h`

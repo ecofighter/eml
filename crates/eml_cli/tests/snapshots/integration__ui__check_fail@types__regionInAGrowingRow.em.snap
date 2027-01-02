@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/regionInAGrowingRow.em
+---
+error[E2005]: the row grows without end: every call adds `Ask`
+  --> check-fail/types/regionInAGrowingRow.em:22:17
+   |
+22 |   let loop () = pre (fn () -> loop ())
+   |                 ^^^^^^^^^^^^^^^^^^^^^^ this call adds `Ask`
+
+error[E2001]: `later2` performs `Put (Unit -> <Ask Int, Ask Int, Ask Int, Ask Int, Heap h | _> List (Int -> <Ask Int> Int))`, but the row allows `Put (Unit -> <Ask Int, Ask Int, Ask Int, Ask Int, Heap h | _> List (Int -> Int))`
+  --> check-fail/types/regionInAGrowingRow.em:32:48
+   |
+32 |   handle later (fn () -> put (wrapA r loop)) + later2 (fn () -> put (wrapB r other)) with
+   |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Put (Unit -> <Ask Int, Ask Int, Ask Int, Ask Int, Heap h | _> List (Int -> <Ask Int> Int))`
+   |
+   = note: the type arguments of an effect must match those in the row

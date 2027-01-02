@@ -1,0 +1,14 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/arenaClosed.em
+---
+error[E3002]: `a` must be used exactly once, but it is used more than once
+ --> check-fail/linearity/arenaClosed.em:9:23
+  |
+8 |   close a
+  |         - first used here
+9 |   let (x, a) = within a (fn _ -> get p)
+  |                       ^ used again here
+  |
+  = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once

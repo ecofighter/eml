@@ -53,7 +53,7 @@ pub abstract effect Async where
   reschedule     : Unit -> Wake                  -- 実行待ちに戻る (`yield_now` と操作の予算)
   await_signal   : Int -> Wake                   -- シグナルが来るまで待つ (`Signal.wait`)
 
-pub data Wake = | Woke | Cancelled
+pub data Wake = Woke | Cancelled
 ```
 
 - 9つの生の操作はすべて実装してある ([標準ライブラリ](../spec/stdlib.md) の「`std.Async`」)
@@ -72,7 +72,7 @@ pub data Wake = | Woke | Cancelled
 - 複数のworkerでは、タスクのセルは持ち主のworkerを持つ。取り消しのビット、スコープの旗、スコープの属するタスクと入れ子のスコープの一覧は、どれもrunの登録表のlockの下で読み書きする。印を付ける手順は1つのworkerのときと同じで、届け方だけが持ち主で分かれる ([タスク](../spec/tasks.md) の「取り消しの届け方」、[マルチコア対応の設計](multicore.md) の「`Async`のタスク」)
 - `cancel` とスコープの取り消しは、取り消しをタスクのセルの持ち主の worker へ届ける。印を付けた worker が持ち主なら run の mail に積み、ほかの worker なら持ち主の受け箱に知らせを送る。`Task a` の `drop` は run の mail に項を積み、それを処理した worker が同じ形で届ける。`Task a` はほかの `Lin` の値と同じく `Chan` で送れる
 - ネイティブのコードで`main`の根のスコープの終わりをどう待つかは、[ネイティブ化の設計](native.md)の「並列の実行」にある。エントリが根の結果を受け取る約束は[タスク](../spec/tasks.md)の「待ちの2種類」にある
-- ハンドルにスコープの型引数は付けない。付けると、`run_heap`の適用 ([型とKind](../spec/types.md)の「`run_heap`の適用」) のような、型検査の特別な規則が要るためである。スコープの外へ出た`Task a`は、取り消されたものでもありうる
+- ハンドルにスコープの型引数は付けない。付けると、領域と同じ、名前を隠して開く規則 ([型とKind](../spec/types.md)の「隠した領域」) がスコープにも要るためである。スコープの外へ出た`Task a`は、取り消されたものでもありうる
 
 ## 失敗と `exit`
 
@@ -180,9 +180,9 @@ pub try_send : a -> Chan a -> <IO> TrySendResult a      -- 待たない
 pub try_recv : Chan a -> <IO> TryRecvResult a           -- 待たない
 pub close    : Chan a -> <IO> Unit                      -- 何度呼んでもよい。待つ側をすべて起こす
 pub merge    : List (Chan a) -> <IO, Async> Chan a          -- 元ごとに転送のタスクを1つと、終わりを集めるタスクを1つ、いちばん内側のスコープに作る
-pub data SendResult a    = | Sent | Rejected a          -- Rejected: 閉じていた。値が戻る
-pub data TrySendResult a = | Accepted | Full a | Refused a
-pub data TryRecvResult a = | Got a | Empty | Drained
+pub data SendResult a    = Sent | Rejected a          -- Rejected: 閉じていた。値が戻る
+pub data TrySendResult a = Accepted | Full a | Refused a
+pub data TryRecvResult a = Got a | Empty | Drained
 ```
 
 - コンストラクタの名前はモジュールの中で別々にする (同じモジュールの `data` の間で名前を使い回すと E1003 になる)

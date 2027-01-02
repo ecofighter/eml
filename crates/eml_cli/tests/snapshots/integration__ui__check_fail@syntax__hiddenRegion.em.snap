@@ -1,0 +1,28 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/syntax/hiddenRegion.em
+---
+error[E0011]: a constructor that hides a region cannot have named fields
+ --> check-fail/syntax/hiddenRegion.em:4:32
+  |
+4 | data Named = | forall h. Named { cell : Ref h Int, size : Int }
+  |                                ^ write the types of the fields without names
+
+error[E0011]: expected `.` after the hidden regions
+ --> check-fail/syntax/hiddenRegion.em:6:25
+  |
+6 | data NoDot = | forall h NoDot (Ref h Int)
+  |                         ^^^^^ found `NoDot`
+
+error[E0011]: expected a lowercase name
+ --> check-fail/syntax/hiddenRegion.em:8:23
+  |
+8 | data NoName = | forall. NoName Int
+  |                       ^ found `.`
+
+error[E2014]: no field `size` on type `Named`
+  --> check-fail/syntax/hiddenRegion.em:11:12
+   |
+11 | read n = n.size
+   |            ^^^^ unknown field

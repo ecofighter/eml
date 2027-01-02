@@ -1,0 +1,21 @@
+# 隠した領域は入力の中で開き、開いた領域の値は入力の結果にも`let`にもならない (docs/spec/types.mdの「隠した領域」)
+> import std.Arena (Ref, Region)
+> data Tok h = | Tok Int (Option (Ref h Int))
+> data Two = | forall h. Two (Tok h) (Tok h)
+> data Owner h : Lin = | Owner Int (Option (Region h))
+> data Made = | forall h. Made (Owner h)
+> data Bad = | forall a. Bad (Option a)
+> data Good = | forall h. Good (Tok h)
+> let b = Two (Tok 1 None) (Tok 2 None)
+> :type b
+> :type Two
+> :type fn (Two s t) -> s
+> let Two s t = b
+> let s = match b with | Two s _ -> s
+> match b with | Two (Tok n _) _ -> n
+> match b with | Two s _ -> s
+> let o = Made (Owner 1 None)
+> match Made (Owner 1 None) with | Made (Owner n _) -> n
+> let k = match b with | Two (Tok n _) _ -> n + 1
+> k
+> let w : Tok Int = Tok 1 None

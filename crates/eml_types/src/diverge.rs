@@ -57,7 +57,7 @@ fn occurrences(signature: &Signature, ty: TypeRefId, var: TypeVarId) -> usize {
         RowRef::Omitted | RowRef::Error => 0,
     };
     match &types[ty].kind {
-        TypeRefKind::Error => 0,
+        TypeRefKind::Error | TypeRefKind::Hidden(_) => 0,
         TypeRefKind::Var(other) => usize::from(*other == var),
         TypeRefKind::Con(_, args, rows) => {
             args.iter()

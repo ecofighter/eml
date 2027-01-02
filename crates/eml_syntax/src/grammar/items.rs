@@ -512,20 +512,19 @@ fn c_drop(p: &mut Parser, abi: bool) {
     m.complete(p, C_DROP);
 }
 
-/// `extern effect`は名前の後に`where`と操作を書ける。型引数と`=`は書けない (docs/spec/internal.mdの
-/// 「`extern`」)。誤って書いた型引数も名前として読む。
+/// `extern effect`は名前と型引数の後に`where`と操作を書ける。`=`は書けない (docs/spec/internal.mdの「`extern`」)。
 fn extern_effect(p: &mut Parser, m: Marker) {
     p.bump(EFFECT_KW);
     expect_name(p, UIDENT);
-    if p.at(LIDENT) || p.at(EQ) || p.at(PIPE) {
+    while p.at(LIDENT) {
+        name(p);
+    }
+    if p.at(EQ) || p.at(PIPE) {
         p.error(
             codes::SYNTAX_ERROR,
-            "`extern effect` cannot have parameters or `=`".to_string(),
-            "an extern effect is the name and its operations",
+            "`extern effect` cannot have `=`".to_string(),
+            "an extern effect is the name, its type parameters and its operations",
         );
-        while p.at(LIDENT) {
-            name(p);
-        }
         skip_to_sep(p, false);
     } else if p.eat(WHERE_KW) {
         if p.at(LAYOUT_OPEN) {
@@ -555,7 +554,7 @@ fn alts(p: &mut Parser, clauses: &mut usize) {
         // `deriving` は、ブロックの最後の項目にも、最後の選択肢の続きの行にも書ける (docs/spec/grammar.md の「文法上の補足」)
         let mut derived = false;
         let mut constructors = false;
-        block_of(p, "a constructor starting with `|`", |p| {
+        block_of(p, "a constructor", |p| {
             if p.at(DERIVING_KW) {
                 // `deriving` は選択肢に数えない。選択肢がないことは、後ろに `deriving` や選択肢が続いても1件だけ
                 // 報告し、句の数の誤りを重ねない
@@ -563,7 +562,7 @@ fn alts(p: &mut Parser, clauses: &mut usize) {
                     data_deriving(p, clauses);
                 } else {
                     if *clauses == 0 {
-                        expected(p, "a constructor starting with `|`");
+                        expected(p, "a constructor");
                     }
                     *clauses += 1;
                     deriving(p);
@@ -578,7 +577,7 @@ fn alts(p: &mut Parser, clauses: &mut usize) {
                     "move `deriving` after the last constructor",
                 );
             }
-            if !alt(p) {
+            if !alt(p, !constructors) {
                 return false;
             }
             constructors = true;
@@ -591,31 +590,49 @@ fn alts(p: &mut Parser, clauses: &mut usize) {
         return;
     }
     let mut first = true;
-    // 最初の選択肢だけは、`|` を書き忘れた形 (`= A | B`) も受けて診断する。
-    while p.at(PIPE) || (first && p.at(UIDENT)) {
-        alt(p);
+    while p.at(PIPE) || (first && at_constructor(p)) {
+        alt(p, first);
         first = false;
     }
     if first {
-        expected(p, "a constructor starting with `|`");
+        expected(p, "a constructor");
     }
 }
 
-fn alt(p: &mut Parser) -> bool {
-    if !p.at(PIPE) && !types::at_type_atom_start(p) {
+/// `|`を省いた選択肢の始まりか。大文字の名前のほかは、中置のコンストラクタが続くときだけ型として読む。`data T = red`の
+/// `red`を型として読むと、誤りが名前でなくその後を指すためである。
+fn at_constructor(p: &Parser) -> bool {
+    p.at(UIDENT) || p.at(FORALL_KW) || (types::at_type_atom_start(p) && has_conop_ahead(p))
+}
+
+/// `first`は、`|`を省ける最初の選択肢か (docs/spec/grammar.mdの「文法」の`alts`)。
+fn alt(p: &mut Parser, first: bool) -> bool {
+    if !p.at(PIPE) && !at_constructor(p) {
         return false;
     }
     let m = p.start();
-    if !p.eat(PIPE) {
+    if !p.eat(PIPE) && !first {
         p.error(
             codes::SYNTAX_ERROR,
             "expected `|` before the constructor",
-            "each constructor starts with `|`",
+            "each constructor after the first starts with `|`",
         );
+    }
+    let hides = p.at(FORALL_KW);
+    if hides {
+        hidden_vars(p);
     }
     if p.at(UIDENT) && !has_conop_ahead(p) {
         name(p);
         if p.at(L_BRACE) {
+            // フィールドの読み書きは値を開かないので、隠した領域の型を外へ出す道になる
+            if hides {
+                p.error(
+                    codes::SYNTAX_ERROR,
+                    "a constructor that hides a region cannot have named fields",
+                    "write the types of the fields without names",
+                );
+            }
             record_fields(p);
         } else {
             while types::at_type_atom_start(p) {
@@ -637,6 +654,20 @@ fn alt(p: &mut Parser) -> bool {
     }
     m.complete(p, ALT);
     true
+}
+
+/// `'forall' LIDENT+ '.'`。後の型が隠した領域を指す (docs/spec/types.mdの「隠した領域」)。
+fn hidden_vars(p: &mut Parser) {
+    let m = p.start();
+    p.bump(FORALL_KW);
+    expect_name(p, LIDENT);
+    while p.at(LIDENT) {
+        name(p);
+    }
+    if !p.eat(DOT) {
+        expected(p, "`.` after the hidden regions");
+    }
+    m.complete(p, HIDDEN_VARS);
 }
 
 /// `'{' list(ftype) '}'`。フィールドの後に型の atom は続けない

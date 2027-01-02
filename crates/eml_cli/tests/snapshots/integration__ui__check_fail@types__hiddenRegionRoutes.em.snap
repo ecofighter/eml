@@ -1,0 +1,84 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/hiddenRegionRoutes.em
+---
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionRoutes.em:11:13
+   |
+10 |     let Kept _ c = x
+   |         -------- the region `h1` is opened here
+11 |     let n = get c
+   |             ^^^^^ here an effect row from outside the scope of this pattern gets the effect `Heap h1`, which mentions `h1`
+   |
+   = note: `Kept` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionRoutes.em:19:14
+   |
+18 |     let Kept _ c = k
+   |         -------- the region `h1` is opened here
+19 |     fn () -> get c
+   |              ^^^^^ here an effect row in the value of the scope gets the effect `Heap h1`, which mentions `h1`
+   |
+   = note: `Kept` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionRoutes.em:26:5
+   |
+25 |     let Kept _ c = k
+   |         -------- the region `h1` is opened here
+26 |     State.put (Some c)
+   |     ^^^^^^^^^^^^^^^^^^ here an effect row from outside the scope of this pattern gets the effect `State (Option (Ref h1 Int))`, which mentions `h1`
+   |
+   = note: `Kept` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionRoutes.em:34:30
+   |
+31 |   let cell = ref g None
+   |       ---- `cell` is bound outside the scope of this pattern
+32 |   let go () =
+33 |     let Kept _ c = k
+   |         -------- the region `h1` is opened here
+34 |     set cell (Some (fn () -> get c))
+   |                              ^^^^^ here an effect row in the type of `cell` gets the effect `Heap h1`, which mentions `h1`
+   |
+   = note: `Kept` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h2` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionRoutes.em:42:5
+   |
+41 |     let Kept _ c = k
+   |         -------- the region `h2` is opened here
+42 |     c)
+   |     ^ here the value of the scope becomes `Ref h2 Int`, which mentions `h2`
+   |
+   = note: `Kept` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h2` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h2` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionRoutes.em:49:11
+   |
+47 |   let Kept r c = k
+   |       -------- the region `h2` is opened here
+48 |   let d = ref g c
+49 |   let e = ref r d
+   |           ^^^^^^^ here an effect row from outside the scope of this pattern gets the effect `Heap h2`, which mentions `h2`
+   |
+   = note: `Kept` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h2` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h2` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionRoutes.em:56:20
+   |
+56 |     | Kept _ d -> [d]
+   |       -------- the region `h2` is opened here
+   |                    ^ here the value of the scope comes to mention `h2`
+   |
+   = note: `Kept` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h2` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region

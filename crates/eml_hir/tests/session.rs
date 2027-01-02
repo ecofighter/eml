@@ -622,7 +622,7 @@ fn a_let_input_binds_one_name() {
     let lowered = lower(&[(1, "let (a, b) = (1, 2)")], &[]);
     insta::assert_snapshot!(lowered.report, @"
     E0011 <input 1> 1:5 a `let` input binds one name
-      <input 1> 1:5 write `let name = …` and take the value apart in a later input
+      <input 1> 1:5 write `let name = …` and take the value apart in a later input, or use it at once with `let … = … in …`
     ");
 }
 

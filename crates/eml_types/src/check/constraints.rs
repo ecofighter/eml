@@ -304,7 +304,7 @@ pub(super) fn show_constraint(
     }
 }
 
-fn index(var: TypeVarId) -> usize {
+pub(super) fn index(var: TypeVarId) -> usize {
     u32::from(var.into_raw()) as usize
 }
 
@@ -356,7 +356,10 @@ pub(super) fn solve(
                 let Some(instance) = program.instance(class, *id) else {
                     return Err(no_instance((class, ty)));
                 };
-                resolved.extend(args.iter().copied());
+                // 領域は値を持たないので、`Unr`を求めない (docs/spec/types.mdの「領域の型引数」)
+                let regions = &program[*id].region_params;
+                let types = args.iter().zip(regions).filter(|(_, region)| !**region);
+                resolved.extend(types.map(|(&arg, _)| arg));
                 for constraint in &program[instance].context {
                     push(constraint.class, args[index(constraint.var)]);
                 }

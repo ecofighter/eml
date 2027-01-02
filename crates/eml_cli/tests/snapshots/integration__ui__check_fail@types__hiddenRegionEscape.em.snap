@@ -1,0 +1,101 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/hiddenRegionEscape.em
+---
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionEscape.em:46:5
+   |
+45 |     let Two s _ = two
+   |         ------- the region `h1` is opened here
+46 |     s
+   |     ^ here the value of the scope becomes `Tok h1`, which mentions `h1`
+   |
+   = note: `Two` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionEscape.em:52:18
+   |
+52 |     | Two s _ -> s
+   |       ------- the region `h1` is opened here
+   |                  ^ here the value of the scope becomes `Tok h1`, which mentions `h1`
+   |
+   = note: `Two` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionEscape.em:59:25
+   |
+59 |     | Some (Two s _) -> Some s
+   |             ------- the region `h1` is opened here
+   |                         ^^^^^^ here the value of the scope comes to mention `h1`
+   |
+   = note: `Two` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionEscape.em:66:27
+   |
+66 |   let f = fn (Two s _) -> s
+   |               ------- the region `h1` is opened here
+   |                           ^ here the value of the scope becomes `Tok h1`, which mentions `h1`
+   |
+   = note: `Two` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionEscape.em:71:21
+   |
+71 |   let f (Two s _) = s
+   |          ------- the region `h1` is opened here
+   |                     ^ here the value of the scope becomes `Tok h1`, which mentions `h1`
+   |
+   = note: `Two` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionEscape.em:78:27
+   |
+78 |     | return (Two s _) -> s
+   |               ------- the region `h1` is opened here
+   |                           ^ here the value of the scope becomes `Tok h1`, which mentions `h1`
+   |
+   = note: `Two` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionEscape.em:84:31
+   |
+84 |     | ctl give (Two s _) k -> Some s
+   |                 ------- the region `h1` is opened here
+   |                               ^^^^^^ here the value of the scope comes to mention `h1`
+   |
+   = note: `Two` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionEscape.em:94:11
+   |
+92 |   var last = None
+   |   --------------- `last` is bound outside the scope of this pattern
+93 |   let Two s _ = two
+   |       ------- the region `h1` is opened here
+94 |   last <- Some s
+   |           ^^^^^^ here the type of `last` comes to mention `h1`
+   |
+   = note: `Two` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+   --> check-fail/types/hiddenRegionEscape.em:104:5
+    |
+102 |   let f = fn x -> 0
+    |       - `f` is bound outside the scope of this pattern
+103 |   let Two s _ = two
+    |       ------- the region `h1` is opened here
+104 |   f s
+    |     ^ here the type of `f` comes to mention `h1`
+    |
+    = note: `Two` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+    = help: return it together with its `Arena`, in a `data` that hides the region

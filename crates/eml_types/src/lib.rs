@@ -77,8 +77,8 @@ pub mod codes {
     pub const FFI_UNSUPPORTED_TYPE: ErrorCode = ErrorCode(2022);
     pub const FFI_EFFECTS: ErrorCode = ErrorCode(2023);
     pub const REGION_ESCAPES: ErrorCode = ErrorCode(2024);
-    pub const RUN_HEAP_UNAPPLIED: ErrorCode = ErrorCode(2025);
     pub const OPERATION_VAR_ESCAPES: ErrorCode = ErrorCode(2026);
+    pub const UNDECIDED_REGION: ErrorCode = ErrorCode(2027);
     pub const NON_EXHAUSTIVE_MATCH: ErrorCode = ErrorCode(4001);
     pub const NON_EXHAUSTIVE_EQUATION: ErrorCode = ErrorCode(4002);
     pub const REFUTABLE_PATTERN: ErrorCode = ErrorCode(4003);
@@ -110,6 +110,9 @@ pub struct TypedProgram {
     /// 検査を通った `extern "C"` の関数の形。translate はこれだけを読んで C の行を作る
     /// (docs/spec/unsafe.mdの「型の対応」)。
     pub c_shapes: FxHashMap<FunctionId, CShape>,
+    /// どの本体も、解いた後の確かめを通ったか。偽なのは、誤りの診断のあるプログラムだけである。診断は前の段のものも
+    /// あるので、`eml_cli::Session`が確かめる (docs/spec/types.mdの「エラーの扱い」)。
+    pub verified: bool,
 }
 
 /// REPL の入力の関数の検査の結果
@@ -150,6 +153,24 @@ pub struct DeclType {
 }
 
 impl TypedProgram {
+    /// 宣言か本体の型に誤りの型が残っているか。誤りの型を作る所は必ず診断を出す (docs/spec/types.mdの「エラーの扱い」)
+    /// ので、真なら誤りの診断がある。`:type`の問い合わせの宣言は、決まらない型変数を誤りの型で持つ (`closed_shape`)。ほ
+    /// かの宣言から参照しないので、数えない。
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "whether any type is an error does not depend on the order"
+    )]
+    pub fn has_error_types(&self) -> bool {
+        let error = |ty: &TypeId| self.types.contains_error(*ty);
+        self.query.is_none() && self.decls.values().any(|decl| error(&decl.ty))
+            || self.bodies.values().any(|body| {
+                body.exprs.values().any(error)
+                    || body.locals.values().any(error)
+                    || body.pats.values().any(error)
+                    || (body.instantiations.values()).any(|found| found.args.iter().any(error))
+            })
+    }
+
     /// 宣言の `Var(i)` の、型引数 `args` (`Shape::rigids` の順) の instance での値。`i < lin_vars` は宣言自身の変数、
     /// それ以降は `joins` の結びである。値は `Unr`、`Lin`、`Poly` のどれかになる
     /// (docs/spec/types.md の「instance での評価」)。`args` は閉じた型でなければならない (`TypeStore::linearity` を読むので、
@@ -157,10 +178,14 @@ impl TypedProgram {
     pub fn kind_values(&self, decl: ValueItem, args: &[TypeId], store: &TypeStore) -> Vec<Lin> {
         let declared = &self.decls[&decl];
         let shape = &declared.shape;
-        debug_assert_eq!(args.len(), shape.rigids.len(), "type arguments of {decl:?}");
+        debug_assert_eq!(
+            args.len(),
+            shape.params().len(),
+            "type arguments of {decl:?}"
+        );
         // 矢印の値は呼び出し側が決めるので、型引数から決まらない変数の `base` は `Poly` である
         let mut base = vec![Lin::Poly; shape.lin_vars];
-        for ((_, mu), &arg) in shape.rigids.iter().zip(args) {
+        for ((_, mu), &arg) in shape.params().iter().zip(args) {
             base[mu.index()] = store.linearity(arg);
         }
         let mut values = eval::values(shape.lin_vars, |var| base[var], &declared.facts);
@@ -198,9 +223,9 @@ impl TypedProgram {
     }
 
     fn rigid_names(&self, decl: ValueItem, args: &[TypeId]) -> Vec<(String, TypeId)> {
-        let rigids = &self.decls[&decl].shape.rigids;
-        debug_assert_eq!(args.len(), rigids.len(), "type arguments of {decl:?}");
-        rigids
+        let params = self.decls[&decl].shape.params();
+        debug_assert_eq!(args.len(), params.len(), "type arguments of {decl:?}");
+        params
             .iter()
             .map(|(name, _)| name.clone())
             .zip(args.iter().copied())
@@ -226,7 +251,7 @@ impl TypedProgram {
     pub fn needs_substitution(&self, decl: ValueItem) -> bool {
         let declared = &self.decls[&decl];
         let shape = &declared.shape;
-        if !shape.rigids.is_empty() {
+        if !shape.params().is_empty() {
             return true;
         }
         let facts = &declared.facts;

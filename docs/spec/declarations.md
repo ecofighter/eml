@@ -45,7 +45,7 @@ data Option a =
   | None
   | Some a
 
-data Color = | Red | Green | Blue
+data Color = Red | Green | Blue
 
 -- `core.Prelude`の宣言。コンストラクタ`::`は`core.Prelude`だけが宣言できる
 pub infixr 5 ::
@@ -61,7 +61,9 @@ data Shape =
   | Empty
 ```
 
-- `data` は名前的な直和型である。各選択肢は `|` で始める。選択肢は字下げしたブロックにも、同じ行にも並べられる
+- `data`は名前的な直和型である。選択肢は`|`で始め、字下げしたブロックにも、同じ行にも並べられる。最初の選択肢の前の`|`だけは省ける
+- 標準の書き方では、1行に収まる`data`は最初の`|`を省き、選択肢を複数の行に並べる`data`は最初の選択肢にも`|`を置く
+- `data Id = Int`は、コンストラクタ`Int`を1つ持つ新しい型`Id`を宣言する。型`Int`の別名にはならないので、`Id`の値を`Int`として使うとE2001になる。食い違う2つの型が`Id`と`Int`そのものなら、別名でないことをnoteで知らせる。`List Id`と`List Int`のように型の中だけが食い違うとき、もう片方がタプルか`Unit`のとき (`data P = Unit`)、`data Row = Row Int`のようにコンストラクタが`data`と同じ名前のときは、noteを付けない
 - 中置のコンストラクタは、`:` で始まる演算子で宣言できる。両側には型の適用を書ける (`| List a :+ L a`)
 - コンストラクタ`::`は、`core.Prelude`の`List`だけの名前である (Haskellの`:`と同じ)。`core.Prelude`以外のモジュールでコンストラクタ`::`を宣言すると、宣言ごとにE1044にする。そのコンストラクタは宣言したものとして置き、そのモジュールの`::`の使用には誤りを重ねない。予約により、誤りのないプログラムでは、`x :: xs`は式でもパターンでも、どのモジュールでも`core.Prelude`の`::`を指す。`::`を宣言するモジュールが`core.Prelude`だけになるためである。名前の引き方は変えない
   - 予約する理由は2つある。1つ目に、自分の`::`を定義したモジュールでは、Preludeのリストを頭と残りに分解する書き方がなくなる。修飾した演算子の構文 (`Prelude.::`) はないためである。2つ目に、2つのモジュールが`::`を定義すると、表示の表が両方を`core.Prelude.::`と`Main.::`に修飾し、診断と網羅性の例に書けない形が出る
@@ -69,11 +71,12 @@ data Shape =
 - 型とコンストラクタは別の名前空間にあるので、同じ名前を付けられる ([モジュールと名前解決](modules.md))
 - 選択肢のコンストラクタには、名前付きのフィールドを `{ name : T, … }` の形で書ける。フィールドの後に型の atom は続けない。どの選択肢にも書け、位置のコンストラクタや中置のコンストラクタと同じ `data` に混ぜてよい。`{}` (フィールドが0個) も書ける。同じコンストラクタの中で同じフィールドの名前を2回書くと E1045 にする。作る式、射影、更新、パターンは [直積型とレコード](records.md) にある
 - `data` の型引数は、型の型引数 (`a`) と row の型引数 (`<e>`) を宣言の順に混ぜて書ける。row の型引数を持つ型は、使うときも row の位置に `<…>` を書く。省略はできない ([型と Kind](types.md) の「row の型引数」)
+- コンストラクタの前に`forall h.`と書くと、`h`はそのコンストラクタが隠す領域になる (`data NewArena = forall h. New (Arena h)`)。隠せるのは領域だけで、名前付きのフィールドを持つコンストラクタには書けない ([型とKind](types.md)の「隠した領域」)
 - 型引数の後、`=` の前に `: Lin` と書くと、その型の Kind を `Lin` に宣言する。`: Unr` は E0004、ほかの名前は E1049 である ([型と Kind](types.md) の「`Lin` の宣言」)
 - `extern data` に書けるのは型変数の型引数だけで、row の型引数も Kind の宣言も書けない。extern の型の Kind は処理系の表が決める
 - `type` は型の別名の構文として予約する。型の別名は実装しておらず、`type` の宣言は HIR が E0004 にする ([ロードマップ](../future/roadmap.md) の「言語機能と構文」)
 - `extern` でない `data` に `=` がないものは、値を作れない型になるので E1025 とする。どのモジュールでも同じである
-- `Int`、`String`、`Unit`は`core.Prelude`の、`FileIn`は標準ライブラリのモジュール`FileIn`の`extern data`で、`Bool`は`core.Prelude`の`data Bool = | False | True`である ([内部の機能](internal.md)の「`extern`」)。`List`、`Option`、`Result`、`Either`も`core.Prelude`の`data`である (下の「Prelude のクラス」)。コマンドリテラルの値の`Cmd`と、その欄の型`StderrMode`は`std.Prelude`の`data`である ([式](expressions.md)の「コマンドリテラル」)
+- `Int`、`String`、`Unit`は`core.Prelude`の、`FileIn`は標準ライブラリのモジュール`FileIn`の`extern data`で、`Bool`は`core.Prelude`の`data Bool = False | True`である ([内部の機能](internal.md)の「`extern`」)。`List`、`Option`、`Result`、`Either`も`core.Prelude`の`data`である (下の「Prelude のクラス」)。コマンドリテラルの値の`Cmd`と、その欄の型`StderrMode`は`std.Prelude`の`data`である ([式](expressions.md)の「コマンドリテラル」)
 
 ## `effect`
 
@@ -170,7 +173,7 @@ pub class Describe a where
   loud : a -> String
   loud x = describe x ++ "!"
 
-data Box a = | Box a
+data Box a = Box a
 
 instance Describe a => Describe (Box a) where
   describe (Box x) = "box of " ++ describe x
@@ -229,7 +232,7 @@ HIR への変換で、クラスと instance の宣言を次のように検査す
 - 同じ (クラス, 型) の2つ目の instance (E1035)。プログラムのモジュールの順 (`core.Prelude`、`std.Prelude`、エントリ (REPLではセッションのモジュールを入力の順に)、標準ライブラリ、importしたモジュール) とモジュールの中の位置で、後にあるものを報告する。1つのモジュールの中では、手で書いたinstanceをすべて置いてから`deriving`のinstanceを置くので、手で書いたinstanceと`deriving`が重なると、`deriving`の側を報告する。同じ`deriving`にクラスを2回書いた場合も含む
 - instance の等式の名前が、クラスのメソッドでない (E1037)
 - 既定のないメソッドを、instance が定義していない (E1036)。`extern` で結んだメソッドは、E1033 にしたものも含めて、定義したものに数える
-- `deriving`に、`core.Prelude`の`Eq`、`Ord`、`Show`以外のクラスを書いた (E1038)
+- `deriving`に、`core.Prelude`の`Eq`、`Ord`、`Show`以外のクラスを書いた。または、領域を隠すコンストラクタを持つ`data`に`deriving`を書いた (E1038)
 
 ### Prelude のクラス
 
@@ -362,7 +365,7 @@ Preludeのinstanceは次のとおりである。`IOErrorKind`と`IOError`の行�
 | `Ord String` | `extern compare`。順はバイト順で、妥当な UTF-8 ではコードポイントの順と一致する。`<` などは既定のメソッドを通る |
 | `Show String` | `extern show`。下のエスケープで表示する。`display s = s` で、文字列をそのまま返す。恒等関数で足りるので、extern にしない |
 | `Eq Bool` | `extern (==)`、`extern (!=)` |
-| `Ord Bool`、`Show Bool` | `data Bool = \| False \| True deriving (Ord, Show)` |
+| `Ord Bool`、`Show Bool` | `data Bool = False \| True deriving (Ord, Show)` |
 | `Eq Ordering`、`Ord Ordering`、`Show Ordering` | `deriving (Eq, Ord, Show)` |
 | `Eq (List a)`、`Ord (List a)` | `deriving (Eq, Ord)` |
 | `Show (List a)` | Prelude に eml で書いた instance (上の `List` の `Show`) |

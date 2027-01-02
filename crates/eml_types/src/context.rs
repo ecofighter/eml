@@ -13,7 +13,7 @@ use eml_hir::{
 };
 
 use crate::data::{DataKind, data_kinds};
-use crate::effects::{Cut, EffectFacts, EffectSet, EffectSets};
+use crate::effects::{Cut, EffectFacts, EffectSet, EffectSets, Leaf};
 use crate::ty::Multiplicity;
 use rustc_hash::FxHashMap;
 
@@ -23,12 +23,17 @@ pub(crate) struct Context {
     pub effects: ItemMap<EffectDef, EffectFacts>,
     /// エフェクトの集合の作り手。検査の間に1つだけなので、中身が同じ集合は、どの表や型のものでも同じ節である。
     sets: RefCell<EffectSets>,
+    /// すべての許し (externのエフェクト)。
+    permits: EffectSet,
     /// 書いたラベルの並びごとに、1回だけ作る集合 (`Context::written`)。
     written: RefCell<FxHashMap<ByAddress, Rc<Written>>>,
     /// 型構成子ごとの、Kindの決まり方 (`crate::data`)。不動点で求めるので、型の表 (`TypeStore`)と共有して1回だけ
     /// 求める。
     pub data_kinds: Arc<ItemMap<TypeDef, DataKind>>,
     pub operation_multiplicities: ItemMap<Operation, Multiplicity>,
+    /// 型構成子とエフェクトの型引数ごとの、領域か (docs/spec/types.mdの「領域の型引数」)。
+    pub type_regions: ItemMap<TypeDef, Vec<bool>>,
+    pub effect_regions: ItemMap<EffectDef, Vec<bool>>,
 }
 
 impl Context {
@@ -78,31 +83,48 @@ impl Context {
                         .max()
                         .unwrap_or(Multiplicity::Never),
                 };
-                // externのラベルは集合が1つにまとめるので、型引数があると、どれを残すかで意味が変わる。型引数を書いた
-                // externのエフェクトは誤り (E0011) で、ここではふつうのエフェクトとして扱う
                 let arity = effect.generics.type_vars().len() as u32;
-                assert!(
-                    arity == 0 || !matches!(effect.kind, EffectKind::Extern(Some(_))),
-                    "a built-in extern effect has no type arguments"
-                );
+                let external = match effect.kind {
+                    EffectKind::Extern(row) => arity == 0 || row.is_some(),
+                    EffectKind::Defined | EffectKind::Var { .. } => false,
+                };
+                if let EffectKind::Extern(Some(row)) = effect.kind {
+                    assert_eq!(
+                        arity as usize,
+                        row.row().params,
+                        "an extern effect is declared with the parameters of its row"
+                    );
+                    assert!(arity <= 1, "a label of an extern effect names one region");
+                }
                 let facts = EffectFacts {
                     key,
                     arity,
-                    external: arity == 0 && matches!(effect.kind, EffectKind::Extern(_)),
+                    external,
                     scoped: matches!(effect.kind, EffectKind::Var { .. }),
                     multiplicity,
                 };
                 (id, facts)
             })
             .collect();
+        let mut sets = EffectSets::default();
+        let permits = sets.collect(permits_of(&effects));
         Context {
             lang,
             externs: program.externs.clone(),
             effects,
-            sets: RefCell::default(),
+            sets: RefCell::new(sets),
+            permits,
             written: RefCell::default(),
             data_kinds: Arc::new(data_kinds(program)),
             operation_multiplicities,
+            type_regions: program
+                .types()
+                .map(|(id, def)| (id, def.region_params.clone()))
+                .collect(),
+            effect_regions: program
+                .effects()
+                .map(|(id, def)| (id, def.region_params.clone()))
+                .collect(),
         }
     }
 
@@ -148,14 +170,58 @@ impl Context {
         self.sets.borrow_mut().minus(a, b, Cut::Count)
     }
 
+    /// `a`のラベルがどれも`b`にあるか。小さい`a`では、差を作らずに1つずつ探す。
+    pub fn covers(&self, b: &EffectSet, a: &EffectSet) -> bool {
+        a == b
+            || if a.distinct() <= 4 {
+                a.leaves().all(|leaf| b.count(leaf.facts.key) >= leaf.count)
+            } else {
+                self.minus(a, b).is_empty()
+            }
+    }
+
     /// `a`のラベルのうち、`b`にないエフェクトのもの。
     pub fn without(&self, a: &EffectSet, b: &EffectSet) -> EffectSet {
         self.sets.borrow_mut().minus(a, b, Cut::All)
     }
 
+    /// `set`から許しを除いたもの。handlerが扱うラベルだけが残る (docs/spec/types.mdの「許しのラベルを決める」)。
+    pub fn handled(&self, set: &EffectSet) -> EffectSet {
+        match set.permits() {
+            0 => set.clone(),
+            count if count == set.distinct() => EffectSet::default(),
+            _ => self.without(set, &self.permits),
+        }
+    }
+
+    /// `set`の許しだけ。
+    pub fn permitted(&self, set: &EffectSet) -> EffectSet {
+        match set.permits() {
+            0 => EffectSet::default(),
+            count if count == set.distinct() => set.clone(),
+            _ => self.without(set, &self.handled(set)),
+        }
+    }
+
+    /// `set`の`leaf`のエフェクトのラベルを`count`個にした集合。
+    pub fn with_count(&self, set: &EffectSet, leaf: Leaf, count: u32) -> EffectSet {
+        let own = self.collect([leaf.effect]);
+        let mut sets = self.sets.borrow_mut();
+        let rest = sets.minus(set, &own, Cut::All);
+        let own = sets.single(leaf.effect, leaf.facts, count);
+        sets.plus(&rest, &own)
+    }
+
     pub fn contains(&self, set: &EffectSet, effect: EffectId) -> bool {
         set.count(self.effects[effect].key) > 0
     }
+}
+
+fn permits_of(
+    effects: &ItemMap<EffectDef, EffectFacts>,
+) -> impl Iterator<Item = (EffectId, EffectFacts)> {
+    let permits = effects.iter().filter(|(_, facts)| facts.external);
+    permits.map(|(id, &facts)| (id, facts))
 }
 
 /// 並びそのものの同一性。中身が同じでも別の並びは別の鍵になる。
@@ -194,7 +260,7 @@ fn multiplicity(multiplicity: OpMultiplicity) -> Multiplicity {
 #[cfg(test)]
 pub(crate) fn test_context() -> Context {
     Context::new(&crate::test_program(
-        "effect Cell a where\n  cell : a -> Unit\n\nf : Unit -> Unit\nf () =\n  var x = 0\n  ()",
+        "effect Cell a where\n  cell : a -> Unit\n\neffect Ask a where\n  ask : Unit -> a\n\neffect Tick where\n  tick : Unit -> Unit\n\nf : Unit -> Unit\nf () =\n  var x = 0\n  ()",
     ))
 }
 
@@ -208,9 +274,28 @@ impl Context {
         id
     }
 
+    /// `effect`を許しにする。
+    pub fn permit(&mut self, effect: EffectId) {
+        self.effects[effect].external = true;
+        self.permits = self.sets.get_mut().collect(permits_of(&self.effects));
+    }
+
     /// 型引数を1つ取るエフェクト。
     pub fn cell(&self) -> EffectId {
         self.effect(|facts| facts.arity == 1)
+    }
+
+    /// 型引数を1つ取る、`cell`と別のエフェクト。
+    pub fn ask(&self) -> EffectId {
+        let cell = self.cell();
+        let mut effects = self.effects.iter();
+        let other = effects.find(|&(id, facts)| facts.arity == 1 && id != cell);
+        other.expect("an effect of the test").0
+    }
+
+    /// 型引数のない、handleできるエフェクト。
+    pub fn tick(&self) -> EffectId {
+        self.effect(|facts| facts.arity == 0 && !facts.external && !facts.scoped)
     }
 
     /// `var`の地点のエフェクト。

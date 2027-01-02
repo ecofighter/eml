@@ -1,0 +1,15 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/arenaMultiRowVar.em
+---
+error[E3006]: `run` keeps a linear value alive across a call that may resume more than once
+  --> check-fail/linearity/arenaMultiRowVar.em:21:18
+   |
+10 |   finish a (fn t ->
+   |   ------ through this use of `finish`
+...
+21 |   let n = handle run pick with
+   |                  ^^^ `run` is used here
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again

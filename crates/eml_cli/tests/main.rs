@@ -20,6 +20,8 @@ mod packages;
 mod pretty;
 #[cfg(feature = "run")]
 mod prof;
+mod region_helps;
+mod region_order;
 mod repl;
 mod runner;
 mod scaling;

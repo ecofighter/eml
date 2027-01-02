@@ -86,6 +86,7 @@ fn items(program: &Program, module: &Module, out: &mut String) {
         let printer = Printer {
             program,
             generics: &def.generics,
+            hidden: &def.hidden,
             widths: &[],
         };
         for &ctor in constructors {
@@ -125,6 +126,7 @@ fn items(program: &Program, module: &Module, out: &mut String) {
             let printer = Printer {
                 program,
                 generics: &operation.signature.generics,
+                hidden: &[],
                 widths: &[],
             };
             let multiplicity = match operation.multiplicity {
@@ -156,6 +158,7 @@ fn items(program: &Program, module: &Module, out: &mut String) {
         Printer {
             program,
             generics,
+            hidden: &[],
             widths,
         }
         .function(function, module.bodies.get(local), out);
@@ -174,6 +177,8 @@ fn items(program: &Program, module: &Module, out: &mut String) {
 struct Printer<'a> {
     program: &'a Program,
     generics: &'a Generics,
+    /// `data`の宣言の、隠した領域。
+    hidden: &'a [HiddenVar],
     /// `extern "C"` のシグネチャの幅。型の後に `as int32_t` と書く。
     widths: &'a [CWidth],
 }
@@ -190,6 +195,16 @@ impl Printer<'_> {
     }
 
     fn constructor(&self, def: &TypeDef, ctor: &Constructor) -> String {
+        let fields = self.constructor_fields(def, ctor);
+        let hidden = &def.hidden[ctor.hidden.start as usize..ctor.hidden.end as usize];
+        if hidden.is_empty() {
+            return fields;
+        }
+        let names: Vec<&str> = hidden.iter().map(|var| var.name.as_str()).collect();
+        format!("forall {}. {fields}", names.join(" "))
+    }
+
+    fn constructor_fields(&self, def: &TypeDef, ctor: &Constructor) -> String {
         // 中置のコンストラクタは、宣言と同じく2つのフィールドの間に書く
         if ctor.name.starts_with(':') && ctor.fields.len() == 2 {
             return format!(
@@ -714,6 +729,7 @@ impl Printer<'_> {
                 format!("({})", elements.join(", "))
             }
             TypeRefKind::Var(id) => self.generics.type_vars()[*id].name.clone(),
+            TypeRefKind::Hidden(index) => self.hidden[*index as usize].name.clone(),
             TypeRefKind::Fn {
                 param,
                 once,

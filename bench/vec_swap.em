@@ -1,10 +1,10 @@
--- `vec_mut.em`と同じN回 (既定は100000) のpushを、`std.Heap`のセルに持つ配列`Ref h (Array Int)`に行う。長さは
+-- `vec_mut.em`と同じN回 (既定は100000) のpushを、`std.Arena`のセルに持つ配列`Ref h (Array Int)`に行う。長さは
 -- `vec_mut.em`と同じくループの添字で渡し、2つの行の違いは配列の置き場所だけにする。pushは`swap`で配列を穴と入れ替えて
 -- 取り出し、満ちていれば2倍の配列に写してから書き戻す。最後に長さと、添字0、N/2、N - 1の要素を書く。読み出しはO(1)で、
 -- 配列を通して読まない
 import std.Array
 import std.Env
-import std.Heap (Heap, Ref, run_heap, new, get, set, swap)
+import std.Arena (Heap, Ref, NewArena (..), finish, ref, get, set, swap)
 import std.String
 
 grow : Array Int -> Int -> <Panic> Array Int
@@ -29,12 +29,14 @@ fill d hole i total =
     fill d hole (i + 1) total
 
 vec : Int -> <Panic> String
-vec n = run_heap (fn () ->
-  let d = new (Array.make 16 0)
+vec n =
+  let New a = Arena.new ()
+  use rg <- finish a
+  let d = ref rg (Array.make 16 0)
   let hole = Array.make 0 0
   fill d hole 0 n
   let a = get d
-  show n ++ " " ++ show a[0] ++ " " ++ show a[n / 2] ++ " " ++ show a[n - 1])
+  show n ++ " " ++ show a[0] ++ " " ++ show a[n / 2] ++ " " ++ show a[n - 1]
 
 main : Unit -> <IO, Panic> Unit
 main () =

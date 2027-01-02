@@ -1,0 +1,55 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/heapRegionMismatch.em
+---
+error[E2001]: mismatched types
+ --> check-fail/types/heapRegionMismatch.em:6:16
+  |
+5 | newInOther : Region h1 -> <Heap h1, Heap h2> Ref h2 Int
+  |              ------------------------------------------ expected because of the signature of `newInOther`
+6 | newInOther r = ref r 1
+  |                ^^^^^^^ expected `Ref h2 Int`, found `Ref h1 Int`
+
+error[E2001]: mismatched types
+  --> check-fail/types/heapRegionMismatch.em:10:133
+   |
+10 |   println (show (let New own = Arena.new () in finish own (fn a -> (let New own = Arena.new () in finish own (fn b -> if ref a 1 == ref b 1 then 1 else 0)))))
+   |                      ------- `h1` is the region opened here
+   |                                                                         ------- `h2` is the region opened here
+   |                                                                                                                                  -- argument 2 of `==`
+   |                                                                                                                                     ^^^^^^^ expected `Ref h1 Int`, found `Ref h2 Int`
+
+error[E2001]: mismatched types
+  --> check-fail/types/heapRegionMismatch.em:23:34
+   |
+19 |   let New own = Arena.new ()
+   |       ------- `h1` is the region opened here
+...
+23 |       | ctl pause () k -> Paused k)
+   |                           ------ argument 1 of `Paused`
+   |                                  ^ expected `once Unit -> <Panic> Step _`, found `once Unit -> <Heap h1 | _> Step Int`
+
+error[E2001]: mismatched types
+  --> check-fail/types/heapRegionMismatch.em:31:16
+   |
+30 | narrow : Ref h1 Int -> Ref h2 Int -> (Unit -> <Heap h1, Heap h2> Int) -> (Unit -> <Heap h1> Int)
+   |          --------------------------------------------------------------------------------------- expected because of the signature of `narrow`
+31 | narrow _ _ f = f
+   |                ^ expected `Unit -> <Heap h1> Int`, found `Unit -> <Heap h1, Heap h2> Int`
+
+error[E2001]: mismatched types
+  --> check-fail/types/heapRegionMismatch.em:37:25
+   |
+37 | leak r _ f g = same r f g
+   |                         ^ two function types must be equal here, but only one of them performs `Heap h2`
+
+error[E2001]: mismatched types
+  --> check-fail/types/heapRegionMismatch.em:43:25
+   |
+40 | goTwice n prev = let New own = Arena.new () in finish own (fn a ->
+   |                      ------- `h1` is the region opened here
+...
+43 |     | Some p -> if p == r then 1 else 0
+   |                      -- argument 2 of `==`
+   |                         ^ expected `Ref h Int`, found `Ref h1 Int`

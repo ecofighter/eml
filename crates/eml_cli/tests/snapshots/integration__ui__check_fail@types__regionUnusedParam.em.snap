@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/regionUnusedParam.em
+---
+error[E1069]: `h` is used both as a region and as a type
+ --> check-fail/types/regionUnusedParam.em:6:11
+  |
+6 | look : Id h -> Ref h Int -> <Heap h, Panic> Int
+  |           ^ a type here, because no field of `Id` uses this parameter
+  |                    - used as a region here
+  |
+  = help: a parameter is a region only if a field uses it as one, as in `Ref h Int`

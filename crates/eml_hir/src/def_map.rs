@@ -208,6 +208,8 @@ struct ModuleScope {
     /// `type_params` の各型引数を宣言に書いた位置。E1048 の secondary が指す。
     type_param_ranges: FxHashMap<TypeDefId, Vec<TextRange>>,
     effect_params: FxHashMap<EffectId, usize>,
+    /// 型引数を持つexternのエフェクト。その型引数は領域である (docs/spec/types.mdの「領域の型引数」)。
+    region_effects: FxHashSet<EffectId>,
     /// 定義に付いた fixity、宣言が `pub` か、宣言の演算子の位置。
     fixities: FxHashMap<ValueItem, (Fixity, bool, TextRange)>,
     /// `extern` のシグネチャを持つ関数。handler の節の先頭を extern の関数から引き直すのに使う (E1009)。
@@ -286,18 +288,18 @@ pub fn def_map(loaded: &Loaded) -> (DefMap, Vec<Diagnostic>) {
         scope.imports = imports;
     }
     crate::cycles::check_cycles(loaded, &mut diagnostics);
-    (
-        DefMap {
-            modules: scopes,
-            preludes: [module_id(0), module_id(1)],
-            entry: entry.map(module_id),
-            builtin_paths: loaded.builtin_paths.clone(),
-            lang,
-            externs,
-            names,
-        },
-        diagnostics,
-    )
+    let mut def_map = DefMap {
+        modules: scopes,
+        preludes: [module_id(0), module_id(1)],
+        entry: entry.map(module_id),
+        builtin_paths: loaded.builtin_paths.clone(),
+        lang,
+        externs,
+        names,
+    };
+    let qualified = def_map.qualified_effects();
+    def_map.names.set_qualified_effects(qualified);
+    (def_map, diagnostics)
 }
 
 /// 読み込みの段の番号のモジュールの ID。`lower` もモジュールを同じ順に置く。
@@ -337,6 +339,7 @@ impl ModuleScope {
             type_params: FxHashMap::default(),
             type_param_ranges: FxHashMap::default(),
             effect_params: FxHashMap::default(),
+            region_effects: FxHashSet::default(),
             fixities: FxHashMap::default(),
             extern_functions: FxHashSet::default(),
             input_function,
@@ -376,6 +379,12 @@ impl ModuleScope {
                 true,
             );
             self.effect_params.insert(id, effect.params.len());
+            if self.origin.is_builtin()
+                && effect.extern_keyword.is_some()
+                && !effect.params.is_empty()
+            {
+                self.region_effects.insert(id);
+            }
         }
         for (k, class) in tree.classes.iter().enumerate() {
             push(
@@ -1003,7 +1012,7 @@ pub(crate) fn private_name(
 
 /// 2つのPreludeから、処理系が役割で引くitemを名前で引く。`pub`によらない。`cmd_new`と`cmd_args`は`std.Prelude`
 /// (モジュール1)から、ほかは`core.Prelude` (モジュール0)から引く。Preludeは処理系と一緒に配るソースなので、見つからなければ
-/// panicする。`run_heap`は、`std.Heap`を読み込んだときだけ引く。
+/// panicする。
 fn lang_items(scopes: &[ModuleScope]) -> LangItems {
     let prelude = &scopes[0];
     let type_item = |name: &str| match prelude.types.get(name).and_then(|names| names.first()) {
@@ -1060,20 +1069,6 @@ fn lang_items(scopes: &[ModuleScope]) -> LangItems {
         negate: method("negate"),
         cmd_new: std_function("cmd_new"),
         cmd_args: std_function("cmd_args"),
-        run_heap: scopes
-            .iter()
-            .find(|scope| {
-                scope.origin == ModuleOrigin::Builtin(Builtin::Std) && scope.name == "std.Heap"
-            })
-            .map(
-                |scope| match scope.values.get("run_heap").and_then(|names| names.first()) {
-                    Some(Definition {
-                        item: ValueItem::Function(id),
-                        ..
-                    }) => *id,
-                    _ => unreachable!("`std.Heap` declares the function `run_heap`"),
-                },
-            ),
     }
 }
 
@@ -1099,7 +1094,7 @@ fn extern_index(scopes: &[ModuleScope]) -> ExternIndex {
                 item(table(scope).get(name)?.first()?.item)
             })
     }
-    let types = ExternType::ALL
+    let types: FxHashMap<ExternType, TypeDefId> = ExternType::ALL
         .iter()
         .filter_map(|&ty| {
             let canonical = ty.row().name;
@@ -1136,7 +1131,17 @@ fn extern_index(scopes: &[ModuleScope]) -> ExternIndex {
     };
     let io = effect(ExternEffect::Io);
     let panic = effect(ExternEffect::Panic);
-    ExternIndex { types, io, panic }
+    let regions = ExternType::ALL
+        .iter()
+        .filter(|ty| ty.row().region)
+        .filter_map(|ty| types.get(ty).copied())
+        .collect();
+    ExternIndex {
+        types,
+        regions,
+        io,
+        panic,
+    }
 }
 
 /// 名前の表から表示名の表を作る。HIR の診断は `lower` の途中で出るので、`Program` より先に作る。重複した宣言の部品も
@@ -1204,6 +1209,55 @@ fn display_names(scopes: &[ModuleScope], unit: TypeDefId, loaded: &Loaded) -> Di
 }
 
 impl DefMap {
+    /// 修飾子でだけ引けるエフェクトの、モジュールごとの綴り。修飾子が2つ以上あれば、最初のimportのものである。
+    fn qualified_effects(&self) -> FxHashMap<(ModuleId, EffectId), String> {
+        let effect = |item| match item {
+            TypeItem::Effect(id) => Some(id),
+            TypeItem::Type(_) | TypeItem::Class(_) => None,
+        };
+        let public: Vec<Vec<(&str, EffectId)>> = self
+            .modules
+            .iter()
+            .map(|scope| {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "モジュールの中でエフェクトの名前は1つなので、IDから綴りへの表は並びによらない"
+                )]
+                let named = scope.types.iter().flat_map(|(name, definitions)| {
+                    definitions.iter().map(move |definition| (name, definition))
+                });
+                named
+                    .filter(|(_, definition)| {
+                        definition.usable && definition.visibility == Visibility::Public
+                    })
+                    .filter_map(|(name, definition)| {
+                        Some((name.as_str(), effect(definition.item)?))
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut out = FxHashMap::default();
+        for scope in &self.modules {
+            let resolver = self.resolver(scope.id);
+            let qualifiers = resolver
+                .import_scopes()
+                .flat_map(|scope| &scope.imports.qualifiers);
+            for qualifier in qualifiers {
+                let ImportTarget::Module(target) = qualifier.target else {
+                    continue;
+                };
+                for &(name, id) in &public[index(target)] {
+                    if !matches!(resolver.plain(name, effect), Resolved::Found(found) if found == id)
+                    {
+                        out.entry((scope.id, id))
+                            .or_insert_with(|| format!("{}.{name}", qualifier.name));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// `core.Prelude`。
     pub fn prelude(&self) -> ModuleId {
         self.preludes[0]
@@ -1238,6 +1292,20 @@ impl DefMap {
 
     pub fn externs(&self) -> &ExternIndex {
         &self.externs
+    }
+
+    /// エフェクト`id`の型引数が領域か (docs/spec/types.mdの「領域の型引数」)。
+    pub fn takes_regions(&self, id: EffectId) -> bool {
+        self.scope(id.module).region_effects.contains(&id)
+    }
+
+    /// エフェクト`id`の宣言の型引数の数。
+    pub fn effect_params(&self, id: EffectId) -> usize {
+        self.scope(id.module)
+            .effect_params
+            .get(&id)
+            .copied()
+            .unwrap_or(0)
     }
 
     pub fn display_names(&self) -> &DisplayNames {
@@ -1406,12 +1474,7 @@ impl<'a> Resolver<'a> {
     }
 
     pub fn effect_params(&self, id: EffectId) -> usize {
-        self.def_map
-            .scope(id.module)
-            .effect_params
-            .get(&id)
-            .copied()
-            .unwrap_or(0)
+        self.def_map.effect_params(id)
     }
 
     /// 組み直しに使う fixity。名前を解決した先の定義に付き、別のモジュールの定義の fixity は宣言が `pub` のときだけ効く。
@@ -1461,6 +1524,19 @@ impl<'a> Resolver<'a> {
             }
         }
         names
+    }
+
+    /// `found`が引ける、修飾子を付けた`name`の綴り。importの順で最初のもの。E1001とE1002のhelpが使う。
+    pub(crate) fn qualified_spelling(
+        &self,
+        name: &str,
+        found: impl Fn(NameRef<'_>) -> bool,
+    ) -> Option<String> {
+        self.import_scopes()
+            .flat_map(|scope| &scope.imports.qualifiers)
+            .map(|bound| bound.name.as_str())
+            .find(|&qualifier| found(NameRef::Qualified { qualifier, name }))
+            .map(|qualifier| format!("{qualifier}.{name}"))
     }
 
     /// パッケージの中のパスが`qualifier`であるモジュールを、このモジュールのimportが別の修飾子でimportしていれば、

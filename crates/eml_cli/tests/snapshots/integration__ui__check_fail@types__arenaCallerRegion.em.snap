@@ -1,0 +1,52 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaCallerRegion.em
+---
+error[E2002]: `finish` performs `Heap h`, which the signature of `withCell` does not allow
+  --> check-fail/types/arenaCallerRegion.em:10:3
+   |
+ 7 | withCell : Int -> (Ref h Int -> <Heap h | e> b) -> <e> b
+   |                   -------------------------------------- the row of this signature does not include it
+...
+10 |   Arena.finish a (fn r -> f (Arena.ref r n))
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h`
+   |
+   = help: the caller of `withCell` chooses `h`, and only a callback mentions a cell of it, so no arena opened here can allow `Heap h`; let the caller open the region and pass the value that holds its cells
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaCallerRegion.em:10:30
+   |
+ 9 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+10 |   Arena.finish a (fn r -> f (Arena.ref r n))
+   |                           - argument 1 of `f`
+   |                              ^^^^^^^^^^^^^ expected `Ref h Int`, found `Ref h1 Int`
+
+error[E2002]: `finish` performs `Heap h`, which the signature of `on` does not allow
+  --> check-fail/types/arenaCallerRegion.em:13:21
+   |
+12 | on : (Ref h Int -> <Heap h> Int) -> Hidden -> Int
+   |                                     ------------- the row of this signature does not include it
+13 | on f (Hidden a c) = Arena.finish a (fn _ -> f c)
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h`
+   |
+   = help: the caller of `on` chooses `h`, and only a callback mentions a cell of it, so no arena opened here can allow `Heap h`; let the caller open the region and pass the value that holds its cells
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaCallerRegion.em:13:47
+   |
+13 | on f (Hidden a c) = Arena.finish a (fn _ -> f c)
+   |       ---------- `h1` is the region opened here
+   |                                             - argument 1 of `f`
+   |                                               ^ expected `Ref h Int`, found `Ref h1 Int`
+
+error[E2002]: `f` performs `Heap h`, which the signature of `through` does not allow
+  --> check-fail/types/arenaCallerRegion.em:17:15
+   |
+16 | through : (Ref h Int -> <Heap h> Int) -> Ref h Int -> Int
+   |                                          ---------------- the row of this signature does not include it
+17 | through f c = f c
+   |               ^^^ this call performs `Heap h`
+   |
+   = help: add `Heap h` to the row of the signature of `through`, as in `-> <Heap h> ...`

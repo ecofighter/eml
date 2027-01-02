@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use eml_diagnostics::{Diagnostic, Label, SourceFiles};
 use eml_hir::{EffectId, FunctionId, Generics, InputKind, Program, ValueItem};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::context::Context;
 use crate::kind::problem::{KindScheme, OwnVars};
@@ -130,15 +130,15 @@ fn check_input_under<'c>(
         let context = checker.split_residuals(residuals, &shown);
         query::render(program, checker.table, result, &context)
     });
+    // 問い合わせのために残した末尾も、型を書いた後は決める
+    checker
+        .table
+        .close_rows(&checker.ambients, &FxHashSet::default());
+    if !checker.check_uses() {
+        checker.table.unverified = true;
+    }
     let (typing, instances) = (checker.typing, checker.instances);
     default_unsolved(&mut table, &typing, result, kind == InputKind::Expr);
-    // 問い合わせの row (ρ) が `default_unsolved` の後も開いていれば、ここで閉じる。`closed_shape` に開いた row を
-    // 渡さないため
-    if let Tail::Var(var) = table.resolve_row(&ambient).tail {
-        table
-            .close_row(var)
-            .expect("an unsolved row variable closes to `<>`");
-    }
     let own = Own {
         ty: own,
         rigids,
@@ -180,9 +180,7 @@ fn default_unsolved(table: &mut Table<'_>, typing: &BodyTyping, result: Ty, type
         }
     }
     for row in rows {
-        table
-            .close_row(row)
-            .expect("an unsolved row variable closes to `<>`");
+        table.close_row(row);
     }
 }
 
@@ -276,7 +274,8 @@ fn linear_input(
 
 impl BodyCheck<'_, '_> {
     /// `let` の束縛の型に決まらない型変数が残れば、誤りにする。束縛の型は後の入力の宣言の型になるので、推論で決めずに
-    /// 残すと、型の誤りが何入力も後に、原因から離れて出るためである。残った変数は `Error` にして、制約の誤りを
+    /// 残すと、型の誤りが何入力も後に、原因から離れて出るためである。領域の変数は残らない。決まらない領域は、本体を解いた時に空の領域に
+    /// なっている (docs/spec/types.mdの「許しのラベルを決める」)。残った変数は `Error` にして、制約の誤りを
     /// 重ねない。本体にほかの誤りがあれば、その連鎖なので報告しない。
     fn undecided_binding(&mut self, binding: eml_hir::BindingId, ty: Ty) {
         let (vars, _) = self.table.unsolved([ty]);

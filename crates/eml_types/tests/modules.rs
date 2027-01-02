@@ -274,22 +274,39 @@ fn a_qualifier_is_spelled_from_the_module_of_the_diagnostic() {
     ");
 }
 
-/// 足りないエフェクトの表示名が修飾した名前なら、ソースに書ける綴りでないので、シグネチャに足すfixを付けず、helpにも
-/// 書く例を挙げない (docs/implementation/diagnostics.mdのE2002)。
+/// 足りないエフェクトは、importの修飾子を付けた綴りでhelpの例とfixに書く。importしていないモジュールのエフェクトで、
+/// 表示名が修飾した名前なら、書ける綴りがないのでfixを付けず、書く例も挙げない
+/// (docs/implementation/diagnostics.mdのE2002)。
 #[test]
-fn a_qualified_effect_is_not_inserted_by_a_fix_or_a_help() {
+fn a_missing_effect_is_added_as_the_import_spells_it() {
     let log = "pub effect Log where\n  log : String -> Unit\n";
-    let entry = "import a.Log as L\n\neffect Log where\n  note : Unit -> Unit\n\nf : Unit -> Int\nf () =\n  L.log \"x\"\n  1\n";
+    let twice = "import Log (Log, log)\n\npub twice : Unit -> <Log> Unit\ntwice () = log \"x\"\n";
+    let own = "effect Log where\n  note : Unit -> Unit\n\nf : Unit -> Int\nf () =\n";
     let packages = two_vec_packages();
-    let files = [(eml_hir::PackageId::new(1), "Log.em", log)];
-    let checked =
-        eml_test_support::check(eml_test_support::with_packages(entry, &packages, &files));
-    insta::assert_snapshot!(format!(
-        "{}---\n{}",
-        eml_test_support::full(checked.files(), &checked.diagnostics),
-        eml_test_support::fixes(checked.files(), &checked.diagnostics),
-    ), @"
+    let package = eml_hir::PackageId::new(1);
+    let files = [(package, "Log.em", log), (package, "Twice.em", twice)];
+    let report = |entry: &str| {
+        let checked =
+            eml_test_support::check(eml_test_support::with_packages(entry, &packages, &files));
+        format!(
+            "{}---\n{}",
+            eml_test_support::full(checked.files(), &checked.diagnostics),
+            eml_test_support::fixes(checked.files(), &checked.diagnostics),
+        )
+    };
+    let entry = format!("import a.Log as L\n\n{own}  L.log \"x\"\n  1\n");
+    insta::assert_snapshot!(report(&entry), @r#"
     E2002 8:3 `log` performs `a.Log.Log`, which the signature of `f` does not allow
+      8:3 this call performs `a.Log.Log`
+      6:5 the row of this signature does not include it
+      help: add `L.Log` to the row of the signature of `f`, as in `-> <L.Log> ...`
+    ---
+    E2002 8:3 add `L.Log` to the signature of `f`
+      6:13..6:13 "<L.Log> "
+    "#);
+    let entry = format!("import a.Twice as T\n\n{own}  T.twice ()\n  1\n");
+    insta::assert_snapshot!(report(&entry), @"
+    E2002 8:3 `twice` performs `a.Log.Log`, which the signature of `f` does not allow
       8:3 this call performs `a.Log.Log`
       6:5 the row of this signature does not include it
       help: add `a.Log.Log` to the row of the signature of `f`

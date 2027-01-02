@@ -1,0 +1,58 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/heap/regions.repl
+---
+> import std.Arena (Heap, Ref, Region, NewArena (..), finish, ref, get)
+> let r = (let New own = Arena.new () in finish own (fn rg -> rg))
+E2024 <input 2> 1:61 a value of the region `h1` can escape the pattern that opened it
+  <input 2> 1:61 here the value of the scope becomes `Region h1`, which mentions `h1`
+  <input 2> 1:14 the region `h1` is opened here
+  note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+  help: return it together with its `Arena`, in a `data` that hides the region
+> (let New own = Arena.new () in finish own (fn rg -> ref rg 1))
+E2024 <input 3> 1:53 a value of the region `h1` can escape the pattern that opened it
+  <input 3> 1:53 here the value of the scope becomes `Ref h1 Int`, which mentions `h1`
+  <input 3> 1:6 the region `h1` is opened here
+  note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+  help: return it together with its `Arena`, in a `data` that hides the region
+> let g = fn () -> (let New own = Arena.new () in finish own (fn rg -> ref rg 1))
+E2024 <input 4> 1:70 a value of the region `h1` can escape the pattern that opened it
+  <input 4> 1:70 here the value of the scope becomes `Ref h1 Int`, which mentions `h1`
+  <input 4> 1:23 the region `h1` is opened here
+  note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+  help: return it together with its `Arena`, in a `data` that hides the region
+> let h = finish
+E2017 <input 5> 1:5 the type of `h` is not decided
+  <input 5> 1:5 its type is never decided
+  help: write the type of `h`, as in `let h : List Int = …`
+> :type fn p -> get p
+fn p -> get p : Ref a b -> <Heap a> b
+> let f : Ref h Int -> <Heap h> Int = fn p -> get p
+E1002 <input 6> 1:13 cannot find type variable `h`
+  <input 6> 1:13 not found in the signature
+  help: a type in a body can name only the variables of the signature; if `h` stands for a region that a pattern opens, leave the type out, take the part with a pattern, or move this code into a top-level function with the region in its signature
+E1002 <input 6> 1:28 cannot find type variable `h`
+  <input 6> 1:28 not found in the signature
+  help: a type in a body can name only the variables of the signature; if `h` stands for a region that a pattern opens, leave the type out, take the part with a pattern, or move this code into a top-level function with the region in its signature
+> (let New own = Arena.new () in finish own (fn a -> f (ref a 2)))
+E1001 <input 7> 1:52 cannot find value `f`
+  <input 7> 1:52 not found in this scope
+> (let New own = Arena.new () in finish own (fn a -> (let New own = Arena.new () in finish own (fn b -> f (ref a 2) + f (ref b 3)))))
+E1001 <input 8> 1:103 cannot find value `f`
+  <input 8> 1:103 not found in this scope
+E1001 <input 8> 1:117 cannot find value `f`
+  <input 8> 1:117 not found in this scope
+> let p : Ref Int Int -> <Heap Int> Int = fn p -> get p
+E1066 <input 9> 1:13 the region of `Ref` must be a type variable
+  <input 9> 1:13 not a type variable
+  help: name the region with a type variable, such as `h`
+E1066 <input 9> 1:30 the region of `Heap` must be a type variable
+  <input 9> 1:30 not a type variable
+  help: name the region with a type variable, such as `h`
+> :type fn (p : Ref (List Int) Int) -> p
+E1066 <input 10> 1:14 the region of `Ref` must be a type variable
+  <input 10> 1:14 not a type variable
+  help: name the region with a type variable, such as `h`
+--- close ---
+no leaks

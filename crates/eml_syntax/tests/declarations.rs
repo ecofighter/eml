@@ -99,7 +99,7 @@ fn data_declarations() {
 }
 
 #[test]
-fn constructor_without_leading_pipe_is_an_error() {
+fn the_first_pipe_is_optional() {
     insta::assert_snapshot!(shape("data T = A | B"), @r#"
     SOURCE_FILE
       DATA_ITEM
@@ -114,9 +114,52 @@ fn constructor_without_leading_pipe_is_an_error() {
           PIPE "|"
           NAME
             UIDENT "B"
-    ---
-    E0011 1:10 expected `|` before the constructor
     "#);
+    // ブロックでも1行でも、`|`の有無は構文木の節の並びを変えない
+    for (without, with) in [
+        ("data T = A Int | B", "data T = | A Int | B"),
+        ("data T =\n  A Int\n  | B", "data T =\n  | A Int\n  | B"),
+        ("data T = T { x : Int }", "data T = | T { x : Int }"),
+        ("data T = (Int, Int) :+ Int", "data T = | (Int, Int) :+ Int"),
+        ("data T = a :+ T", "data T = | a :+ T"),
+        (
+            "data T =\n  A\n  deriving Eq",
+            "data T =\n  | A\n  deriving Eq",
+        ),
+    ] {
+        let [without, with] = [without, with].map(shape);
+        assert_eq!(without, with.replacen("      PIPE \"|\"\n", "", 1));
+    }
+}
+
+#[test]
+fn only_the_first_pipe_is_optional() {
+    assert_eq!(
+        diagnostics("data B =\n  B1 Int\n  B2\nx = 1"),
+        ["E0011 3:3 expected `|` before the constructor"]
+    );
+    assert_eq!(
+        diagnostics("data B =\n\nx = 1"),
+        ["E0009 1:8 expected an indented block after `=`"]
+    );
+    // コンストラクタで始まらない選択肢は、その始まりを指す誤り1つにする
+    for alts in [
+        "b",
+        "int",
+        "red | green",
+        "()",
+        "() | B",
+        "(,) Int Int",
+        "(:+) Int Int",
+        "(A | B)",
+        "{ x : Int }",
+    ] {
+        assert_eq!(
+            diagnostics(&format!("data B = {alts}\nx = 1")),
+            ["E0011 1:10 expected a constructor"],
+            "{alts}"
+        );
+    }
 }
 
 #[test]
@@ -327,7 +370,7 @@ fn constructor_must_have_a_name() {
 fn data_needs_constructors() {
     assert_eq!(
         diagnostics("data T = 1"),
-        ["E0011 1:10 expected a constructor starting with `|`"]
+        ["E0011 1:10 expected a constructor"]
     );
 }
 
@@ -506,6 +549,7 @@ fn extern_on_other_items_is_one_error_each() {
         "extern effect E where\n  op : Unit -> Unit",
         "extern data T a",
         "extern effect E a",
+        "extern effect E a = Int",
         "extern pub f : Int",
         "extern f x = x",
     ]
@@ -519,7 +563,8 @@ fn extern_on_other_items_is_one_error_each() {
         "\"extern data T = | A\" => [\"E0011 1:15 `extern data` cannot have `:`, `=` or `where`\"]",
         "\"extern effect E where\\n  op : Unit -> Unit\" => []",
         "\"extern data T a\" => []",
-        "\"extern effect E a\" => [\"E0011 1:17 `extern effect` cannot have parameters or `=`\"]",
+        "\"extern effect E a\" => []",
+        "\"extern effect E a = Int\" => [\"E0011 1:19 `extern effect` cannot have `=`\"]",
         "\"extern pub f : Int\" => [\"E0011 1:1 `extern` cannot be written before `pub`\"]",
         "\"extern f x = x\" => [\"E0011 1:1 `extern` cannot be written on this item\"]",
     ]
@@ -1063,5 +1108,71 @@ fn attributes_without_an_abi_are_e0018() {
         "\"extern data T drop \\\"f\\\"\" => [\"E0018 1:15 attributes need `extern \\\"C\\\"`\"]",
         "\"extern \\\"C\\\" pure data T\" => [\"E0018 1:12 `pure` is only allowed on an `extern \\\"C\\\"` function\"]",
     ]
+    "#);
+}
+
+/// 領域を隠すコンストラクタの形と、点のない形からの回復 (docs/spec/types.mdの「隠した領域」)。
+#[test]
+fn a_constructor_can_hide_regions() {
+    insta::assert_snapshot!(shape("data N = | A | forall h g. N (T h g)"), @r#"
+    SOURCE_FILE
+      DATA_ITEM
+        DATA_KW "data"
+        NAME
+          UIDENT "N"
+        EQ "="
+        ALT
+          PIPE "|"
+          NAME
+            UIDENT "A"
+        ALT
+          PIPE "|"
+          HIDDEN_VARS
+            FORALL_KW "forall"
+            NAME
+              LIDENT "h"
+            NAME
+              LIDENT "g"
+            DOT "."
+          NAME
+            UIDENT "N"
+          PAREN_TYPE
+            L_PAREN "("
+            APP_TYPE
+              PATH
+                NAME_REF
+                  UIDENT "T"
+              VAR_TYPE
+                LIDENT "h"
+              VAR_TYPE
+                LIDENT "g"
+            R_PAREN ")"
+    "#);
+    insta::assert_snapshot!(shape("data N = | forall h N (T h)"), @r#"
+    SOURCE_FILE
+      DATA_ITEM
+        DATA_KW "data"
+        NAME
+          UIDENT "N"
+        EQ "="
+        ALT
+          PIPE "|"
+          HIDDEN_VARS
+            FORALL_KW "forall"
+            NAME
+              LIDENT "h"
+          NAME
+            UIDENT "N"
+          PAREN_TYPE
+            L_PAREN "("
+            APP_TYPE
+              PATH
+                NAME_REF
+                  UIDENT "T"
+              VAR_TYPE
+                LIDENT "h"
+            R_PAREN ")"
+    ---
+    E0011 1:21 expected `.` after the hidden regions
     "#);
 }

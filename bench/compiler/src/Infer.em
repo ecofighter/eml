@@ -1,6 +1,6 @@
 -- 制約を作る側の推論。関数を1つ受け、変数の数と、作った順の制約を返す。規則はdocs/implementation/benchmarks.md の
 -- 「小さなコンパイラ」にある。解くのは別のモジュールで、同じ制約を2つの解く側で解けるようにするためである
-import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.Arena (Heap, Ref, Region, NewArena (..), finish, ref, get, set)
 import std.List
 import std.String
 import Syntax (Pos(..))
@@ -12,14 +12,16 @@ data I h =
   | I (Ref h Int) (Buf h Constraint)
 
 pub infer : RDecl -> <Panic> (Int, Array Constraint)
-infer d = run_heap (infer_in d)
+infer d =
+  let New a = Arena.new ()
+  finish a (fn r -> infer_in d r)
 
 -- シグネチャの制約を先に作るので、本体を解くときには引数の型がもう決まっている。型の違いは本体の中の葉の位置に出る
-infer_in : RDecl -> Unit -> <Heap h, Panic> (Int, Array Constraint)
-infer_in d () =
+infer_in : RDecl -> Region h -> <Heap h, Panic> (Int, Array Constraint)
+infer_in d rg =
   match d with
     | RDecl _ sig tys body n pos ->
-      let st = I (new n) (buf ())
+      let st = I (ref rg n) (buf rg)
       let r = fresh st
       emit st sig (List.fold (fn acc t -> arrow t acc) r (List.reverse tys)) pos
       emit st r (expr st body) pos

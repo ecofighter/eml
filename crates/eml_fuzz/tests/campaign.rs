@@ -26,10 +26,11 @@ fn a_seed_makes_the_same_program() {
 }
 
 /// 生成したプログラムは、今の言語のプログラムのままで、そのrunは一致する。
+/// 種は、領域のプログラムを含み、短く終わるものを選ぶ (docs/implementation/testing.mdの「性能のテスト」)。
 #[test]
 fn generated_programs_agree() {
     let (good, said) = fuzz(&[
-        "run", "--seed", "2", "--count", "2", "--shrink", "0", "--out", "agree",
+        "run", "--seed", "57", "--count", "2", "--shrink", "0", "--out", "agree",
     ]);
     assert!(good, "{said}");
 }

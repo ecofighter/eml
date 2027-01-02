@@ -1,0 +1,17 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/heapRegionFunctionSharesACell.em
+---
+error[E3006]: `finish` keeps a linear value alive across a call that may resume more than once
+  --> check-fail/linearity/heapRegionFunctionSharesACell.em:24:41
+   |
+24 | inner g = let New own = Arena.new () in finish own (fn r -> mk g r)
+   |                                         ^^^^^^ `finish` is used here
+   |
+  ::: <std>/Arena.em:35:11
+   |
+35 |   let v = body r
+   |           ------ `a` is kept alive across this call
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again

@@ -1,0 +1,90 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/names/heapRegionArgument.em
+---
+error[E1066]: the region of `Ref` must be a type variable
+ --> check-fail/names/heapRegionArgument.em:5:12
+  |
+5 | read : Ref Int a -> <Heap Int> a
+  |            ^^^ not a type variable
+  |
+  = help: name the region with a type variable, such as `h`
+
+error[E1066]: the region of `Heap` must be a type variable
+ --> check-fail/names/heapRegionArgument.em:5:27
+  |
+5 | read : Ref Int a -> <Heap Int> a
+  |                           ^^^ not a type variable
+  |
+  = help: name the region with a type variable, such as `h`
+
+error[E1066]: the region of `Region` must be a type variable
+ --> check-fail/names/heapRegionArgument.em:8:16
+  |
+8 | make : Region (List a) -> <Heap (List a)> Ref (List a) Int
+  |                ^^^^^^ not a type variable
+  |
+  = help: name the region with a type variable, such as `h`
+
+error[E1066]: the region of `Heap` must be a type variable
+ --> check-fail/names/heapRegionArgument.em:8:34
+  |
+8 | make : Region (List a) -> <Heap (List a)> Ref (List a) Int
+  |                                  ^^^^^^ not a type variable
+  |
+  = help: name the region with a type variable, such as `h`
+
+error[E1066]: the region of `Ref` must be a type variable
+ --> check-fail/names/heapRegionArgument.em:8:48
+  |
+8 | make : Region (List a) -> <Heap (List a)> Ref (List a) Int
+  |                                                ^^^^^^ not a type variable
+  |
+  = help: name the region with a type variable, such as `h`
+
+error[E1066]: the region of `Ref` must be a type variable
+  --> check-fail/names/heapRegionArgument.em:12:16
+   |
+12 |   | Cells (Ref (Int, Int) Int)
+   |                ^^^^^^^^^^ not a type variable
+   |
+   = help: name the region with a type variable, such as `h`
+
+error[E1066]: the region of `Ref` must be a type variable
+  --> check-fail/names/heapRegionArgument.em:15:15
+   |
+15 |   peek : Ref (Unit -> Unit) Int -> Int
+   |               ^^^^^^^^^^^^ not a type variable
+   |
+   = help: name the region with a type variable, such as `h`
+
+error[E1066]: the region of `Ref` must be a type variable
+  --> check-fail/names/heapRegionArgument.em:18:20
+   |
+18 |   held : t -> Ref (Option t) Int
+   |                    ^^^^^^^^ not a type variable
+   |
+   = help: name the region with a type variable, such as `h`
+
+error[E1002]: cannot find type `Nope`
+  --> check-fail/names/heapRegionArgument.em:24:15
+   |
+24 | unknown : Ref Nope Int -> Unit
+   |               ^^^^ not found in this scope
+
+error[E1066]: the region of `Ref` must be a type variable
+  --> check-fail/names/heapRegionArgument.em:32:19
+   |
+32 |       let x : Ref Unit Int = ref r 1
+   |                   ^^^^ not a type variable
+   |
+   = help: name the region with a type variable, such as `h`
+
+error[E1066]: the region of `Heap` must be a type variable
+  --> check-fail/names/heapRegionArgument.em:33:30
+   |
+33 |       let go : Unit -> <Heap String> Int = fn () -> 1
+   |                              ^^^^^^ not a type variable
+   |
+   = help: name the region with a type variable, such as `h`

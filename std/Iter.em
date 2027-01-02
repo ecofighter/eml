@@ -3,7 +3,7 @@
 import List
 import Yield (Yield(..))
 
-pub abstract data Iter <e> a = | Iter (once Unit -> <e> Option (a, Iter <e> a))
+pub abstract data Iter <e> a = Iter (once Unit -> <e> Option (a, Iter <e> a))
 
 pub next : Iter <e> a -> <e> Option (a, Iter <e> a)
 next (Iter pull) = pull ()

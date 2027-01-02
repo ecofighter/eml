@@ -525,11 +525,11 @@ impl Program {
         self.std_effect("std.Async", "Async")
     }
 
-    /// stdのモジュール`std.Heap`のエフェクト`Heap`を宣言したitem。そのモジュールを読み込んでいなければ`None`。
-    /// `Heap`は抽象エフェクトでhandleできないので、REPLの入力のE2015のhelpは`run_heap`を勧める
+    /// stdのモジュール`std.Arena`のエフェクト`Heap`を宣言したitem。そのモジュールを読み込んでいなければ`None`。
+    /// `Heap`は抽象エフェクトでhandleできないので、REPLの入力のE2015のhelpは`within`と`finish`を勧める
     /// (docs/implementation/diagnostics.mdのE2015)。
     pub fn heap_effect(&self) -> Option<EffectId> {
-        self.std_effect("std.Heap", "Heap")
+        self.std_effect("std.Arena", "Heap")
     }
 
     fn std_effect(&self, module: &str, name: &str) -> Option<EffectId> {

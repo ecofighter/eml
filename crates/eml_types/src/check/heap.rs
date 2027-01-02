@@ -1,146 +1,203 @@
-//! `run_heap`の適用の検査 (docs/spec/types.mdの「`run_heap`の適用」)。適用ごとに、引数の範囲の深さを持つ地点の領域の
-//! 定数`h`を作る。`h`が範囲の外へ出たかは、`var`と同じく束縛の走査が決める (`scope.rs`)。
+//! 開いた領域 (docs/spec/types.mdの「隠した領域」) の診断。
 
 use eml_diagnostics::{Diagnostic, Label as DiagnosticLabel, TextRange};
-use eml_hir::ExprId;
+use eml_extern::ExternType;
+use eml_hir::{
+    ConstructorId, ExprId, ExprKind, Function, ItemMap, ModuleId, OpMultiplicity, Program, Res,
+    TypeDefId, TypeDefKind, TypeRefId, TypeRefKind,
+};
+use rustc_hash::FxHashSet;
 
-use crate::codes;
+use crate::BodyTypes;
+use crate::kind::Span;
+use crate::store::{TypeId, TypeKind, TypeStore};
 use crate::table::{Label, Token, Ty, TyShape};
 
 use super::body::BodyCheck;
 use super::scope::{Scope, ScopeKind};
+use super::undecided::declared;
 
-/// `run_heap`の適用の地点。`callee`は具体化した`run_heap`の型、`arg`は領域の範囲の中で検査する引数である。
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Region {
-    pub site: usize,
-    pub callee: Ty,
-    pub arg: ExprId,
+/// 開いた領域の値をパターンの範囲の外へ出す直し方。E2024と、関数の結果のE2001が使う。
+pub(super) const KEEP_WITH_ARENA: &str =
+    "return it together with its `Arena`, in a `data` that hides the region";
+
+/// 隠した領域の`Arena`をフィールドに持つ`data`の、ただ1つのコンストラクタ。モジュール`from`で書けるものだけを返す。その値は
+/// `let`のパターンで開けて、持ち主を取り出せる。
+fn arena_constructor(program: &Program, from: ModuleId, id: TypeDefId) -> Option<ConstructorId> {
+    let def = &program[id];
+    let TypeDefKind::Data { constructors } = &def.kind else {
+        return None;
+    };
+    let &[ctor] = &constructors[..] else {
+        return None;
+    };
+    let hides = |&arg: &TypeRefId| matches!(def.types[arg].kind, TypeRefKind::Hidden(_));
+    let holds = |&field: &TypeRefId| matches!(&def.types[field].kind, TypeRefKind::Con(id, args, _) if is_arena(program, *id) && args.iter().any(hides));
+    let visible = !def.abstract_ctors || program.same_scope(id.module, from);
+    (visible && program[ctor].fields.iter().any(holds)).then_some(ctor)
+}
+
+fn is_arena(program: &Program, id: TypeDefId) -> bool {
+    matches!(
+        program[id].kind,
+        TypeDefKind::Extern(Some(ExternType::HeapArena))
+    )
+}
+
+/// `Arena`か、`Arena`を隠す`data`の値を持つ変数と、途中で終わりうるラムダの位置。そのラムダが変数を捕まえると、途中で
+/// 終わったときに、持ち主は中で手放される (docs/spec/linearity.mdの「暗黙の後始末」)。E3002のhelpが、両方の位置を見る。
+pub(super) fn losing(
+    program: &Program,
+    bodies: &ItemMap<Function, BodyTypes>,
+    types: &TypeStore,
+) -> FxHashSet<Span> {
+    let owns = |ty: TypeId, from: ModuleId| match types.kind(ty) {
+        &TypeKind::Con { id, .. } => {
+            is_arena(program, id) || arena_constructor(program, from, id).is_some()
+        }
+        _ => false,
+    };
+    let stops = |ty: TypeId| match types.kind(ty) {
+        TypeKind::Fn { row, .. } => row.effects().iter().any(|effect| {
+            let mut operations = program[effect].operations.iter();
+            effect == program.panic()
+                || operations.any(|&op| program[op].multiplicity == OpMultiplicity::Never)
+        }),
+        _ => false,
+    };
+    let mut spans = FxHashSet::default();
+    for (id, typing) in bodies.iter() {
+        let Some(body) = program.body(id) else {
+            continue;
+        };
+        let typed =
+            |ty: Option<&TypeId>, test: &dyn Fn(TypeId) -> bool| ty.is_some_and(|&ty| test(ty));
+        let locals = (body.locals.iter())
+            .filter(|&(local, _)| typed(typing.locals.get(local), &|ty| owns(ty, id.module)))
+            .map(|(_, local)| local.range);
+        let lambdas = (body.exprs.iter())
+            .filter(|(_, node)| matches!(node.kind, ExprKind::Lambda(_)))
+            .filter(|&(expr, _)| typed(typing.exprs.get(expr), &stops))
+            .map(|(_, node)| node.range);
+        let file = program.file(id.module);
+        spans.extend(locals.chain(lambdas).map(|range| Span { file, range }));
+    }
+    spans
 }
 
 impl BodyCheck<'_, '_> {
-    /// `id`の式が`run_heap`の適用の頭なら、その地点の番号を返す。地点は頭の式の順に並び、同じ頭を2度持たないので、
-    /// 二分探索の位置が地点の番号である。
-    pub(super) fn heap_site(&self, id: ExprId) -> Option<usize> {
-        self.body.heap_sites.binary_search(&id).ok()
+    /// 本体のパターンが開いた範囲と領域の定数を、開いた順に並べる。
+    fn opened(&self) -> impl Iterator<Item = (&Scope, Token)> {
+        (self.typing.scopes.iter())
+            .filter(|scope| matches!(scope.kind, ScopeKind::Opening { .. }))
+            .flat_map(|scope| scope.tokens.iter().map(move |&token| (scope, token)))
     }
 
-    /// 適用の頭でない`run_heap`の出現 (E2025)。値として使えると、2つの領域が1つの`h`を持ち、脱出の検査が走らない。
-    pub(super) fn run_heap_unapplied(&mut self, range: TextRange) {
-        self.diagnostics.push(
-            Diagnostic::error(
-                codes::RUN_HEAP_UNAPPLIED,
-                "`run_heap` must be applied to its argument",
-                DiagnosticLabel::new(self.file(), range, "`run_heap` is used here as a value"),
-            )
-            .with_note(
-                "each application of `run_heap` makes a new region; as a value it could run two regions under one type",
-            )
-            .with_help(
-                "apply it directly, as in `run_heap (fn () -> ...)`, or write `use run_heap` before the rest of the block",
-            ),
-        );
+    /// 型の中にある、パターンが開いた領域のうち、初めに開いたものの番号。
+    pub(super) fn opening(&self, ty: Ty) -> Option<usize> {
+        self.opened()
+            .position(|(_, token)| self.table.token_occurs(token, ty))
     }
 
-    /// 地点の引数を領域の範囲の中で検査する。範囲は引数の検査だけを包む。呼び出しのほかの部分の型は外の深さで作る
-    /// ので、範囲の外へは束縛を通してしか出ない (docs/spec/types.mdの「`run_heap`の適用」)。
-    pub(super) fn region_argument(&mut self, region: Region, check: impl FnOnce(&mut Self)) {
-        self.with_scope(|this| {
-            this.open_region(region);
-            check(this);
-            None
-        });
+    /// 型の中に、パターンが開いた領域があるか。
+    pub(super) fn is_opened(&self, ty: Ty) -> bool {
+        self.opening(ty).is_some()
     }
 
-    /// 具体化した`run_heap`の型`(Unit -> <Heap ?h | ?e> ?a) -> <?e> ?a`の`?h`と`?a`。
-    pub(super) fn region_parts(&self, callee: Ty) -> (Ty, Ty) {
-        let TyShape::Fn { param, .. } = *self.table.shape(callee) else {
-            unreachable!("`run_heap` is a function")
+    /// `at`を、領域を開いたパターンの変数が見えるか。
+    pub(super) fn below_opening(&self, at: TextRange) -> bool {
+        self.opened()
+            .any(|(scope, _)| scope.inside.contains_range(at))
+    }
+
+    /// 本体の値の型が、開いた領域の代わりにシグネチャの領域を求められたか。領域のほかも違えば、包んでも直らない。
+    pub(super) fn leaves_opening(&self, [expected, found]: [Ty; 2]) -> bool {
+        let mut leaves = false;
+        let mut seen = FxHashSet::default();
+        let mut pairs = vec![(expected, found)];
+        while let Some((expected, found)) = pairs.pop() {
+            let (expected, found) = (self.table.resolve(expected), self.table.resolve(found));
+            if expected == found || !seen.insert((expected, found)) {
+                continue;
+            }
+            match (self.table.shape(expected), self.table.shape(found)) {
+                (TyShape::Con(own, wants, _), TyShape::Con(other, has, _)) if own == other => {
+                    let regions = &self.program[*own].region_params;
+                    for ((&want, &has), &region) in wants.iter().zip(has).zip(regions) {
+                        if region {
+                            leaves |= self.is_opened(has);
+                        } else {
+                            pairs.push((want, has));
+                        }
+                    }
+                }
+                (TyShape::Tuple(wants), TyShape::Tuple(has)) if wants.len() == has.len() => {
+                    pairs.extend(wants.iter().copied().zip(has.iter().copied()));
+                }
+                (
+                    TyShape::Fn { param, ret, .. },
+                    TyShape::Fn {
+                        param: own_param,
+                        ret: own_ret,
+                        ..
+                    },
+                ) => pairs.extend([(*param, *own_param), (*ret, *own_ret)]),
+                (TyShape::Var(_) | TyShape::Error, _) | (_, TyShape::Var(_) | TyShape::Error) => {}
+                (TyShape::Rigid(want), TyShape::Rigid(has)) if want == has => {}
+                _ => return false,
+            }
+        }
+        leaves
+    }
+
+    /// `callee`の引数`index`の、`Arena`を求める所にある`data`の値を開くコンストラクタ。`Arena`のモジュールの、持ち主を返さない
+    /// 関数 (`finish`と`close`) だけを見る。ほかの引数にも結果にも領域を決める所がないので、開いた値を渡せば必ず型が合う。
+    pub(super) fn opening_of(
+        &self,
+        [expected, found]: [Ty; 2],
+        callee: ExprId,
+        index: usize,
+    ) -> Option<String> {
+        let program = self.program;
+        let head = |ty| match *self.table.shape(self.table.resolve(ty)) {
+            TyShape::Con(id, ..) => Some(id),
+            _ => None,
         };
-        let TyShape::Fn { row, ret, .. } = self.table.shape(param) else {
-            unreachable!("the argument of `run_heap` is a function")
+        let arena = head(expected).filter(|&id| is_arena(program, id))?;
+        let ExprKind::Path(Res::Item(item)) = self.body.exprs[callee].kind else {
+            return None;
         };
-        debug_assert_eq!(
-            row.effects().len(),
-            1,
-            "the argument row of `run_heap` has the one label `Heap h`"
-        );
-        (row.args()[0], *ret)
+        if item.module() != arena.module || !declared(program, item).frees(index) {
+            return None;
+        }
+        let ctor = arena_constructor(program, self.function_id.module, head(found)?)?;
+        Some(self.names().constructor(ctor).to_string())
     }
 
-    /// 具体化した型の`?h`を、範囲の深さの新しいrigidな定数にする。`?h`は`path`が範囲の深さで作った新しい変数で、
-    /// 単一化は失敗しない。
-    fn open_region(&mut self, region: Region) {
-        let (var, ret) = self.region_parts(region.callee);
-        let linearity = self
-            .table
-            .var_linearity(var)
-            .expect("the region of `run_heap` is instantiated as a fresh variable");
-        let (rigid_ty, rigid) = self
-            .table
-            .fresh_region_rigid(&format!("h{}", region.site + 1), linearity);
-        // `?h`を範囲の前に束縛するか下げた道があれば、単一化が脱出を記録して地点が定数を失うので、どのビルドでも止める
-        assert!(
-            self.table.awaits_region(var),
-            "no bind reached the region variable before its scope"
-        );
-        // 失敗すれば、releaseビルドでも定数のない地点を受け入れてE2024が走らないので、必ず止める
-        self.table
-            .unify(var, rigid_ty)
-            .expect("a fresh variable unifies with the region constant");
-        let head = self.body.heap_sites[region.site];
-        self.typing.scopes.push(Scope {
-            kind: ScopeKind::Heap {
-                head,
-                arg: region.arg,
-                rigid,
-            },
-            tokens: vec![Token::Rigid(rigid)],
-            head: self.body.exprs[head].range,
-            inside: self.body.exprs[region.arg].range,
-            value: Some(ret),
-        });
-    }
-
-    /// 型とラベルに領域の定数が現れたら、それぞれの地点の頭を指す注記を診断に足す。`h1`がどの`run_heap`の定数かを
-    /// 示し、同じ名前のシグネチャの型変数と見分けるためである。2つ以上なら、入れ子の領域の外の`Ref`を中で直接使った
-    /// 誤りなので、そのnoteも足す。
+    /// 型とラベルに領域の定数が現れたら、それぞれの地点の頭を指す注記を診断に足す。`h1`がどのパターンの定数かを
+    /// 示し、同じ名前のシグネチャの型変数と見分けるためである。
     pub(super) fn region_labels(
         &self,
         mut diagnostic: Diagnostic,
         tys: &[Ty],
         labels: &[&Label],
     ) -> Diagnostic {
-        let shown: Vec<_> = self
-            .typing
-            .scopes
-            .iter()
-            .filter_map(|scope| match scope.kind {
-                ScopeKind::Heap { head, rigid, .. } => Some((head, rigid)),
-                ScopeKind::Var { .. } | ScopeKind::Clause { .. } => None,
-            })
-            .filter(|&(_, rigid)| {
-                let token = Token::Rigid(rigid);
-                tys.iter().any(|&ty| self.table.token_occurs(token, ty))
-                    || labels
-                        .iter()
-                        .any(|label| self.table.label_carries(token, label))
-            })
-            .collect();
-        let nested = shown.len() >= 2;
-        for (head, rigid) in shown {
-            diagnostic = diagnostic.with_secondary(DiagnosticLabel::new(
-                self.file(),
-                self.body.exprs[head].range,
-                format!(
-                    "`{}` is the region of this `run_heap`",
-                    self.table.rigid_name(rigid)
-                ),
-            ));
-        }
-        if nested {
-            diagnostic = diagnostic
-                .with_note("a `Ref` of one `run_heap` cannot be used directly inside another");
+        for (scope, token) in self.opened() {
+            let shown = tys.iter().any(|&ty| self.table.token_occurs(token, ty))
+                || (labels.iter()).any(|label| self.table.label_carries(token, label));
+            let Token::Rigid(rigid) = token else {
+                unreachable!("a region is a rigid type variable")
+            };
+            if shown {
+                diagnostic = diagnostic.with_secondary(DiagnosticLabel::new(
+                    self.file(),
+                    scope.head,
+                    format!(
+                        "`{}` is the region opened here",
+                        self.table.rigid_name(rigid)
+                    ),
+                ));
+            }
         }
         diagnostic
     }

@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaRebox.em
+---
+error[E2002]: `finish` performs `Heap h1`, which the signature of `main` does not allow
+  --> check-fail/types/arenaRebox.em:10:18
+   |
+ 5 | main : Unit -> <IO, Panic> Unit
+   |        ------------------------ the row of this signature does not include it
+ 6 | main () =
+ 7 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+...
+10 |   println (show (finish b (fn _ -> get p)))
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed

@@ -3,18 +3,15 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/linearity/heap_multi_label.em
 ---
-error[E3006]: `run_heap` keeps a linear value alive across a call that may resume more than once
-  --> check-fail/linearity/heap_multi_label.em:8:11
+error[E3006]: `finish` keeps a linear value alive across a call that may resume more than once
+  --> check-fail/linearity/heap_multi_label.em:8:41
    |
- 8 | pick () = run_heap (fn () ->
-   |           ^^^^^^^^ `run_heap` is used here
+ 8 | pick () = let New own = Arena.new () in finish own (fn rg ->
+   |                                         ^^^^^^ `finish` is used here
    |
-  ::: <std>/Heap.em:18:3
+  ::: <std>/Arena.em:35:11
    |
-18 |   handle body () from region_new () with
-   |   -------------------------------------- a value is kept alive across this call
-...
-22 |       v
-   |       - a value is kept alive across this call
+35 |   let v = body r
+   |           ------ `a` is kept alive across this call
    |
    = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again

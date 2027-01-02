@@ -2047,16 +2047,16 @@ fn f(o.0: obj) -> int {
 fn a_heap_get_is_owned_and_a_set_consumes_its_value() {
     let text = format!(
         "{ENTRY}fn f(r.0: int, m.1: obj) -> tobj {{
-  let a.2: tobj = extern std.Heap.get(r.0)
-  let u.3: unit = extern std.Heap.set(r.0, m.1)
+  let a.2: tobj = extern std.Arena.get(r.0)
+  let u.3: unit = extern std.Arena.set(r.0, m.1)
   return a.2
 }}
 "
     );
     insta::assert_snapshot!(function(&passes_text(&text, Pass::Perceus), "f"), @"
     fn f(r.0: int, m.1: obj) -> tobj {
-      let a.2: tobj = extern std.Heap.get(r.0)
-      let u.3: unit = extern std.Heap.set(r.0, m.1)
+      let a.2: tobj = extern std.Arena.get(r.0)
+      let u.3: unit = extern std.Arena.set(r.0, m.1)
       return a.2
     }
     ");

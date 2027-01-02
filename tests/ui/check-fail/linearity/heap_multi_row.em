@@ -1,12 +1,12 @@
--- E3006: rowの変数を通しても同じである。`twice`の`e`に`multi`の操作が入ると、`run_heap`の領域が2度使われる
-import std.Heap (run_heap, new, get)
+-- E3006: rowの変数を通しても同じである。`twice`の`e`に`multi`の操作が入ると、`finish`の領域が2度使われる
+import std.Arena (NewArena (..), finish, ref, get)
 
 effect Choose where
   multi choose : Unit -> Bool
 
 twice : (Unit -> <e> Int) -> <Panic | e> Int
-twice f = run_heap (fn () ->
-  let r = new 1
+twice f = let New own = Arena.new () in finish own (fn rg ->
+  let r = ref rg 1
   f () + get r)
 
 main : Unit -> <IO, Panic> Unit

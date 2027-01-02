@@ -19,11 +19,12 @@ pub(crate) struct EffectFacts {
     pub key: u32,
     /// 型引数の数。
     pub arity: u32,
-    /// externのエフェクト。ユーザーのモジュールのextern (E1033)も含め、誤りを重ねない。型引数を書いたもの (E0011)は含めない。
+    /// externのエフェクト。ユーザーのモジュールのextern (E1033)は、型引数がなければ含め、あればふつうのエフェクトとして
+    /// 扱う。どちらも誤りを重ねないためである。
     ///
     /// `IO`の失敗は実行の時点で最も近い`try_io`に届くので、どちらの`IO`に届いても同じである
-    /// (docs/spec/effects.mdの「健全性」)。そこでexternのエフェクトは、集合の中で重なったら1つにまとめ、`mask`に入れない
-    /// (docs/spec/types.mdの「推論」)。
+    /// (docs/spec/effects.mdの「健全性」)。そこでexternのエフェクトのラベルは、型引数が同じなら1つとみなし、`mask`に
+    /// 入れない (docs/spec/types.mdの「許しのラベルを決める」)。
     pub external: bool,
     /// `var`の地点のエフェクト。深さを持ち、脱出の検査が重みを数える。
     pub scoped: bool,
@@ -37,6 +38,12 @@ impl EffectFacts {
     /// yieldしない (docs/spec/types.mdの「row の具体化の記録」)。
     fn may_yield(&self) -> bool {
         !self.external && self.multiplicity != Multiplicity::Never
+    }
+
+    /// 型引数を持つexternのエフェクトか。そのラベルは領域の集合で、並びの順では対にしない
+    /// (docs/spec/types.mdの「許しのラベルを決める」)。その型引数は1つである (`Context::new`)。
+    pub fn is_set(&self) -> bool {
+        self.external && self.arity > 0
     }
 }
 
@@ -62,6 +69,8 @@ struct Node {
     multiplicity: Multiplicity,
     yields: bool,
     scoped: bool,
+    /// 許し (externのエフェクト) の数。
+    permits: u32,
     kind: Kind,
 }
 
@@ -84,6 +93,13 @@ pub(crate) struct Leaf {
     pub effect: EffectId,
     pub count: u32,
     pub facts: EffectFacts,
+}
+
+impl Leaf {
+    /// ラベルの型引数の数の和。
+    pub fn args(&self) -> usize {
+        (self.count * self.facts.arity) as usize
+    }
 }
 
 impl EffectSet {
@@ -131,6 +147,11 @@ impl EffectSet {
     /// yieldしうるラベルがあるか。
     pub(crate) fn may_yield(&self) -> bool {
         self.0.as_ref().is_some_and(|node| node.yields)
+    }
+
+    /// 許し (externのエフェクト) の数。
+    pub(crate) fn permits(&self) -> usize {
+        self.0.as_ref().map_or(0, |node| node.permits as usize)
     }
 
     /// 鍵`key`のエフェクトの重なり。
@@ -373,6 +394,7 @@ impl EffectSets {
                     multiplicity: facts.multiplicity,
                     yields: facts.may_yield(),
                     scoped: facts.scoped,
+                    permits: facts.external.into(),
                     kind,
                 }
             }
@@ -387,6 +409,7 @@ impl EffectSets {
                     multiplicity: a.multiplicity.max(b.multiplicity),
                     yields: a.yields || b.yields,
                     scoped: a.scoped || b.scoped,
+                    permits: a.permits + b.permits,
                     kind,
                 }
             }
@@ -447,7 +470,9 @@ impl EffectSets {
 
     /// `effect`を`count`回持つ集合。
     pub fn single(&mut self, effect: EffectId, facts: EffectFacts, count: u32) -> EffectSet {
-        let count = if facts.external { count.min(1) } else { count };
+        // 型引数を持つラベルは型引数を見ないと重なりが分からないので、対にするときにまとめる (`Table::match_equal`)
+        let once = facts.external && facts.arity == 0;
+        let count = if once { count.min(1) } else { count };
         self.leaf(Leaf {
             effect,
             count,
@@ -780,7 +805,7 @@ mod tests {
                 }
             };
             for (key, count) in &mut counts {
-                if facts(*key).external {
+                if facts(*key).external && facts(*key).arity == 0 {
                     *count = (*count).min(1);
                 }
             }

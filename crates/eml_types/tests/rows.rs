@@ -206,12 +206,12 @@ main () =
 #[test]
 fn a_row_reached_only_from_a_capture_closes() {
     // `g` を呼ばないので、捕まえた `h` の row にはどの引数からもエフェクトが入らない。`h x` と `go 1` の包含が、呼び出し先の
-    // `h` と `go` の row を `<>` に閉じる。呼ばれない `g` の row は開いたまま残る
+    // `h`と`go`のrowを`<>`に閉じる。呼ばれない`g`のrowも、何も求められないので閉じる
     let text = "f : Unit -> Int\nf () =\n  let g = fn h -> (let go x = h x in go 1)\n  0";
     insta::assert_snapshot!(check_text(text), @"
     -- Main
     f : Unit -> Int
-      g@3:7 : (Int -> _) -> <_> _
+      g@3:7 : (Int -> _) -> _
       h@3:14 : Int -> _
       go@3:24 : Int -> _
       x@3:27 : Int
@@ -241,12 +241,12 @@ fn a_deferred_self_call_reports_against_the_row_at_the_call() {
 #[test]
 fn a_row_reached_only_from_a_parameter_closes() {
     // `app` を呼ばないので、引数 `g` の row にはどの引数からもエフェクトが入らない。`g ()` の包含が `g` の row を `<>` に
-    // 閉じる。呼ばれない `app` の row は開いたまま残る
+    // 閉じる。呼ばれない`app`のrowも、何も求められないので閉じる
     let text = "f : Unit -> Int\nf () =\n  let app g = g ()\n  0";
     insta::assert_snapshot!(check_text(text), @"
     -- Main
     f : Unit -> Int
-      app@3:7 : (Unit -> _) -> <_> _
+      app@3:7 : (Unit -> _) -> _
       g@3:11 : Unit -> _
     ");
 }
@@ -334,7 +334,7 @@ fn a_free_tail_in_the_ambient_label_argument_is_closed() {
     seq : Unit -> poly0 Int -> Int
       n@5:7 : Int
     f : Unit -> Int
-      h@9:7 : (Unit -> Int) -> <Store (Unit -> Int) | _> Int
+      h@9:7 : (Unit -> Int) -> <Store (Unit -> Int)> Int
       g@9:14 : Unit -> Int
     ");
 }
@@ -349,7 +349,7 @@ fn a_tail_outside_the_ambient_label_argument_is_closed() {
     seq : Unit -> poly0 Int -> Int
       n@5:7 : Int
     f : Unit -> Int
-      h@9:7 : (Unit -> Int) -> <Store Int | _> Int
+      h@9:7 : (Unit -> Int) -> <Store Int> Int
       g@9:14 : Unit -> Int
     ");
 }

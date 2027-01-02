@@ -1,0 +1,65 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaOpeningHelp.em
+---
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:14:18
+   |
+14 | ofPlain s = size s
+   |             ---- argument 1 of `size`
+   |                  ^ expected `Int`, found `Cell`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:18:12
+   |
+18 | ofPattern (Pair r n) = n
+   |            ^^^^^^^^ expected `Int`, found `Pair`
+   |
+   = note: `Pair` is a constructor of `Pair`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:21:16
+   |
+21 | ofCellPattern (Cell r) = 0
+   |                ^^^^^^ expected `Ref h Int`, found `Cell`
+   |
+   = note: `Cell` is a constructor of `Cell`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:25:12
+   |
+24 | ofCell : Cell -> Ref h Int
+   |          ----------------- expected because of the signature of `ofCell`
+25 | ofCell s = s
+   |            ^ expected `Ref h Int`, found `Cell`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:30:18
+   |
+30 | ofKept s = close s
+   |            ----- argument 1 of `close`
+   |                  ^ expected `Arena _`, found `Kept`
+   |
+   = help: `Kept` hides its region; open it with a pattern first, as in `let Kept … = …`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:36:21
+   |
+36 | ofChoice s = finish s (fn _ -> 1)
+   |              ------ argument 1 of `finish`
+   |                     ^ expected `Arena _`, found `Choice`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:42:7
+   |
+42 |   run s
+   |   --- argument 1 of `run`
+   |       ^ expected `Arena _`, found `NewArena`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:46:21
+   |
+46 | ofWithin s = within s (fn _ -> 1)
+   |              ------ argument 1 of `within`
+   |                     ^ expected `Arena _`, found `NewArena`

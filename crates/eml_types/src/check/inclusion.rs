@@ -1,21 +1,19 @@
-//! 呼び出しの row の包含を、本体の検査の後でまとめて解く (docs/spec/types.md の「推論」)。呼び出し先の row の末尾が
-//! row 変数の呼び出しは、末尾を今の row と単一化せずに包含として積んでおき、ここで最小の解を求める。
+//! 呼び出しのrowの包含のうち、本体の検査の後で決まること (docs/spec/types.mdの「呼び出しの包含を解く」)。包含は
+//! 積みながら解くので (`table/flow.rs`)、ここは、rowを終えること、領域のラベル、後から分かった誤り、`mask`を受け持つ。
 
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::BTreeMap;
 
-use eml_hir::ExprId;
-use rustc_hash::{FxHashMap, FxHashSet};
+use eml_diagnostics::{Diagnostic, Label};
+use eml_hir::{ExprId, ExprKind};
 
-use crate::kind::KindReason;
-use crate::table::{Row, RowVar, Tail, Ty};
+use crate::codes;
+use crate::table::{LateFailure, Refusal, Row, Ty, TyShape, UnifyError, Use};
 
 use super::body::{AmbientId, BodyCheck};
 use super::report::AmbientSource;
 
-/// 「呼び出し先の row `callee` が今の row `ambient` に含まれる」という制約。`callee` は、積んだ時点で解いた呼び出し先の
-/// row 全体である。明示したラベルも持たせるのは、`mask` の残す数がその数で決まるためである。
-pub(super) struct Inclusion {
+/// 本体の後でもう一度見る呼び出し。
+pub(super) struct Call {
     pub(super) callee: Row,
     pub(super) ambient: AmbientId,
     pub(super) source: AmbientSource,
@@ -24,231 +22,153 @@ pub(super) struct Inclusion {
     pub(super) name: String,
 }
 
-/// 包含を1回たどった結果。
-struct Visit {
-    /// 呼び出し先の末尾。変数なら、それが束縛されたときにもう一度たどる。
-    waits: Tail,
-    /// 束縛した今のrowの末尾。何も束縛しなければ`Closed`である。
-    bound: Tail,
-}
-
-impl Visit {
-    /// 何も束縛せず、もうたどらなくてよい。
-    const DONE: Visit = Visit {
-        waits: Tail::Closed,
-        bound: Tail::Closed,
-    };
-}
-
 impl BodyCheck<'_, '_> {
-    /// 積んだ包含を、ラベルの固定点、rigid な末尾の固定点、閉じる、確かめるの順に解く。`query` は REPL の `:type` で
-    /// 問い合わせた式の型で、そこから閉じずに残す row 変数を決める。
+    /// rowの末尾を決め、領域のラベルを流し、誤りと`mask`を記録する。`query`はREPLの`:type`で問い合わせた式の型で、
+    /// そこから届く末尾は閉じない。
     pub(super) fn solve_inclusions(&mut self, query: &[Ty]) {
-        let inclusions = std::mem::take(&mut self.inclusions);
-        self.add_missing_labels(&inclusions);
-        self.extend_to_rigid_tails(&inclusions);
-        let keep = self.kept_open(&inclusions, query);
-        self.close_unused_tails(&inclusions, &keep);
-        self.check_inclusions(inclusions);
+        self.table.run_deferred();
+        let keep = self.table.keep_open(query);
+        self.table.end_rows();
+        let refusals = self.table.solve_regions(query);
+        let refusals = self.report_undecided(refusals);
+        self.table.close_rows(&self.ambients, &keep);
+        self.table.close_regions();
+        let late = self.table.late_failures();
+        self.report_late(late, refusals);
         self.report_missing_effects();
+        let calls = std::mem::take(&mut self.calls);
+        for call in &calls {
+            let ambient = self.ambients[call.ambient.0 as usize].clone();
+            let masks = &mut self.typing.mask_table;
+            if let Some(mask) = self.table.call_mask(&call.callee, &ambient, masks) {
+                self.typing.masks.insert(call.key, mask);
+            }
+        }
     }
 
-    /// 閉じずに残す row 変数。問い合わせた式の型に現れる変数と、それを末尾に持つ呼び出し先の包含の今の row の末尾を、
-    /// 外側へたどって集める。途中のラムダやローカル関数の row を閉じると、4 の単一化で問い合わせの型の変数まで `<>` に
-    /// 決まり、`:type fn f xs -> List.map (fn x -> f x) xs` の row が消えるためである。ただし、今の row と共有する末尾で、
-    /// 今の row が呼び出し先より多くラベルを持つものは残さない。開いたままでは 4 の単一化が必ず誤りにし、閉じる解しか
-    /// ないためである (自分の handler の中で自分を呼ぶローカル関数を問い合わせる形。docs/spec/types.md の「REPL の入力」)。
-    fn kept_open(&mut self, inclusions: &[Inclusion], query: &[Ty]) -> FxHashSet<RowVar> {
-        let (_, roots) = self.table.unsolved(query.iter().copied());
-        if roots.is_empty() {
-            return FxHashSet::default();
-        }
-        let mut closing: FxHashSet<RowVar> = FxHashSet::default();
-        let mut outward: FxHashMap<RowVar, Vec<RowVar>> = FxHashMap::default();
-        for inclusion in inclusions {
-            let (Tail::Var(callee), Tail::Var(ambient)) = (
-                self.table.resolved_tail(&inclusion.callee),
-                self.ambient_tail(inclusion),
-            ) else {
-                continue;
-            };
-            if callee == ambient {
-                let inner = self.table.resolve_row(&inclusion.callee);
-                let extra = self
-                    .table
-                    .missing_from(&self.resolved_ambient(inclusion.ambient), &inner);
-                if !extra.effects().is_empty() {
-                    closing.insert(callee);
-                }
-            } else if !self.table.is_rigid_row(ambient) {
-                outward.entry(callee).or_default().push(ambient);
-            }
-        }
-        let mut keep: FxHashSet<RowVar> = FxHashSet::default();
-        let mut work: Vec<RowVar> = roots;
-        while let Some(var) = work.pop() {
-            if closing.contains(&var) || !keep.insert(var) {
-                continue;
-            }
-            work.extend(outward.get(&var).into_iter().flatten().copied());
-        }
-        keep
+    /// 型`found`の値を`expected`の型の所で使う。
+    pub(super) fn fit(&mut self, found: Ty, expected: Ty) -> Result<(), UnifyError> {
+        self.uses.push(Use::Fit(found, expected));
+        self.table.flow_into(found, expected)
     }
 
-    /// 何も足さなくなるまで、呼び出し先の row の今のラベルのうち足りないものを、今の row の自由な末尾に足す。
-    fn add_missing_labels(&mut self, inclusions: &[Inclusion]) {
-        // 足すラベルは、どれも始めたときにいずれかの呼び出し先か今のrowにあったラベルの写しである。有限の最小の解では、
-        // あるrowの1つのエフェクトのラベルは、始めたときのrowから写ってきたものを重ねても、異なるrowのそのエフェクトの
-        // ラベルの数の和を超えない。上限は、rowごとに、1つのエフェクトのラベルの数の最大を取って足した1つの数にする。
-        // どのエフェクトの和もこれを超えず、rowごとに定数の手間で済む。呼び出しの輪をたどるたびに数が増える場合
-        // (ローカル関数を値として渡したときや、高階の関数のrowで呼び出し先のrowの手前にラベルが付く場合) は有限の解が
-        // なく、いずれ上限を超える。超えた呼び出し先からは足さないので、固定点は止まり、後の確かめがE2002を報告する。
-        // 呼び出し先と今のrowが末尾を共有するときも足さない。足すたびに呼び出し先も伸びるためで、呼び出し先の自由な
-        // 末尾を使わないことと同じである
-        let mut rows: FxHashSet<Row> = FxHashSet::default();
-        for inclusion in inclusions {
-            rows.insert(self.resolved_ambient(inclusion.ambient));
-            rows.insert(self.table.resolve_row(&inclusion.callee));
-        }
-        #[expect(clippy::disallowed_methods, reason = "和は順によらない")]
-        let limit: usize = rows.iter().map(|row| row.effects().repeat()).sum();
-        self.sweep(inclusions.len(), |this, index| {
-            let inclusion = &inclusions[index];
-            let callee = this.table.resolve_row(&inclusion.callee);
-            if callee.effects().repeat() > limit {
-                return Visit::DONE;
-            }
-            let waits = callee.tail;
-            let ambient = this.resolved_ambient(inclusion.ambient);
-            let missing = this.table.missing_from(&callee, &ambient);
-            if missing.effects().is_empty() {
-                return Visit {
-                    waits,
-                    ..Visit::DONE
-                };
-            }
-            let ambient = ambient.tail;
-            // 足せない呼び出し先は、伸びても足せないままである
-            if waits == ambient {
-                return Visit::DONE;
-            }
-            let end = Row::end(ambient);
-            match this.at_call(inclusion, |this| this.table.add_labels(&end, missing)) {
-                Ok(true) => Visit {
-                    waits,
-                    bound: ambient,
-                },
-                Ok(false) => Visit::DONE,
-                Err(_) => {
-                    this.report_infinite_row(inclusion);
-                    Visit::DONE
-                }
-            }
+    /// 型`a`の値を、等しい型`b`の所で使う。
+    pub(super) fn equate(&mut self, a: Ty, b: Ty) -> Result<(), UnifyError> {
+        self.uses.push(Use::Fit(a, b));
+        self.table.unify(a, b)
+    }
+
+    /// 値を読んで、背骨の閉じたrowを手前の`count`本だけ開く。
+    pub(super) fn read_open(&mut self, ty: Ty, count: usize) -> Ty {
+        let opened = self.table.open_spine_prefix(ty, count);
+        self.uses.push(Use::Open(ty, opened));
+        opened
+    }
+
+    /// 本体の読みが使った所をすべて、解き終えた型の上でもう一度確かめる (docs/spec/types.mdの「呼び出しの包含を解
+    /// く」)。
+    pub(super) fn check_uses(&mut self) -> bool {
+        debug_assert!(
+            self.holds_errors() || self.calls_are_listed(),
+            "the reading lists the row of every argument and every use of a variable"
+        );
+        self.table.uses_hold(&self.uses, self.function_id.module)
+    }
+
+    /// 読んだ本体に誤りがあるか。宣言の誤りが届いた本体も含む。
+    fn holds_errors(&self) -> bool {
+        self.body.has_errors
+            || eml_diagnostics::has_errors(self.diagnostics)
+            || (self.typing.exprs.values())
+                .any(|&ty| matches!(self.table.shape(ty), TyShape::Error))
+    }
+
+    /// 型を付けた呼び出しの引数と、変数と添字を使う式に、1つずつ項目があるか。扉は結果を見ずに積むので、数だけで漏れが
+    /// 分かる。`(f a) b`を1つの呼び出しにまとめた後の、型の付かない節は数えない。
+    fn calls_are_listed(&self) -> bool {
+        let calls = (self.typing.exprs.iter()).map(|(id, _)| match &self.body.exprs[id].kind {
+            ExprKind::Call { args, .. } => args.len(),
+            ExprKind::VarGet(_)
+            | ExprKind::Assign { .. }
+            | ExprKind::IndexAssign { .. }
+            | ExprKind::Index { .. } => 1,
+            _ => 0,
         });
+        let listed = (self.uses.iter()).filter(|item| matches!(item, Use::Call(..)));
+        listed.count() == calls.sum::<usize>()
     }
 
-    /// 包含を積んだ順に繰り返したどり、どの末尾も束縛されなくなるまで続ける。2周目からは、呼び出し先の末尾が前に
-    /// たどった後で束縛された包含だけをたどる。ほかの包含をたどっても何も変わらないので、束縛とその順は、毎回すべてを
-    /// たどるのと同じである。すべてをたどると、呼ばれる関数が後にある呼び出しの列で、1周に1つしか進まず、手間が
-    /// 包含の数の2乗になる(docs/spec/types.mdの「呼び出しの包含を解く」)。
-    fn sweep(&mut self, count: usize, mut visit: impl FnMut(&mut Self, usize) -> Visit) {
-        // たどる周と包含の番号。番号の順に並んでいるので、初めからヒープの形である
-        let mut due: BinaryHeap<Reverse<(usize, usize)>> =
-            (0..count).map(|index| Reverse((0, index))).collect();
-        let mut waiting: FxHashMap<RowVar, Vec<usize>> = FxHashMap::default();
-        while let Some(Reverse((round, index))) = due.pop() {
-            let Visit { waits, bound } = visit(self, index);
-            if let Tail::Var(callee) = waits {
-                waiting.entry(callee).or_default().push(index);
-            }
-            if let Tail::Var(ambient) = bound {
-                for grown in waiting.remove(&ambient).into_iter().flatten() {
-                    due.push(Reverse((round + usize::from(grown <= index), grown)));
+    /// 後から分かった誤りを、呼び出しごとにまとめて報告する。
+    fn report_late(&mut self, late: Vec<LateFailure>, refusals: Vec<Refusal>) {
+        let mut errors: BTreeMap<u32, UnifyError> = BTreeMap::new();
+        for LateFailure { call, error } in late {
+            self.add_late(&mut errors, call, error);
+        }
+        for refusal in refusals {
+            match refusal.call {
+                Some(call) => {
+                    let missing = refusal.missing.iter().map(|label| label.effect);
+                    let error = UnifyError::MissingEffects(self.table.context.collect(missing));
+                    self.add_late(&mut errors, call, error);
                 }
+                None => self.report_row_pair(&refusal),
             }
         }
-    }
-
-    /// ラベルを足すと今のrowが自分を含む呼び出しをE2005にする。予算より深い束ね手を閉路のパスが報告するときと
-    /// 同じく、ラベルを持ち込む呼び出しを指す。
-    fn report_infinite_row(&mut self, inclusion: &Inclusion) {
-        if self.failed_calls.insert(inclusion.key.0) {
-            let range = self.body.exprs[inclusion.key.0].range;
-            self.diagnostics
-                .push(super::infinite_type(self.file, range));
-        }
-    }
-
-    /// 呼び出し先の row の末尾が rigid な変数なら、今の row の自由な末尾をその変数に束縛する。ラベルを足し終えた後で
-    /// 束縛するので、呼ぶ順序によらない。
-    fn extend_to_rigid_tails(&mut self, inclusions: &[Inclusion]) {
-        self.sweep(inclusions.len(), |this, index| {
-            let inclusion = &inclusions[index];
-            let waits = this.table.resolved_tail(&inclusion.callee);
-            let Tail::Var(rigid) = waits else {
-                return Visit::DONE;
-            };
-            if !this.table.is_rigid_row(rigid) {
-                return Visit {
-                    waits,
-                    ..Visit::DONE
-                };
-            }
-            let ambient = this.ambient_tail(inclusion);
-            let end = Row::end(ambient);
-            if this.at_call(inclusion, |this| this.table.extend_to_rigid(&end, rigid)) {
-                Visit {
-                    bound: ambient,
-                    ..Visit::DONE
-                }
-            } else {
-                Visit::DONE
-            }
-        });
-    }
-
-    /// どの引数からもエフェクトが入らなかった呼び出し先の末尾を`<>`に閉じる。ラベルとrigidな末尾は前の2つの手順で
-    /// もうrowに入っているので、残った自由な末尾にはどこにも求めがなく、`<>`が最小の解である。今のrowと共有する
-    /// 末尾も、今のrowのラベルの型引数に現れる末尾も閉じる。閉じないと、後の確かめの単一化がそれを自分を含むrowに
-    /// して、有限の型を持つ本体がE2005になる。閉じた呼び出し先のラベルは今のrowの最も内側のラベルと対になり、節の
-    /// 継続`k`を同じエフェクトのhandlerの中で呼ぶ形でも、rigidな末尾の`mask`と同じhandlerに届く
-    /// (docs/spec/types.mdの「呼び出しの包含を解く」)。型は歩かないので、時間は包含の数に比例する。
-    fn close_unused_tails(&mut self, inclusions: &[Inclusion], keep: &FxHashSet<RowVar>) {
-        for inclusion in inclusions {
-            self.at_call(inclusion, |this| {
-                this.table.close_free_tail(&inclusion.callee, keep)
-            });
-        }
-    }
-
-    /// 包含を積んだ順に確かめ、誤りと `mask` を呼び出しの位置で記録する。
-    fn check_inclusions(&mut self, inclusions: Vec<Inclusion>) {
-        for inclusion in inclusions {
-            let Inclusion {
-                callee,
+        for (call, error) in errors {
+            let &Call {
+                ref callee,
                 ambient,
-                source,
+                ref source,
                 key,
-                name,
-            } = inclusion;
-            let range = self.body.exprs[key.0].range;
-            let report = !self.failed_calls.contains(&key.0);
-            let included = self.with_ambient(ambient, source, |this| {
-                this.include_call_row(callee, key, range, &name, report)
-            });
-            if !included {
-                self.failed_calls.insert(key.0);
+                ref name,
+            } = &self.calls[call as usize];
+            let (callee, key, name) = (callee.clone(), key, name.clone());
+            let (ambient, source) = (ambient, source.clone());
+            if !self.failed_calls.insert(key.0) {
+                continue;
             }
+            let range = self.body.exprs[key.0].range;
+            self.with_ambient(ambient, source, |this| {
+                this.report_call_row(error, &callee, range, &name);
+            });
         }
     }
 
-    fn ambient_tail(&self, inclusion: &Inclusion) -> Tail {
-        self.table.resolved_tail(self.ambient(inclusion.ambient))
+    /// 呼び出しの最初の誤りを残す。足りないエフェクトは1つにまとめる。
+    fn add_late(&self, errors: &mut BTreeMap<u32, UnifyError>, call: u32, error: UnifyError) {
+        match (errors.get_mut(&call), error) {
+            (None, error) => {
+                errors.insert(call, error);
+            }
+            (Some(UnifyError::MissingEffects(all)), UnifyError::MissingEffects(more)) => {
+                *all = self.table.context.plus(all, &more);
+            }
+            (Some(_), _) => {}
+        }
     }
 
-    /// row を束縛すると多重度の制約が足されるので、その由来を包含の呼び出しの範囲にする。
-    fn at_call<T>(&mut self, inclusion: &Inclusion, change: impl FnOnce(&mut Self) -> T) -> T {
-        let range = self.body.exprs[inclusion.key.0].range;
-        self.with_kind_origin(range, KindReason::Unified, change)
+    /// 本体を読み終えてから、2つの関数型のrowが合わないと分かったときのE2001。
+    fn report_row_pair(&mut self, pair: &Refusal) {
+        let labels = self.table.absent_set_labels(&pair.from, &pair.to);
+        // 領域を誤りの跡にした後は、もう足りないものがない
+        let Some(first) = labels.first() else {
+            return;
+        };
+        let shown = self.show_label(first);
+        let span = pair.origin.origin().map(|origin| origin.span);
+        let range = span.map_or(self.body.exprs[self.body.root].range, |span| span.range);
+        let diagnostic = Diagnostic::error(
+            codes::TYPE_MISMATCH,
+            "mismatched types",
+            Label::new(
+                self.file(),
+                range,
+                format!(
+                    "two function types must be equal here, but only one of them performs `{shown}`"
+                ),
+            ),
+        );
+        let diagnostic = self.region_labels(diagnostic, &[], &labels.iter().collect::<Vec<_>>());
+        self.diagnostics.push(diagnostic);
     }
 }

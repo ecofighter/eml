@@ -40,6 +40,7 @@ impl ItemLowering<'_> {
                 effects.alloc(EffectDef {
                     name: item.name.clone(),
                     generics,
+                    region_params: Vec::new(),
                     operations: Vec::new(),
                     abstract_ops: item.public
                         && item.abstract_ops
@@ -206,7 +207,10 @@ impl ItemLowering<'_> {
                 TypeRefKind::Var(_) if effect_param => false,
                 TypeRefKind::Var(var) => !params.iter().any(|&param| mentions(types, param, var)),
                 TypeRefKind::Error => true,
-                TypeRefKind::Con(..) | TypeRefKind::Fn { .. } | TypeRefKind::Tuple(_) => false,
+                TypeRefKind::Con(..)
+                | TypeRefKind::Hidden(_)
+                | TypeRefKind::Fn { .. }
+                | TypeRefKind::Tuple(_) => false,
             };
             if !free {
                 let label = if effect_param {

@@ -232,13 +232,14 @@ main () =
 
 /// セルの行。`get`、`set`、`swap`を1つずつ持つ。
 const CELL: &str = "\
-import std.Heap (run_heap, new, get, set, swap)
+import std.Arena (NewArena (..), finish, ref, get, set, swap)
 import std.String
 
 main : Unit -> <IO, Panic> Unit
 main () =
-  let n = run_heap (fn () ->
-    let r = new \"a\"
+  let New own = Arena.new ()
+  let n = finish own (fn rg ->
+    let r = ref rg \"a\"
     set r \"b\"
     let old = swap r \"c\"
     String.byte_length old + String.byte_length (get r))
@@ -973,7 +974,7 @@ fn entry$main() -> unit {
 }
 fn get(r.0: int) -> tobj {
   scope s0: function \"get\" @\"a.em\":4:1..9:9
-  let x.1: tobj = extern std.Heap.get(r.0) @\"a.em\":5:3
+  let x.1: tobj = extern std.Arena.get(r.0) @\"a.em\":5:3
   return x.1 @\"a.em\":6:1
 }
 ",
@@ -1013,12 +1014,12 @@ fn entry$main() -> unit {
 }
 fn set(r.0: int, x.1: tobj) -> unit {
   scope s0: function \"set\" @\"a.em\":4:1..9:9
-  let u.2: unit = extern std.Heap.set(r.0, x.1) @\"a.em\":5:3
+  let u.2: unit = extern std.Arena.set(r.0, x.1) @\"a.em\":5:3
   return u.2 @\"a.em\":6:1
 }
 fn swap(r.0: int, x.1: tobj) -> tobj {
   scope s0: function \"swap\" @\"a.em\":7:1..9:9
-  let y.2: tobj = extern std.Heap.swap(r.0, x.1) @\"a.em\":8:3
+  let y.2: tobj = extern std.Arena.swap(r.0, x.1) @\"a.em\":8:3
   return y.2 @\"a.em\":9:1
 }
 ",

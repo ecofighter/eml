@@ -1,0 +1,5 @@
+# 何も決めなかった領域は、束縛の型では空の領域に決まり、後の入力の生きたセルとは合わない (docs/spec/types.mdの「推論」)
+> import std.Arena (NewArena (..), finish)
+> let next = fn r -> Arena.get r + 1
+> (let New own = Arena.new () in finish own (fn rg -> next (Arena.ref rg 1)))
+> :type fn r -> Arena.get r + 1

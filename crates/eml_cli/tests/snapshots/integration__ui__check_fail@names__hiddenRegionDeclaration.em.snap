@@ -1,0 +1,104 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/names/hiddenRegionDeclaration.em
+---
+error[E1067]: `a` is hidden but is not a region
+ --> check-fail/names/hiddenRegionDeclaration.em:4:23
+  |
+4 | data Value = | forall a. Value a
+  |                       ^ a field uses it as a type
+  |
+  = note: only a region can be hidden, as `h` in `forall h. New (Arena h)`
+
+error[E1067]: `a` is hidden but is not a region
+ --> check-fail/names/hiddenRegionDeclaration.em:6:23
+  |
+6 | data Shown = | forall a. Shown a (a -> String)
+  |                       ^ a field uses it as a type
+  |
+  = note: only a region can be hidden, as `h` in `forall h. New (Arena h)`
+
+error[E1067]: `h` is hidden but is not a region
+  --> check-fail/names/hiddenRegionDeclaration.em:10:23
+   |
+10 | data Hides = | forall h. Hides (Phantom h)
+   |                       ^ no field uses it as a region
+   |
+   = note: only a region can be hidden, as `h` in `forall h. New (Arena h)`
+
+error[E1067]: `h` is hidden but is not a region
+  --> check-fail/names/hiddenRegionDeclaration.em:12:24
+   |
+12 | data Unused = | forall h. Unused Int
+   |                        ^ no field uses it as a region
+   |
+   = note: only a region can be hidden, as `h` in `forall h. New (Arena h)`
+
+error[E1067]: `e` is hidden but is not a region
+  --> check-fail/names/hiddenRegionDeclaration.em:14:38
+   |
+14 | data Row = | forall e. Row (Unit -> <e> Unit)
+   |                                      ^ used as a row here
+   |
+   = note: only a region can be hidden, as `h` in `forall h. New (Arena h)`
+
+error[E1003]: `h` is defined more than once
+  --> check-fail/names/hiddenRegionDeclaration.em:16:24
+   |
+16 | data Both h = | forall h. Both (Ref h Int)
+   |           - first defined here
+   |                        ^ defined again here
+
+error[E1003]: `h` is defined more than once
+  --> check-fail/names/hiddenRegionDeclaration.em:18:25
+   |
+18 | data Twice = | forall h h. Twice (Ref h Int)
+   |                       - first defined here
+   |                         ^ defined again here
+
+error[E1067]: `h` is hidden but is not a region
+  --> check-fail/names/hiddenRegionDeclaration.em:20:23
+   |
+20 | data Mixed = | forall h. Mixed (Ref h h)
+   |                       ^ a field uses it as a type
+   |
+   = note: only a region can be hidden, as `h` in `forall h. New (Arena h)`
+
+error[E1067]: `h` is hidden but is not a region
+  --> check-fail/names/hiddenRegionDeclaration.em:30:25
+   |
+30 | data NotUsed = | forall h. NotUsed (Loop h)
+   |                         ^ no field uses it as a region
+   |
+   = note: only a region can be hidden, as `h` in `forall h. New (Arena h)`
+
+error[E1038]: `Derived` hides a region, so nothing can be derived for it
+  --> check-fail/names/hiddenRegionDeclaration.em:32:54
+   |
+32 | data Derived = | forall h. Derived (Cell h) deriving Eq
+   |                                                      ^^ write the instance by hand
+
+error[E1002]: cannot find type variable `h`
+  --> check-fail/names/hiddenRegionDeclaration.em:34:37
+   |
+34 | data Undeclared = | Undeclared (Ref h Int)
+   |                                     ^ not a parameter of this `data` declaration
+   |
+   = help: to hide a region, write `forall h.` before the constructor
+
+error[E1066]: the region of `Cell` must be a type variable
+  --> check-fail/names/hiddenRegionDeclaration.em:36:26
+   |
+36 | data Int2 = | Int2 (Cell Int)
+   |                          ^^^ not a type variable
+   |
+   = help: name the region with a type variable, such as `h`
+
+error[E1066]: the region of `Cell` must be a type variable
+  --> check-fail/names/hiddenRegionDeclaration.em:38:14
+   |
+38 | wrong : Cell Int -> <Panic> Int
+   |              ^^^ not a type variable
+   |
+   = help: name the region with a type variable, such as `h`

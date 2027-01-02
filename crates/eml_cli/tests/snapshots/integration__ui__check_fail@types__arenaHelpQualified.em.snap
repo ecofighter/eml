@@ -1,0 +1,44 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaHelpQualified.em
+---
+error[E2002]: `set` performs `Heap h`, which the signature of `bump` does not allow
+ --> check-fail/types/arenaHelpQualified.em:6:10
+  |
+5 | bump : Arena.Ref h Int -> <Panic> Unit
+  |        ------------------------------- the row of this signature does not include it
+6 | bump r = Arena.set r (Arena.get r + 1)
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h`
+  |
+  = help: add `Arena.Heap h` to the row of the signature of `bump`, as in `-> <Arena.Heap h> ...`
+
+error[E2002]: `get` performs `Heap h`, which the signature of `bump` does not allow
+ --> check-fail/types/arenaHelpQualified.em:6:23
+  |
+5 | bump : Arena.Ref h Int -> <Panic> Unit
+  |        ------------------------------- the row of this signature does not include it
+6 | bump r = Arena.set r (Arena.get r + 1)
+  |                       ^^^^^^^^^^^ this call performs `Heap h`
+  |
+  = help: add `Arena.Heap h` to the row of the signature of `bump`, as in `-> <Arena.Heap h> ...`
+
+error[E2002]: `fail` performs `Fail`, which the signature of `parse` does not allow
+  --> check-fail/types/arenaHelpQualified.em:14:27
+   |
+13 | parse : String -> <Panic> Int
+   |         --------------------- the row of this signature does not include it
+14 | parse s = if s == "" then F.fail "empty" else 1
+   |                           ^^^^^^^^^^^^^^ this call performs `Fail`
+   |
+   = help: add `F.Fail` to the row of the signature of `parse`, as in `-> <F.Fail> ...`
+
+error[E2002]: `stop` performs `Stop`, which the signature of `halt` does not allow
+  --> check-fail/types/arenaHelpQualified.em:17:11
+   |
+16 | halt : Unit -> Int
+   |        ----------- the row of this signature does not include it
+17 | halt () = stop Gone
+   |           ^^^^^^^^^ this call performs `Stop`
+   |
+   = help: add `Stop` to the row of the signature of `halt`, as in `-> <Stop> ...`

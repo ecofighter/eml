@@ -13,6 +13,8 @@ use eml_sched::error::{RunFault, RuntimeError};
 use eml_test_support::{CaptureHost, Sources, execute, link, on_run_thread};
 
 use crate::choice::mix;
+use crate::regions::REACHED;
+use crate::totals::SHAPES;
 
 static LAST_PANIC: Mutex<String> = Mutex::new(String::new());
 
@@ -232,6 +234,9 @@ fn runs(
     shapes: &mut BTreeSet<&'static str>,
 ) -> Result<(), Report> {
     let tasks = text.contains("std.Async");
+    // 領域の式は`par`と書き、ほかの式は`Par.par`と書く。数えるのは、どちらの式が渡したかが分かるrunだけである
+    let in_region = text.contains("= par (fn");
+    let only_region = in_region && !tasks && !text.contains("Par.par");
     let mut grid = vec![(1, Sched::InOrder)];
     if tasks || text.contains("std.Par") {
         grid.push(([2, 4, 8][(mix(state) % 3) as usize], Sched::InOrder));
@@ -262,9 +267,16 @@ fn runs(
                     for (count, shape) in [
                         (stats.yields, "yield"),
                         (stats.unwound_frames, "unwinding"),
-                        (stats.promotions, "par on another worker"),
+                        (
+                            stats.promotions * u64::from(!in_region),
+                            "par on another worker",
+                        ),
                         (finished.placed_tasks, "task on another worker"),
                         (stats.channel_ops + stats.channel_waits, "channel"),
+                        (
+                            stats.shared_objects * u64::from(only_region),
+                            "region on another worker",
+                        ),
                     ] {
                         if count > 0 {
                             shapes.insert(shape);
@@ -272,6 +284,11 @@ fn runs(
                     }
                 }
                 let Some(base) = &base else {
+                    for (shape, _) in SHAPES {
+                        if ran.out.contains(&format!("{REACHED}{shape}\n")) {
+                            shapes.insert(shape);
+                        }
+                    }
                     base = Some(ran);
                     continue;
                 };

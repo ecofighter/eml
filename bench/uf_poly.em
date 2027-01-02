@@ -2,7 +2,7 @@
 -- 補助を呼ぶ形の費用を測る
 import std.Array
 import std.Env
-import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.Arena (Heap, Ref, NewArena (..), finish, ref, get, set)
 import std.String
 
 rd : Ref h Int -> <Heap h | e> Int
@@ -12,9 +12,11 @@ wr : Ref h Int -> Int -> <Heap h | e> Unit
 wr r v = set r v
 
 uf : Int -> Int -> <Panic> Int
-uf n m = run_heap (fn () ->
-  let parent = Array.tabulate n (fn i -> new i)
-  let sizes = Array.tabulate n (fn _ -> new 1)
+uf n m =
+  let New a = Arena.new ()
+  use rg <- finish a
+  let parent = Array.tabulate n (fn i -> ref rg i)
+  let sizes = Array.tabulate n (fn _ -> ref rg 1)
   var seed = 42
   var comps = n
   let find x =
@@ -39,7 +41,7 @@ uf n m = run_heap (fn () ->
       else
         wr parent[b] a
         wr sizes[a] (sa + sb))
-  comps)
+  comps
 
 main : Unit -> <IO, Panic> Unit
 main () =

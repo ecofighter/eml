@@ -1,0 +1,26 @@
+# 空の領域は、束縛の型では`_`と書き、rowには書かない。問うた型が名指す領域は、どの領域にもなるので文字で書く (docs/spec/types.mdの「推論」)
+> import std.Arena (NewArena (..), Ref, Heap, finish, ref, get)
+> data Act h <e> = Act (Unit -> <Heap h | e> Int)
+> lift : (Unit -> <Heap x | e> Int) -> Act x <e>
+. lift f = Act f
+.
+> go : Act h <e> -> <Heap h | e> Int
+. go (Act f) = f ()
+.
+> one : Option (Ref x Int) -> (Unit -> <Heap x | e> Int) -> <Heap x | e> Int
+. one _ f = f ()
+.
+> :type lift (fn () -> 1)
+> :type fn r -> lift (fn () -> get r)
+> :type fn r -> go (lift (fn () -> get r))
+> :type fn r s -> lift (fn () -> get r + get s)
+> :type fn r -> one None (fn () -> get r)
+> :type fn () -> one None (fn () -> 1)
+> :type Act (fn () -> 1)
+> :type fn r -> Act (fn () -> get r)
+> let act = lift (fn () -> 1)
+> :type act
+> go act
+> let later = fn r -> go (lift (fn () -> get r))
+> :type later
+> (let New own = Arena.new () in finish own (fn g -> later (ref g 7)))

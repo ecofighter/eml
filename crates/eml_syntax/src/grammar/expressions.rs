@@ -249,7 +249,7 @@ pub(super) fn let_or_expr_input(p: &mut Parser) -> SyntaxKind {
             pattern,
             codes::SYNTAX_ERROR,
             "a `let` input binds one name",
-            "write `let name = …` and take the value apart in a later input",
+            "write `let name = …` and take the value apart in a later input, or use it at once with `let … = … in …`",
         );
     }
     REPL_LET

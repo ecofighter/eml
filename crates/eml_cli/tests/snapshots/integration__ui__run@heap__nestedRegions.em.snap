@@ -1,0 +1,19 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/heap/nestedRegions.em
+---
+--- stdout ---
+122
+15
+55
+6
+11
+4
+3825
+5050
+6
+9
+15
+22
+--- stderr ---

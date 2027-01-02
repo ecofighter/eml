@@ -1,0 +1,42 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/names/hiddenRegionPatterns.em
+---
+error[E1068]: `Two` hides a region and cannot be opened in an or-pattern
+  --> check-fail/names/hiddenRegionPatterns.em:38:11
+   |
+38 |   | Some (Two s _) | Some (Two _ s) -> peek s
+   |           ^^^^^^^ opened here
+   |
+   = help: write one arm for each alternative
+
+error[E1068]: `Two` hides a region and cannot be opened in an or-pattern
+  --> check-fail/names/hiddenRegionPatterns.em:38:28
+   |
+38 |   | Some (Two s _) | Some (Two _ s) -> peek s
+   |                            ^^^^^^^ opened here
+   |
+   = help: write one arm for each alternative
+
+error[E1068]: `Two` hides a region and cannot be opened in an or-pattern
+  --> check-fail/names/hiddenRegionPatterns.em:43:6
+   |
+43 |   | (Two _ _, 1) | (Two _ _, 2) -> 1
+   |      ^^^^^^^ opened here
+   |
+   = help: write one arm for each alternative
+
+error[E1068]: `Two` hides a region and cannot be opened in an or-pattern
+  --> check-fail/names/hiddenRegionPatterns.em:43:21
+   |
+43 |   | (Two _ _, 1) | (Two _ _, 2) -> 1
+   |                     ^^^^^^^ opened here
+   |
+   = help: write one arm for each alternative
+
+error[E0003]: expected an item
+  --> check-fail/names/hiddenRegionPatterns.em:46:1
+   |
+46 | Made top = fresh 1
+   | ^^^^ not the start of an item

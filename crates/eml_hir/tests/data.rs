@@ -466,3 +466,81 @@ fn a_nested_or_pattern_reports_its_mistake_once() {
       test.em 5:12 this alternative binds `y`, which the first alternative does not
     ");
 }
+
+/// 隠した領域は宣言の表示に残り、フィールドでは名前で表示される (docs/spec/types.mdの「隠した領域」)。
+#[test]
+fn hidden_regions_belong_to_one_constructor() {
+    let text = "import std.Arena (Ref)\n\ndata N a = | A a | forall h g. N (Ref h a) (Ref g Int) | forall h. M (Ref h Int)\n\nf : N Int -> Int\nf n = match n with\n  | N _ _ -> 1\n  | _ -> 0";
+    insta::assert_snapshot!(lower_text(text), @"
+    data N a
+      | A a
+      | forall h g. N (Ref h a) (Ref g Int)
+      | forall h. M (Ref h Int)
+    f : N Int -> Int
+    f n#0 = (match n#0 with | N _ _ -> 1 | _ -> 0)
+    ");
+}
+
+/// 領域かどうかは、相互に再帰する宣言を通した最小の不動点で決まる。使われない型引数は領域でない
+/// (docs/spec/types.mdの「隠した領域」)。
+#[test]
+fn a_parameter_is_a_region_through_other_declarations() {
+    let region = "import std.Arena (Heap, Ref)\n\ndata P h = | P (Q h) | E\ndata Q h = | Q (P h) (Ref h Int) (Unit -> <Heap h> Int)\ndata Box = | forall h. Box (List (P h))";
+    insta::assert_debug_snapshot!(diagnostics(region), @"[]");
+    let unused = "data P h = | P (Q h) | E\ndata Q h = | Q (P h)\ndata Box = | forall h. Box (P h)";
+    insta::assert_debug_snapshot!(diagnostics(unused), @r#"
+    [
+        "E1067 3:21 `h` is hidden but is not a region",
+    ]
+    "#);
+    let value = "import std.Arena (Ref)\n\ndata P h = | P (Q h) (Ref h Int)\ndata Q h = | Q (P h) (Unit -> h)\ndata Box = | forall h. Box (P h)";
+    insta::assert_debug_snapshot!(diagnostics(value), @r#"
+    [
+        "E1069 3:19 `h` is used both as a region and as a type",
+        "E1069 4:31 `h` is used both as a region and as a type",
+        "E1067 5:21 `h` is hidden but is not a region",
+    ]
+    "#);
+}
+
+/// `Heap h`のラベルしか名指さない領域は、宣言する関数の型で断る。コンストラクタはフィールドから宣言した型への関数、操作は
+/// エフェクトを起こす関数なので、`data`とエフェクトの型引数はいつも名指される (docs/spec/types.mdの「領域の型引数」)。
+#[test]
+fn each_declaration_names_its_regions() {
+    const ENTRY: &str = "(Unit -> <Heap h> Int)";
+    let accepted = [
+        "data J h = J (Unit -> <Heap h> Int)",
+        "data L h = L (Option (R h)) (Unit -> <Heap h> Int)\ndata R h = R (L h)",
+        "data R h = R (L h)\ndata L h = L (Option (R h)) (Unit -> <Heap h> Int)",
+        "data J h = J (Unit -> <Ask (Unit -> <Heap h> Int)> Int)",
+        "data B = forall h. B (Option (Ref h Int)) (Unit -> <Heap h> Int)",
+        "data B = forall h. B (J h) (Unit -> <Heap h> Int)\ndata J h = J (Unit -> <Heap h> Int)",
+        "effect E h where\n  e : (Unit -> <Heap h> Int) -> Int",
+        "f : (Unit -> <Heap h> Int) -> <Peek h> Int\nf g = 1",
+        "class C t where\n  m : t -> Ref h Int -> (Unit -> <Heap h> Int) -> Int",
+    ];
+    let refused = [
+        format!("f : {ENTRY} -> Int\nf g = 1"),
+        "f : Unit -> <Heap h> Int\nf () = 1".to_string(),
+        format!("class C t where\n  m : t -> {ENTRY} -> Int"),
+        format!("effect E where\n  e : {ENTRY} -> Int"),
+        format!("effect E k where\n  e : Ref k Int -> {ENTRY} -> Int"),
+        format!("data B = forall h. B {ENTRY}"),
+        format!("data B = forall h. B (Unit -> <Ask {ENTRY}> Int)"),
+    ];
+    let found = |text: &str| {
+        diagnostics(&format!(
+            "import std.Arena (Heap, Ref)\n\neffect Ask a where\n  ask : Unit -> a\n\neffect Peek h where\n  peek : Unit -> Ref h Int\n\n{text}\n"
+        ))
+    };
+    for text in accepted {
+        assert_eq!(found(text), Vec::<String>::new(), "{text}");
+    }
+    for text in refused {
+        let found = found(&text);
+        assert!(
+            found.len() == 1 && found[0].starts_with("E1070 "),
+            "{text}\n{found:?}"
+        );
+    }
+}

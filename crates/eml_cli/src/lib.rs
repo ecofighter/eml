@@ -24,7 +24,7 @@ mod scratch;
 #[cfg(feature = "core")]
 pub mod seam;
 
-#[cfg(feature = "core")]
+#[cfg(feature = "types")]
 use eml_diagnostics::has_errors;
 use eml_diagnostics::{Diagnostic, FileId, SourceFiles, sort_diagnostics};
 
@@ -247,7 +247,17 @@ impl Session {
         } = self.lower();
         let (typed, stage) = eml_types::check(&program, self.files());
         diagnostics.extend(stage);
+        assert!(
+            typed.verified || eml_diagnostics::has_errors(&diagnostics),
+            "a body is not verified, and no diagnostic says why"
+        );
         sort_diagnostics(&mut diagnostics);
+        // 誤りの型はどの型とも合うので、診断を出さずに作ると合わないプログラムを受理する
+        // (docs/spec/types.mdの「エラーの扱い」)
+        assert!(
+            has_errors(&diagnostics) || !typed.has_error_types(),
+            "an error type or an error node exists only beside a diagnostic"
+        );
         Checked {
             program,
             typed,

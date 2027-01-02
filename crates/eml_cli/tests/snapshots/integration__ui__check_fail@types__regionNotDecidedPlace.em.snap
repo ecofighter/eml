@@ -1,0 +1,68 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/regionNotDecidedPlace.em
+---
+error[E2027]: the region `h` of `each` is not decided here
+  --> check-fail/types/regionNotDecidedPlace.em:11:9
+   |
+ 5 | each : (Ref h Int -> <Heap h, Panic> Int) -> List (Ref h Int) -> <Heap h, Panic> Int
+   |         -------------------------------- this argument names `h`
+...
+11 | top r = each (fn c -> get c + get r) []
+   |         ^^^^ no value here names the region
+   |                               ----- the function here performs `Heap h`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: write the type of argument 1 of `each`, as in `let x : Ref h Int -> <Heap h, Panic> Int = ..`
+
+error[E2027]: the region `k` of `Reader` is not decided here
+  --> check-fail/types/regionNotDecidedPlace.em:17:18
+   |
+14 | data Reader = forall k. Reader (Ref k Int -> <Heap k, Panic> Int)
+   |                                 -------------------------------- this argument names `k`
+...
+17 | hidden r = match Reader (fn c -> get c + get r) with
+   |                  ^^^^^^ no value here names the region
+   |                                          ----- the function here performs `Heap h`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: write the type of argument 1 of `Reader`, as in `let x : Ref h Int -> <Heap h, Panic> Int = ..`
+
+error[E2027]: the region `x` of `one` is not decided here
+  --> check-fail/types/regionNotDecidedPlace.em:25:17
+   |
+21 | one : Option (Ref x Int) -> (Unit -> <Heap x, Panic> Int) -> <Heap x, Panic> Int
+   |       ------------------ this argument names `x`
+...
+25 | twoForOne r s = one None (fn () -> get r + get s)
+   |                 ^^^ no value here names the region
+   |                                    ----- the function here performs `Heap h`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+
+error[E2027]: the regions `x` and `y` of `pair` are not decided here
+  --> check-fail/types/regionNotDecidedPlace.em:32:15
+   |
+28 | pair : Option (Ref x Int) -> Option (Ref y Int) -> (Unit -> <Heap x, Heap y, Panic> Int) -> (Unit -> <Heap x, Panic> Int) -> <Heap x, Heap y, Panic> Int
+   |        ------------------ this argument names `x`
+   |                              ------------------ this argument names `y`
+...
+32 | crossed r s = pair None None (fn () -> get s) (fn () -> get r)
+   |               ^^^^ no value here names the regions
+   |                                        ----- the function here performs `Heap k`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+
+error[E2027]: the region `x` of `one` is not decided here
+  --> check-fail/types/regionNotDecidedPlace.em:39:14
+   |
+21 | one : Option (Ref x Int) -> (Unit -> <Heap x, Panic> Int) -> <Heap x, Panic> Int
+   |       ------------------ this argument names `x`
+...
+39 |   peek _ r = one None (fn () -> get r)
+   |              ^^^ no value here names the region
+   |                                 ----- the function here performs `Heap q`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: the region has no name here; move this into a top-level function whose signature names the region, and write the type of argument 1 of `one` there

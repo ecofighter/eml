@@ -7,6 +7,7 @@ mod instance;
 mod numbering;
 mod ops;
 mod record;
+mod regions;
 mod section;
 mod types;
 
@@ -26,7 +27,7 @@ use crate::def_map::{
 use crate::hir::*;
 use crate::item_tree::{FunctionItem, InputItemKind, ItemTree, LinkDecl, SignatureItem};
 use crate::load::LoadedModule;
-use crate::program::{ItemId, Items, Module, ModuleId, ModuleOrigin, Program};
+use crate::program::{ItemId, Items, Module, ModuleId, ModuleOrigin, Program, TypeItem};
 use class::ContextScope;
 use expr::BodyLowering;
 use types::{TypeLowering, Vars};
@@ -115,6 +116,7 @@ pub fn lower(def_map: &DefMap, modules: &[LoadedModule]) -> (Program, Vec<Diagno
         );
         arena[module].bodies = bodies;
     }
+    regions::check(def_map, &mut arena, &mut diagnostics);
     // `var` の合成のエフェクトは本体を下ろすときに置くので、DefMap の表示名の表にはない
     let mut names = def_map.display_names().clone();
     for (module, data) in arena.iter() {
@@ -652,6 +654,7 @@ fn declare_var_effects(
         let local = modules[function.module].items.effects.alloc(EffectDef {
             name: format!("var${sites}${}", data.name),
             generics: Generics::default(),
+            region_params: Vec::new(),
             operations: Vec::new(),
             kind: EffectKind::Var { function, var },
             abstract_ops: false,
@@ -820,11 +823,33 @@ pub(super) fn not_found(
     at: &NameUse<'_>,
 ) -> Diagnostic {
     match at.name {
-        NameRef::Plain(name) => Diagnostic::error(
-            kind.code(),
-            format!("cannot find {} `{name}`", kind.noun()),
-            Label::new(file, at.range, kind.label()),
-        ),
+        NameRef::Plain(name) => {
+            let diagnostic = Diagnostic::error(
+                kind.code(),
+                format!("cannot find {} `{name}`", kind.noun()),
+                Label::new(file, at.range, kind.label()),
+            );
+            let qualified = items.qualified_spelling(name, |name| match kind {
+                NameKind::Value => matches!(items.value(name), Resolved::Found(_)),
+                NameKind::Constructor => matches!(items.constructor(name), Resolved::Found(_)),
+                NameKind::Operation => matches!(items.operation(name), Resolved::Found(_)),
+                NameKind::Class => matches!(items.class(name), Resolved::Found(_)),
+                NameKind::Type => {
+                    matches!(items.type_item(name), Resolved::Found(TypeItem::Type(_)))
+                }
+                NameKind::Effect => {
+                    matches!(items.type_item(name), Resolved::Found(TypeItem::Effect(_)))
+                }
+                // 修飾した演算子は、中置の位置にそのまま書けない
+                NameKind::Operator => false,
+            });
+            match qualified {
+                Some(written) => diagnostic.with_help(format!(
+                    "the import only gives it a qualified name; write `{written}`"
+                )),
+                None => diagnostic,
+            }
+        }
         NameRef::Qualified { qualifier, name } => not_in_module(
             kind.code(),
             file,

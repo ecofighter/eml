@@ -1,0 +1,32 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaUsedAfterClose.em
+---
+error[E2002]: `get` performs `Heap h1`, which the signature of `late` does not allow
+ --> check-fail/types/arenaUsedAfterClose.em:9:9
+  |
+4 | late : Unit -> <Panic> Int
+  |        ------------------- the row of this signature does not include it
+5 | late () =
+6 |   let New a = new ()
+  |       ----- `h1` is the region opened here
+...
+9 |   one + get c
+  |         ^^^^^ this call performs `Heap h1`
+  |
+  = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `finish` performs `Heap h1`, which the signature of `other` does not allow
+  --> check-fail/types/arenaUsedAfterClose.em:17:9
+   |
+11 | other : Unit -> <Panic> Int
+   |         ------------------- the row of this signature does not include it
+12 | other () =
+13 |   let New a = new ()
+   |       ----- `h1` is the region opened here
+...
+17 |   one + finish a (fn _ -> get c)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed

@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/hiddenRegionMixed.em
+---
+error[E2002]: `finish` performs `Heap g1`, which the signature of `main` does not allow
+  --> check-fail/types/hiddenRegionMixed.em:19:18
+   |
+15 | main : Unit -> <IO, Panic> Unit
+   |        ------------------------ the row of this signature does not include it
+16 | main () =
+17 |   let Pair a r b s = make 7 9
+   |       ------------ `g1` is the region opened here
+18 |   println (show (finish a (fn _ -> get r)))
+19 |   println (show (finish b (fn _ -> get r + get s)))
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap g1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap g1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed

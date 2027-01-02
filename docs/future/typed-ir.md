@@ -22,6 +22,12 @@ Core IRとLIRに型とrowを持たせ、最後のLIRを型で検査するため�
 
 型の正しさは安全のためだけに使うのではない。下の「読むevidenceの集合」は、`yields`の印、`mask`の項目、handlerの経路を決める規則を1つにまとめ、今は保守的に立てている印を減らす。
 
+この設計には、次の3つがまだ入っていない。入れる順と中身は[ロードマップ](roadmap.md)の「段の列」にある。
+
+- 同じエフェクトのラベルを、型引数も合わせた鍵で見分けること。下の「型の項」、「下限を持つ変数」、「最後の検査」は、ラベルをエフェクトごとの順で見分けている
+- 領域を開く文と、領域の持ち主を借りて本体を呼ぶ文。下の「信じるもの」は、領域を検査の外に置いている
+- 関数の中のループ。規則は、後でループを入れても変わらないように、辺ごとに書き、範囲を支配で決める
+
 ## 確定した設計判断
 
 | 決めたこと | 理由 | 採らなかった案 |
@@ -128,7 +134,7 @@ externの宣言が型を守らなければ、検査は意味を持たない。�
 2. externの型の宣言。フロントエンドを別のプログラムにする`--front`では、誤ったexternの型も検査を通ってしまう。そこで、Rustの側もexternのシグネチャを`eml_extern`の表に持ち、表と`core/`と`std/`を結ぶテストで比べる。`data`とエフェクトの宣言は信じなくてよい。どの使い方も同じ1つの宣言と比べ、配置もその宣言と比べるからである
 3. externのRustの行、基本操作、8つの補助の関数が、型のとおりに動くこと。ダミーを開いても害がないことと、実行系が空のcontextで呼ぶエントリを含む
 4. LIRのverifierの規則。定義が使用を支配すること、届かないブロックがないこと、ブロックが前へだけ進むこと、yieldしうる呼び出しとその確かめの間に何も置かないこと、`ev`と`evv`を捕まえないこと、RC、借用、`release`、reuseのtoken、`unbox`の配置である
-5. `Heap`の領域。書き出した型は`h`を消すので、領域の寿命と取り違えは、今と同じく`eml_types`の`run_heap`の規則が守る ([LIR](../spec/lir.md)の「実行の前提」)
+5. `Heap`の領域。書き出した型は`h`を消すので、領域の寿命と取り違えは、今と同じく`eml_types`の隠した領域の規則 ([型とKind](../spec/types.md)の「隠した領域」) が守る ([LIR](../spec/lir.md)の「実行の前提」)
 6. 数とハンドルの約束 (セル、スコープ、channelの予約)。今と同じく実行系が確かめる
 7. コード生成器と、その後のCraneliftとリンカ
 8. 利用者のCの関数が、宣言した型のとおりに動くこと
@@ -164,7 +170,7 @@ effect Ask where
 effect Tell where
   multi tell : Unit -> Int
 
-data Box <e> = | Box (Unit -> <e> Int)
+data Box <e> = Box (Unit -> <e> Int)
 
 open_box : Int -> Box <Panic | e> -> <Panic | e> Int
 open_box n b = match b with
@@ -188,7 +194,7 @@ main () =
 effect Get a where
   multi get : Unit -> a
 
-data Box <e> = | Box (Unit -> <e> Int)
+data Box <e> = Box (Unit -> <e> Int)
 
 open_box : Int -> Box <Panic | e> -> <Panic | e> Int
 open_box n b = match b with

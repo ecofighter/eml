@@ -1,0 +1,36 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/names/qualifiedOnly.em
+---
+error[E1001]: cannot find constructor `New`
+ --> check-fail/names/qualifiedOnly.em:7:7
+  |
+7 |   let New a = Arena.new ()
+  |       ^^^ not found in this scope
+  |
+  = help: the import only gives it a qualified name; write `Arena.New`
+
+error[E1002]: cannot find type `Ref`
+  --> check-fail/names/qualifiedOnly.em:10:9
+   |
+10 | total : Ref h Int -> <Heap h> Int
+   |         ^^^^^^^^^ not found in this scope
+   |
+   = help: the import only gives it a qualified name; write `Arena.Ref`
+
+error[E1002]: cannot find effect `Heap`
+  --> check-fail/names/qualifiedOnly.em:10:23
+   |
+10 | total : Ref h Int -> <Heap h> Int
+   |                       ^^^^^^ not found in this scope
+   |
+   = help: the import only gives it a qualified name; write `Arena.Heap`
+
+error[E1001]: cannot find value `sort`
+  --> check-fail/names/qualifiedOnly.em:14:12
+   |
+14 | sizes xs = sort xs
+   |            ^^^^ not found in this scope
+   |
+   = help: the import only gives it a qualified name; write `List.sort`

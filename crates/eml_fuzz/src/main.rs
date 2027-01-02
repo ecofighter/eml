@@ -5,6 +5,7 @@ mod choice;
 mod generate;
 mod layers;
 mod reduce;
+mod regions;
 mod run;
 mod totals;
 mod ty;

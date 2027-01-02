@@ -2,7 +2,7 @@
 -- 既知の閉包への特殊化が、`orders_by_hand.em` に近づける対象である。
 import std.List
 
-data Order = | Order { id : Int, qty : Int, price : Int }
+data Order = Order { id : Int, qty : Int, price : Int }
 
 make : Int -> <Panic> List Order
 make n =

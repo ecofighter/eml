@@ -2,7 +2,7 @@
 //! 型変数とrow変数は、どれもその範囲の中の深さを持つ。推論の変数を束縛するとき、束縛する型かrowをoccursの検査と
 //! 一緒にたどる。変数より深い束縛のない変数は変数の深さまで下げ、変数より深い定数は脱出として記録する。束縛は
 //! `bind_var`と`bind_row`の2つだけなので、範囲の外から見える型はどれも、この走査を通って範囲の中の定数を受け取る。
-//! rowとラベルも同じ走査で束縛する。`add_labels`、`match_tails`、`extend_to_rigid`は`bind_row`を通る。
+//! rowとラベルも同じ走査で束縛する。`extend`、`match_tails`、`close_row`は`bind_row`を通る。
 //!
 //! 走査は、複合の型の節点ごとに覚え書きのcap(`Table::caps`)を持ち、下の深さの上限を覚える。重みは次のとおりである。
 //! 深さlの未束縛の変数は`2l + 1`、深さlの範囲を持つ定数(rigidな型変数、rigidなrow変数、`var`の地点のエフェクト)は
@@ -19,16 +19,10 @@
 //! 3. 束縛はIを保つ。束縛する前に型を歩き、外へ出る定数があれば`escape_checked`が変数を`Error`に束縛するので、
 //!    束縛した型の下はK以下になる。束縛した変数の上の節点のcapは、その変数の重み以上である
 //! 4. 深さは上がらない。変数の深さは作るときに決まり、それを変えるのは束縛の走査だけで、下げる向きにだけ変える
-//! 5. `run_heap`の地点の`?h`は、地点の範囲の深さ、つまり今より1つ深い深さで作る。`Shape::instantiate`が作った直後に
-//!    `path`が深くする。`instantiate`は作るだけなので、そのとき作った未束縛の変数には、どの束縛もまだ届いていない。
-//!    `deepen_for_region`は、`?h`がその具体化で作った未束縛の変数であることをどのビルドでも確かめる。そのため
-//!    `?h`の重みは、`open_region`が単一化する領域の定数をすでに覆い、上のどのcapも範囲を数えている。範囲が開くまで、何も`?h`を
-//!    束縛せず下げてもいけない。そうなっていれば、単一化が脱出を記録して領域が定数を失うので、`open_region`は
-//!    どのビルドでも止める(docs/spec/types.mdの「`run_heap`の適用」)
-//! 6. 定数の深さは、それを数えるcapができる前に決まる。rigidな変数は作るときに決まり、`var`の地点のエフェクトは
+//! 5. 定数の深さは、それを数えるcapができる前に決まる。rigidな変数は作るときに決まり、`var`の地点のエフェクトは
 //!    `scope_effect`が範囲の最初の文で1度決める。それより前に走査がそのエフェクトの重みを読んでいれば、
 //!    `scope_effect`はどのビルドでも止める(`EffectLevel`)
-//! 7. `Occurs`で止まった走査は`OPEN`を残す。`OPEN`はどのKより上と読むので、次の走査はまた降りる。下げた変数の
+//! 6. `Occurs`で止まった走査は`OPEN`を残す。`OPEN`はどのKより上と読むので、次の走査はまた降りる。下げた変数の
 //!    深さと、終えた節点のcapは正しいまま残る
 //!
 //! 脱出を記録した節点(`Table::escaping`)は、走査が下に外へ出る定数を見つけ、その脱出を`Table::escapes`に足した
@@ -295,6 +289,11 @@ impl<'t> LevelWalk<'t, '_, '_> {
                 Tail::Var(tail) => {
                     let info = &table.row_vars[tail.0 as usize];
                     if let Some(bound) = &info.binding {
+                        // 束縛した変数も許しを持ち、後で受け取るので、束縛のない変数と同じく下げて重みを数える
+                        // (`permit.rs`)
+                        let seen = info.seen.get().min(self.level);
+                        info.seen.set(seen);
+                        frame.max = frame.max.max(var_weight(seen.min(info.level.get())));
                         *cursor = RowCursor::new(bound);
                         continue;
                     }
@@ -576,45 +575,6 @@ impl Table<'_> {
             self.effect_levels.get_mut().insert(effect, level).is_none(),
             "a var's effect gets its level before any walk weighs it"
         );
-    }
-
-    /// `run_heap`の具体化の`?h`を、地点の範囲の深さ(今より1つ深い深さ)にする。`made_from`は、具体化の直前の
-    /// `ty_var_count`である。`?h`がその後に作った未束縛の変数なら、`?h`は今の`Shape::instantiate`が作った変数で、
-    /// `instantiate`は作るだけなので、どの束縛もまだ`?h`に届いていない。そのためcapは`?h`を数えておらず、深くしても
-    /// 不変条件Iは崩れない。後に作った節点のcapが`UNKNOWN`であることも確かめる。確かめは`?h`の後に作った節点の
-    /// 数だけかかる。
-    pub fn deepen_for_region(&mut self, ty: Ty, made_from: usize) {
-        let TyShape::Var(var) = self.shapes[ty.0 as usize] else {
-            panic!("only a fresh variable is made for a region")
-        };
-        let info = &self.ty_vars[var.0 as usize];
-        assert!(
-            var.0 as usize >= made_from && info.binding.is_none(),
-            "the region variable is an unbound variable of this instantiation"
-        );
-        assert!(
-            self.caps
-                .iter()
-                .skip(ty.0 as usize)
-                .all(|&cap| cap == UNKNOWN),
-            "no bind walk capped a node of this instantiation"
-        );
-        info.level.set(self.level + 1);
-    }
-
-    /// 今までに作った型変数の数。`deepen_for_region`が、`?h`を今の具体化が作ったと確かめるために使う。
-    pub fn ty_var_count(&self) -> usize {
-        self.ty_vars.len()
-    }
-
-    /// `ty`が、今の深さを持つ未束縛の変数か。領域の範囲を開くときの`?h`は、何にも束縛されず下げられていなければ
-    /// そうである(docs/spec/types.mdの「`run_heap`の適用」)。
-    pub fn awaits_region(&self, ty: Ty) -> bool {
-        let TyShape::Var(var) = self.shapes[ty.0 as usize] else {
-            return false;
-        };
-        let info = &self.ty_vars[var.0 as usize];
-        info.binding.is_none() && info.level.get() == self.level
     }
 
     /// 記録した脱出を報告のために取り出す。後は何も束縛できない(`escape_checked`)。

@@ -1,0 +1,9 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/heap/localOverTwoArenas.em
+---
+--- stdout ---
+(41, 6, (2, 2))
+(1204, 11)
+--- stderr ---

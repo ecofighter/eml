@@ -1,0 +1,29 @@
+# `Panic`は許しなので、`<Panic | e>`と`<Panic>`を等しくしても`e`は決まらない。問い合わせの答えは、項の順によらない
+# (docs/spec/types.mdの「許しのラベルを決める」と「REPL の入力」)
+> effect E a where
+.   opE : Unit -> a
+.
+> effect F a where
+.   opF : Unit -> a
+.
+> fE : (Unit -> <e> Int) -> <E (Unit -> <Panic | e> Int)> Int
+. fE k = 0
+.
+> fF : (Unit -> <e> Int) -> <F (Unit -> <e> Int)> Int
+. fF k = 0
+.
+> needE : (Unit -> <E (Unit -> <Panic> Int)> Int) -> Int
+. needE g = 0
+.
+> needF : (Unit -> <F (Unit -> <Panic> Int)> Int) -> Int
+. needF g = 0
+.
+> :type fn k -> let i () = k () + needE (fn () -> c ()) + needF (fn () -> d ()) and c () = fE k and d () = fF k in i ()
+# 型を書いても、`needF`の項を先に書いても、答えは同じである
+> :type fn (k : Unit -> <Panic> Int) -> let i () = k () + needE (fn () -> c ()) + needF (fn () -> d ()) and c () = fE k and d () = fF k in i ()
+> :type fn k -> let i () = k () + needF (fn () -> d ()) + needE (fn () -> c ()) and c () = fE k and d () = fF k in i ()
+> pure : (Int -> Int) -> Int
+. pure f = f 1
+.
+# `h`は、純粋な関数を受け取る`pure`の引数の中と外で呼ばれる。`+`の`Panic`は`h`のrowに入らない
+> :type fn h -> pure (fn x -> h x) + h 1

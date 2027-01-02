@@ -558,6 +558,31 @@ fn run_reads_a_dependency_module() {
     assert_eq!(succeeds(&tree.at("app"), &["run", "main.em"]), "8\n");
 }
 
+/// 断った`data`を使うモジュールの`eml run`は、宣言したモジュールのE1070だけを報告し、実行しない
+/// (docs/spec/types.mdの「領域の型引数」)。
+#[test]
+fn run_stops_at_a_refused_data_of_another_module() {
+    let tree = Tree::new(
+        "region-data",
+        &[
+            (
+                "A.em",
+                "import std.Arena (Heap)\n\npub data Job = forall h. Job (Unit -> <Heap h> Int)\n",
+            ),
+            (
+                "main.em",
+                "import A (Job (..))\n\nfire : Job -> Int\nfire (Job f) = 1\n\nmain : Unit -> <IO> Unit\nmain () = println (show (fire (Job (fn () -> 1))))\n",
+            ),
+        ],
+    );
+    let output = eml(&tree.at("."), &["run", "--manifest", "none", "main.em"]);
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = ends(output, 1);
+    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+    assert!(stderr.contains("error[E1070]"), "{stderr}");
+    assert!(stderr.contains("A.em:3:"), "{stderr}");
+}
+
 #[test]
 fn library_check_reports_errors_in_unimported_modules() {
     let app = manifest("app", "");

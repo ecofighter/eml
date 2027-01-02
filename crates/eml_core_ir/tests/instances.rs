@@ -777,12 +777,12 @@ fn extern_wrappers_take_the_types_of_their_instance() {
 }
 
 /// 領域の定数`h`は本体の型の書き出しで`Unit`に消える。2つの地点の補助`helper`は1つのinstanceを共有し、
-/// `run_heap`のinstanceの名前も`Unit`を持つ (docs/spec/types.mdの「`run_heap`の適用」)。`get`だけを呼ぶ
+/// `finish`のinstanceの名前も`Unit`を持つ (docs/spec/types.mdの「隠した領域」)。`get`だけを呼ぶ
 /// トップレベルの`f`もtranslateを通る。
 #[test]
 fn regions_are_erased_to_unit_in_instance_names() {
     let text = "\
-import std.Heap (Heap, Ref, run_heap, new, get)
+import std.Arena (Heap, Ref, NewArena (..), finish, ref, get)
 
 helper : Ref h Int -> <Heap h | e> Int
 helper r = get r
@@ -791,18 +791,42 @@ f : Ref h Int -> <Heap h> Int
 f r = get r
 
 one : Unit -> <Panic> Int
-one () = run_heap (fn () -> helper (new 1))
+one () = let New own = Arena.new () in finish own (fn rg -> helper (ref rg 1))
 
 two : Unit -> <Panic> Int
-two () = run_heap (fn () -> helper (new 2) + f (new 3))
+two () = let New own = Arena.new () in finish own (fn rg -> helper (ref rg 2) + f (ref rg 3))
+
+total : List (Ref h Int) -> Int -> <Heap h, Panic> Int
+total cells acc = match cells with
+  | [] -> acc
+  | r :: rest -> total rest (acc + get r)
+
+class Peek t where
+  peek : t -> Int
+
+instance Peek (List a) where
+  peek xs = 7
+
+empty : Ref h Int -> <Heap h, Panic> Int
+empty r =
+  let e = []
+  total e 0 + total [r] 0 + peek e + peek [r]
 
 main : Unit -> <IO, Panic> Unit
-main () = println (show (one () + two ()))
+main () =
+  let New own = Arena.new ()
+  println (show (one () + two () + finish own (fn rg -> empty (ref rg 4))))
 ";
     assert_eq!(instances_of(text, "helper"), ["helper@[Unit]"]);
     assert_eq!(instances_of(text, "f"), ["f@[Unit]"]);
+    // 何も決めなかった領域も、決まった領域と同じinstanceを使う
+    assert_eq!(instances_of(text, "total"), ["total@[Unit]"]);
     assert_eq!(
-        instances_of(text, "std.Heap.run_heap"),
-        ["std.Heap.run_heap@[Unit, Int]"]
+        instances_of(text, "Peek List.peek"),
+        ["Peek List.peek@[std.Arena.Ref Unit Int]"]
+    );
+    assert_eq!(
+        instances_of(text, "std.Arena.finish"),
+        ["std.Arena.finish@[Unit, Int]"]
     );
 }

@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/refusedPermissionLeavesTheRowOpen.em
+---
+error[E2001]: mismatched types
+  --> check-fail/types/refusedPermissionLeavesTheRowOpen.em:12:20
+   |
+12 |   and a () = pure1 g
+   |              ----- argument 1 of `pure1`
+   |                    ^ expected `Int -> Int`, found `Int -> <Panic | _> Int`
+
+error[E2001]: mismatched types
+  --> check-fail/types/refusedPermissionLeavesTheRowOpen.em:20:17
+   |
+20 |   let a = pure1 g
+   |           ----- argument 1 of `pure1`
+   |                 ^ expected `Int -> Int`, found `Int -> <Panic | _> Int`

@@ -327,18 +327,23 @@ impl BodyCheck<'_, '_> {
             }
             _ => "annotate the type of the value, as in `(… : T)`".to_string(),
         };
-        self.diagnostics.push(
-            Diagnostic::error(
-                codes::FIELD_NEEDS_KNOWN_TYPE,
-                message,
-                Label::new(
-                    self.file(),
-                    range,
-                    "the type of this value is not known here",
-                ),
-            )
-            .with_help(help),
-        );
+        let mut diagnostic = Diagnostic::error(
+            codes::FIELD_NEEDS_KNOWN_TYPE,
+            message,
+            Label::new(
+                self.file(),
+                range,
+                "the type of this value is not known here",
+            ),
+        )
+        .with_help(help);
+        // 開いた領域を述べる型は、本体に書けない (docs/spec/types.mdの「隠した領域」)
+        if self.below_opening(range) {
+            diagnostic = diagnostic.with_help(format!(
+                "a region opened by a pattern has no name to write in `T`; if `T` needs one, take the field with a pattern, as in `fn (C {{ {field} }}) -> …`, or move this code into a top-level function with the region in its signature"
+            ));
+        }
+        self.diagnostics.push(diagnostic);
     }
 
     /// `local` が、ラムダの引数のパターンがそのまま束縛した変数か。

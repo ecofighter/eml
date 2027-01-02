@@ -78,8 +78,11 @@ probe_chan c = c
 probe_counter : Atomic.Counter -> Atomic.Counter
 probe_counter c = c
 
-probe_heap_ref : Heap.Ref Unit Int -> Heap.Ref Unit Int
+probe_heap_ref : Arena.Ref h Int -> Arena.Ref h Int
 probe_heap_ref r = r
+
+probe_heap_region : Arena.Region h -> Arena.Region h
+probe_heap_region r = r
 
 probe_op : Async.OpId -> Async.OpId
 probe_op o = o
@@ -161,7 +164,8 @@ fn probe(ty: ExternType) -> Probe {
         ExternType::TlsConn => "probe_tls_conn",
         ExternType::GuiUi => "probe_gui_ui",
         ExternType::HeapRef => "probe_heap_ref",
-        ExternType::HeapRegion => return Probe::Made(Extern::HeapRegionNew),
+        ExternType::HeapRegion => "probe_heap_region",
+        ExternType::HeapArena => return Probe::Made(Extern::HeapArenaNew),
     })
 }
 
@@ -258,6 +262,7 @@ fn head_type(checked: &Checked, head: TypeDefId) -> TypeId {
             TypeKind::Rigid(_)
             | TypeKind::OpVar(_, _)
             | TypeKind::Flexible(_)
+            | TypeKind::EmptyRegion
             | TypeKind::Error => {}
         }
     }
@@ -337,7 +342,7 @@ fn every_extern_function_row_has_the_reprs_of_its_std_signature() {
 /// `op_child`、`op_outcome`、`op_prefix`、`reap`と、`std.Tls`の6つの行と、`std.Gui`の`begin_window_raw`、
 /// `begin_grid_raw`、`create_raw`、`open_windows_raw`、`poll_raw`、`event_int_raw`、`event_text_raw`と、
 /// `std.FileIn`、`std.Stdin`、`std.Proc`のそれぞれ5つの読みの行と、`std.Proc`の`stage_count`、`wait_stage`と、
-/// `std.Heap.region_alloc`だけである。`std.Tls`の`push_tls`と`write_plain`はデータを借りて`Conn`を返す。`std.Gui`の`add_item_raw`と`set_text_raw`は文字列を借りて`Ui`を返す。`std.Tls`の`submit_client`と`submit_push`はデータを借りて`OpId`を返す。`std.FileOut`、`std.Stdout`、`std.Stderr`、`std.Proc`の
+/// `std.Arena.arenaOpen`だけである。`std.Tls`の`push_tls`と`write_plain`はデータを借りて`Conn`を返す。`std.Gui`の`add_item_raw`と`set_text_raw`は文字列を借りて`Ui`を返す。`std.Tls`の`submit_client`と`submit_push`はデータを借りて`OpId`を返す。`std.FileOut`、`std.Stdout`、`std.Stderr`、`std.Proc`の
 /// 書き込みの行は、データを借りてハンドルを返すので、組を返さない。
 #[test]
 fn only_the_listed_rows_borrow_or_return_a_pair() {
@@ -440,7 +445,7 @@ fn only_the_listed_rows_borrow_or_return_a_pair() {
             | "std.Proc.write"
             | "std.Proc.write_bytes"
             | "std.Proc.write_line" => (&[true, false], &[]),
-            "std.Heap.region_alloc" => (&[true, false], &[0]),
+            "std.Arena.arenaOpen" => (&[true], &[0]),
             _ => {
                 assert!(!row.borrowed.contains(&true), "{}", row.name);
                 assert!(row.with_args.is_empty(), "{}", row.name);
@@ -451,16 +456,16 @@ fn only_the_listed_rows_borrow_or_return_a_pair() {
     }
 }
 
-/// 借りた引数を書き換えるstdの行は`region_alloc`だけである。stdの配列を書く行は配列を消費して返す
+/// 借りた引数を書き換えるstdの行はない。stdの配列を書く行は配列を消費して返す
 /// (docs/spec/lir.mdの「extern の借用」)。
 #[test]
-fn only_region_alloc_writes_a_borrowed_argument() {
+fn no_row_of_std_writes_a_borrowed_argument() {
     let writing: Vec<Extern> = Extern::ALL
         .iter()
         .copied()
         .filter(|e| e.row().writes)
         .collect();
-    assert_eq!(writing, [Extern::HeapRegionAlloc]);
+    assert_eq!(writing, []);
 }
 
 /// `Stateful`の行は、結果を使わなくても消せない。`writes`によらない (docs/spec/lir.mdの「縮約」)。
@@ -474,8 +479,11 @@ fn stateful_rows_are_never_removable() {
     assert_eq!(
         stateful,
         [
-            Extern::HeapRegionNew,
-            Extern::HeapRegionAlloc,
+            Extern::HeapArenaNew,
+            Extern::HeapArenaOpen,
+            Extern::HeapArenaAfter,
+            Extern::HeapArenaClose,
+            Extern::HeapNew,
             Extern::HeapGet,
             Extern::HeapSet,
             Extern::HeapSwap
@@ -609,7 +617,7 @@ fn mark_fits(declared: Mark, row: Mark) -> bool {
 }
 
 /// 表の値そのもの。`FileIn`の7つ、`Stdin`の7つ、`Stdout`の6つ、`Stderr`の5つ、`Child`の13、`MutArray`を扱う7つ、`MutUnboxedArray`を扱う12、
-/// `std.Par.par`、`std.Async`の20行、`std.Chan`の2行、`std.Net`の12行、`std.Stream`の8行、`std.Exec`の8行、`std.Tls`の12行、`std.Gui`の16行、`std.Heap`の2行以外は、引数も結果も`Unr`である。
+/// `std.Par.par`、`std.Async`の20行、`std.Chan`の2行、`std.Net`の12行、`std.Stream`の8行、`std.Exec`の8行、`std.Tls`の12行、`std.Gui`の16行、`std.Arena`の4行以外は、引数も結果も`Unr`である。
 #[test]
 fn only_the_listed_rows_carry_a_lin_or_poly_mark() {
     use Mark::{Lin, Poly, Unr};
@@ -741,8 +749,9 @@ fn only_the_listed_rows_carry_a_lin_or_poly_mark() {
             "std.Gui.add_item_raw" | "std.Gui.set_text_raw" => (&[Unr, Unr, Lin], Lin),
             "std.Gui.set_int_raw" => (&[Unr, Unr, Unr, Lin], Lin),
             "std.Gui.close_window_raw" => (&[Unr, Lin], Lin),
-            "std.Heap.region_new" => (&[Unr], Lin),
-            "std.Heap.region_alloc" => (&[Lin, Unr], Unr),
+            "std.Arena.arenaNew" => (&[Unr], Lin),
+            "std.Arena.arenaOpen" | "std.Arena.close" => (&[Lin], Unr),
+            "std.Arena.arenaAfter" => (&[Lin], Lin),
             _ => {
                 assert!(
                     row.param_marks.iter().all(|&mark| mark == Unr),
@@ -1039,11 +1048,12 @@ fn the_wake_tags_match_the_async_declaration() {
     );
 }
 
-/// 値の語が番地である型は`Counter`と`Ref`だけである。`Counter`の語を作る行は`new`、番地として読む行は`add`、
-/// `load`、`store`で、`Ref`の語を作る行は`region_alloc`、番地として読む行は`get`、`set`、`swap`、`==`である。
+/// 値の語が番地である型は`Counter`、`Ref`、`Region`だけである。`Counter`の語を作る行は`new`、番地として読む行は`add`、
+/// `load`、`store`で、`Ref`の語を作る行は`std.Arena`の`ref`、番地として読む行は`get`、`set`、`swap`、`==`である。
+/// `Region`の語を作る行は`arenaOpen`、番地として読む行は`ref`である。
 /// ネイティブの速いコードは、これらの行で語を確かめずに番地として読み書きする (docs/spec/lir.mdの「実行の前提」)。
 #[test]
-fn only_counter_and_ref_have_an_address() {
+fn only_counter_ref_and_region_have_an_address() {
     let atomic = [Extern::AtomicAdd, Extern::AtomicLoad, Extern::AtomicStore];
     let heap = [
         Extern::HeapGet,
@@ -1061,8 +1071,13 @@ fn only_counter_and_ref_have_an_address() {
             }
             ExternType::HeapRef => {
                 let address = address.expect("`Ref` has an address");
-                assert_eq!(address.made_by, [Extern::HeapRegionAlloc]);
+                assert_eq!(address.made_by, [Extern::HeapNew]);
                 assert_eq!(address.used_by, heap);
+            }
+            ExternType::HeapRegion => {
+                let address = address.expect("`Region` has an address");
+                assert_eq!(address.made_by, [Extern::HeapArenaOpen]);
+                assert_eq!(address.used_by, [Extern::HeapNew]);
             }
             _ => assert!(address.is_none(), "{}", ty.row().name),
         }
@@ -1072,10 +1087,11 @@ fn only_counter_and_ref_have_an_address() {
         .copied()
         .filter(|row| row.reads_address())
         .collect();
-    let expected: Vec<Extern> = atomic.iter().chain(&heap).copied().collect();
+    let made = [Extern::HeapNew];
+    let expected: Vec<Extern> = atomic.iter().chain(&made).chain(&heap).copied().collect();
     assert_eq!(reading, expected);
     // atomicの行は失敗しうる行で、巻き戻しの地点としても窓の規則に断られる。そのため`eml_lir`のverifierの番地を読む
-    // 行の腕を外す変異は、atomicの窓のテストでは落ちない。その変異は、失敗しない`std.Heap`の行の窓のテストが落とす
+    // 行の腕を外す変異は、atomicの窓のテストでは落ちない。その変異は、失敗しない`std.Arena`の行の窓のテストが落とす
     for row in atomic {
         assert!(row.row().faults, "{row:?}");
     }
@@ -1100,6 +1116,7 @@ fn mentions(types: &TypeStore, ty: TypeId, head: TypeDefId) -> bool {
             TypeKind::Rigid(_)
             | TypeKind::OpVar(_, _)
             | TypeKind::Flexible(_)
+            | TypeKind::EmptyRegion
             | TypeKind::Error => {}
         }
     }
@@ -1109,7 +1126,7 @@ fn mentions(types: &TypeStore, ty: TypeId, head: TypeDefId) -> bool {
 /// 番地の語を持つ値を作れるのは`made_by`の行だけで、そうでなければ速いコードが確かめない番地はプログラムが作れる。
 /// stdでその型を名指すexternの関数は`made_by`と`used_by`の行だけで、`made_by`の行は型を結果に、`used_by`の行は引数に
 /// 持つ。instanceの`extern`で結ぶ`used_by`の行 (`Eq (Ref h a)`の`==`) は、関数の宣言を持たない。externでない宣言で
-/// 型を名指してよいのは、`made_by`の行を包む`std.Heap`の`alloc`、`new`、`run_heap`だけである。型を宣言したモジュールの
+/// 型を名指してよいのは、`Region`を引数の型に書く`std.Arena`の`within`と`finish`だけである。型を宣言したモジュールの
 /// ほかのstdのモジュールは型を名指さず、`extern "C"`は型を断る (docs/spec/lir.mdの「実行の前提」)。
 #[test]
 fn only_address_rows_name_an_address_type() {
@@ -1141,13 +1158,12 @@ fn only_address_rows_name_an_address_type() {
                 continue;
             }
             let wrapper = |name: &str| {
-                ty == ExternType::HeapRef
+                ty == ExternType::HeapRegion
                     && item.module() == head.module
-                    && ["alloc", "new", "run_heap"].contains(&name)
+                    && matches!(name, "within" | "finish")
             };
             let id = match item {
                 ValueItem::Function(id) => id,
-                ValueItem::Operation(op) if wrapper(&program[op].name) => continue,
                 _ => panic!("{:?} names `{}` in std", item, ty.row().name),
             };
             let FunctionKind::Extern(Some(row)) = program[id].kind else {
@@ -1211,8 +1227,16 @@ fn only_address_rows_name_an_address_type() {
         }
         // Cの関数は、型を引数でも結果でも、組の中でも受け渡せない。結果の位置を断るのが、語を作らせないことである
         let qualified = ty.row().name.strip_prefix("std.").unwrap_or(ty.row().name);
-        // 型引数は`Int`で埋める。診断は修飾のない名前と型引数で型を書く
-        let args = " Int".repeat(ty.row().params);
+        // 型引数は、領域を型変数で、ほかを`Int`で埋める。診断は修飾のない名前と型引数で型を書く
+        let args: String = (0..ty.row().params)
+            .map(|i| {
+                if ty.row().region && i == 0 {
+                    " h"
+                } else {
+                    " Int"
+                }
+            })
+            .collect();
         let written = format!("{qualified}{args}");
         let shown = format!("{name}{args}");
         let import = qualified.split('.').next().expect("a module");
@@ -1233,5 +1257,5 @@ fn only_address_rows_name_an_address_type() {
             );
         }
     }
-    assert_eq!(addressed, 2);
+    assert_eq!(addressed, 3);
 }

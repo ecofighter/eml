@@ -559,7 +559,7 @@ fn deriving_alone_is_not_a_constructor() {
     // `=` の後には選択肢が1つ以上要る。ブロックの `deriving` は選択肢に数えない
     assert_eq!(
         diagnostics("data Never =\n  deriving Show"),
-        ["E0011 2:3 expected a constructor starting with `|`"]
+        ["E0011 2:3 expected a constructor"]
     );
     assert_eq!(
         item_kinds("data Never =\n  deriving Show\nf = 1"),
@@ -568,7 +568,7 @@ fn deriving_alone_is_not_a_constructor() {
     // 後ろの選択肢に「`deriving` の後」の誤りを重ねない
     assert_eq!(
         diagnostics("data Never =\n  deriving Show\n  | A"),
-        ["E0011 2:3 expected a constructor starting with `|`"]
+        ["E0011 2:3 expected a constructor"]
     );
 }
 
@@ -595,7 +595,7 @@ fn a_data_declaration_has_one_deriving_clause() {
     // 選択肢のないブロックの誤りは、`deriving` がいくつあっても1件だけにする
     assert_eq!(
         diagnostics("data Never =\n  deriving Eq\n  deriving Show"),
-        ["E0011 2:3 expected a constructor starting with `|`"]
+        ["E0011 2:3 expected a constructor"]
     );
 }
 

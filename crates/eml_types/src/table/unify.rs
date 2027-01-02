@@ -180,6 +180,11 @@ impl Table<'_> {
             self.classes.trail.is_empty(),
             "a unification inside another"
         );
+        debug_assert!(
+            self.permits_settled(),
+            "permissions of the last call still to settle"
+        );
+        self.asked += 1;
         let result = self.run_unify(vec![Task::Types(a, b)]);
         self.settle(result)
     }
@@ -190,13 +195,15 @@ impl Table<'_> {
             self.classes.trail.is_empty(),
             "a unification inside another"
         );
-        let result = self.unify_row_unsettled(a, b);
+        debug_assert!(
+            self.permits_settled(),
+            "permissions of the last call still to settle"
+        );
+        self.asked += 1;
+        self.count_labels(a);
+        self.count_labels(b);
+        let result = self.run_unify(vec![Task::Rows(a.clone(), b.clone())]);
         self.settle(result)
-    }
-
-    /// 類の結びを確かめずにrowを単一化する。公開の呼び出しの中で、後の束縛と一緒に`settle`する所が使う。
-    pub(super) fn unify_row_unsettled(&mut self, a: &Row, b: &Row) -> Result<(), UnifyError> {
-        self.run_unify(vec![Task::Rows(a.clone(), b.clone())])
     }
 
     /// 末尾を合わせ終えた2つのrowの、対にしたラベルの型引数を単一化する。左が単一化の左辺である。`settle`は呼び手が
@@ -211,10 +218,21 @@ impl Table<'_> {
     }
 
     /// 公開の呼び出しの終わりで、この呼び出しの結びを残すか戻すかを決める。公開の呼び出しは入れ子にならない。
+    /// 失敗を捨てる呼び手は、後の確認が同じ誤りを報告することに頼る。`failed`に残し、本体の終わりで診断があることを
+    /// 確かめる。許しの関係を捨ててよいのも、このためである (`settle_permits`)。この呼び出しの束縛が起こした包含は、
+    /// ここで流し終える。
     /// `settled`に入れた組は、呼び出しが失敗しても残す。下の歩きがすべて成功して閉じた組だけを入れるためである。
     pub(super) fn settle<T>(&mut self, result: Result<T, UnifyError>) -> Result<T, UnifyError> {
-        self.classes.settle(result.is_ok());
+        self.keep_or_undo(result.is_ok());
+        self.run_inclusions();
         result
+    }
+
+    /// 包含を流さない`settle`。包含を1つ見た後にも呼ぶ。
+    pub(super) fn keep_or_undo(&mut self, succeeded: bool) {
+        self.classes.settle(succeeded);
+        self.settle_permits(succeeded);
+        self.failed |= !succeeded;
     }
 
     fn run_unify(&mut self, tasks: Vec<Task>) -> Result<(), UnifyError> {
@@ -377,11 +395,23 @@ impl Table<'_> {
     /// 変数を含むことがあり、先に単一化すると、解決した末尾が古くなって等式を1つ失うからである
     /// (docs/spec/types.mdの「関数型」)。
     fn unify_rows(&mut self, a: &Row, b: &Row, tasks: &mut Vec<Task>) -> Result<Meet, UnifyError> {
-        let a = self.resolve_row(a);
-        let b = self.resolve_row(b);
-        let pairs = self.pairs(&a, &b);
-        let (only_a, only_b) = (self.missing_from(&a, &b), self.missing_from(&b, &a));
-        let meet = self.unify_tails(a.tail, b.tail, only_a, only_b)?;
+        if a == b {
+            return Ok(Meet::Equal);
+        }
+        let (left, right) = (self.expand(a), self.expand(b));
+        let (pairs, only_a, only_b) = self.match_equal(&left, &right);
+        // 許しは対にせず、関係として残す (docs/spec/types.mdの「許しのラベルを決める」)
+        let related = self.relate(a, b, true, None);
+        // 許しを受け取れない組の開いた末尾は束縛しない。束縛は失敗しても残り、その末尾を持つ、ほかの正しい呼び出しを断る。
+        // 誤りの文に要る、伸びない側に足りないラベルは、開いた末尾を`Error`に替えても同じに求まる
+        let refused = related.is_err() && left.tail != right.tail;
+        let [left, right] = [left.tail, right.tail].map(|tail| match tail {
+            Tail::Var(var) if refused && !self.is_rigid_row(var) => Tail::Error,
+            _ => tail,
+        });
+        let met = self.unify_tails(left, right, only_a, only_b);
+        let meet = *met.as_ref().unwrap_or(&Meet::Equal);
+        self.both(met.map(|_| ()), related)?;
         push_label_args(tasks, pairs);
         Ok(meet)
     }

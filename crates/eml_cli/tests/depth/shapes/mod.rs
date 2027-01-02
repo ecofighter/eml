@@ -112,7 +112,7 @@ const _: () = {
     while i < FLAT.len() {
         let shape = FLAT[i].1;
         if let Some(Gated(top) | Recorded(top, _)) = shape.growth {
-            assert!(4 <= top && top <= 65_536 && top.is_power_of_two());
+            assert!(4 <= top && top <= 131_072 && top.is_power_of_two());
         }
         assert!(!matches!(
             (shape.growth, shape.expected),
@@ -203,6 +203,8 @@ shapes! {
     wide_fn_reads => Shape { growth: Some(Gated(65_536)), ..Shape::flat(flat::wide_fn_reads) },
     wide_fn_reads_err => Shape { expected: Outcome::Diagnostics(&["E2001"]), ..Shape::flat(flat::wide_fn_reads_err) },
     calls_in_lambda => Shape { small: HALF, growth: Some(Gated(65_536)), ..Shape::flat(flat::calls_in_lambda) },
+    // 守りの大きさを下げるのは、131,072ではreleaseの1つの場合が51 sかかるためである
+    calls_then_values => Shape { small: 2_048, guard: 65_536, growth: Some(Gated(16_384)), ..Shape::flat(flat::calls_then_values) },
     guarded_arms => Shape { small: 2_048, growth: Some(Gated(16_384)), ..Shape::flat(flat::guarded_arms) },
     and_group => Shape { small: 2_048, growth: Some(Gated(32_768)), ..Shape::flat(flat::and_group) },
     class_methods => Shape { small: 2_048, growth: Some(Gated(32_768)), ..Shape::flat(flat::class_methods) },
@@ -210,6 +212,7 @@ shapes! {
     superclass_chain => Shape { small: HALF, growth: Some(Gated(32_768)), ..Shape::flat(flat::superclass_chain) },
     unused_namesakes => Shape { small: HALF, growth: Some(Gated(65_536)), ..Shape::flat(flat::unused_namesakes) },
     heap_sites => Shape { small: 1_024, growth: Some(Gated(16_384)), ..Shape::flat(flat::heap_sites) },
+    plain_sites => Shape { small: 1_024, growth: Some(Gated(16_384)), ..Shape::flat(flat::plain_sites) },
     import_names => Shape { small: HALF, ..Shape::flat(flat::import_names) },
     local_fns => Shape { small: HALF, growth: Some(Gated(65_536)), ..Shape::flat(flat::local_fns) },
     calls_ahead => Shape { small: HALF, growth: Some(Gated(65_536)), ..Shape::flat(flat::calls_ahead) },
@@ -254,7 +257,8 @@ shapes! {
     ident_chain_lambda_err => Shape { small: HALF, expected: Outcome::Diagnostics(&["E2001"]), ..Shape::flat(flat::ident_chain_lambda_err) },
     two_chains_call => Shape { small: 512, ..Shape::flat(flat::two_chains_call) },
     two_chains_call_err => Shape { small: 1_024, expected: Outcome::Diagnostics(&["E2001"]), growth: Some(Gated(16_384)), ..Shape::flat(flat::two_chains_call_err) },
-    mixed_sharing => Shape { small: HALF, growth: Some(Gated(65_536)), ..Shape::flat(flat::mixed_sharing) },
+    // 組を1つずつ見る比べ方の増分の比は、この大きさで初めて門を超える
+    mixed_sharing => Shape { small: HALF, growth: Some(Gated(131_072)), ..Shape::flat(flat::mixed_sharing) },
     mixed_sharing_err => Shape { expected: Outcome::Diagnostics(&["E2001"]), ..Shape::flat(flat::mixed_sharing_err) },
     ident_chain_err => Shape { small: HALF, expected: Outcome::Diagnostics(&["E2001"]), growth: Some(Gated(16_384)), ..Shape::flat(flat::ident_chain_err) },
     box_chain_lambda => Shape { small: HALF, growth: Some(Gated(32_768)), ..Shape::flat(flat::box_chain_lambda) },

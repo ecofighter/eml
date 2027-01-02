@@ -204,7 +204,11 @@ impl Hasher<'_> {
                 row.args().iter().for_each(&mut push);
                 push(ret);
             }
-            TypeKind::Rigid(_) | TypeKind::OpVar(..) | TypeKind::Flexible(_) | TypeKind::Error => {}
+            TypeKind::Rigid(_)
+            | TypeKind::OpVar(..)
+            | TypeKind::Flexible(_)
+            | TypeKind::EmptyRegion
+            | TypeKind::Error => {}
         }
     }
 
@@ -255,6 +259,7 @@ impl Hasher<'_> {
                 state.lin(*kind);
             }
             TypeKind::Error => state.number(6),
+            TypeKind::EmptyRegion => unreachable!("a substituted type has no empty region"),
         }
         state.finish()
     }

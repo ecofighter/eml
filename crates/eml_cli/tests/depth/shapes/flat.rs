@@ -782,6 +782,21 @@ pub fn calls_in_lambda(n: usize) -> Source {
     program(text)
 }
 
+/// 1つのローカル関数を`n`回呼んでから、関数の値として`n`回渡す。渡すたびに関数のrowの末尾が束縛され、前の`n`個の
+/// 呼び出しの包含が、新しい末尾へ移る。
+pub fn calls_then_values(n: usize) -> Source {
+    let mut text = "same : (Int -> <e> Int) -> (Int -> <e> Int) -> Unit\nsame x y = ()\n\nmain : Unit -> <IO> Unit\nmain () =\n  let f = fn x -> x\n"
+        .to_string();
+    for k in 0..n {
+        writeln!(text, "  let _ = f {k}").unwrap();
+    }
+    for _ in 0..n {
+        writeln!(text, "  let _ = same f (fn x -> x)").unwrap();
+    }
+    text.push_str("  println (show (f 1))\n");
+    program(text)
+}
+
 /// ガードを持つ`n`個のワイルドカードの腕を1つの`match`に並べる。どの腕のガードも、入りのブロックで計算できる比べになる。
 pub fn guarded_arms(n: usize) -> Source {
     let mut text = "f : Int -> Int\nf m =\n  match m with\n".to_string();
@@ -1444,12 +1459,15 @@ pub fn wide_row_record(n: usize) -> Source {
     })
 }
 
-/// 幅の広いrowをメソッドの型に書いたクラスの、`n`個のinstance。`f`はどれも使わない。
+/// 幅の広いrowをメソッドの型に書いたクラスの、`n`個のinstance。`f`はどれも使わない。型引数を持つラベルを1つ混ぜ、そのラベルを
+/// 探すためにrowの全体をinstanceごとに読む段があれば、2乗になるようにする。
 pub fn wide_row_instances(n: usize) -> Source {
     let instances = joined(n, "", |k| {
         format!("data D{k} =\n  | D{k}\n\ninstance C D{k} where\n  m x = ()\n\n")
     });
-    let before = format!("class C a where\n  m : a -> <{{row}}> Unit\n\n{instances}");
+    let before = format!(
+        "effect P a where\n  p : Unit -> a\n\nclass C a where\n  m : a -> <{{row}}, P Int> Unit\n\n{instances}"
+    );
     wide_row(n, &before, |_| String::new())
 }
 
@@ -1820,12 +1838,51 @@ pub fn unused_namesakes(n: usize) -> Source {
     program(text)
 }
 
-/// `run_heap`の適用の列。適用ごとに、頭の式から地点の番号を引く。
+/// 開いた領域の列。
 pub fn heap_sites(n: usize) -> Source {
     let mut text =
-        "import std.Heap (Heap, run_heap, new, get)\n\nrun : Unit -> Int\nrun () =\n".to_string();
+        "import std.Arena (Heap, NewArena (..), finish, ref, get)\n\nrun : Unit -> Int\nrun () =\n"
+            .to_string();
     for i in 0..n {
-        writeln!(text, "  let r{i} = run_heap (fn () -> get (new {i}))").unwrap();
+        writeln!(
+            text,
+            "  let r{i} = (let New own = Arena.new () in finish own (fn rg -> get (ref rg {i})))"
+        )
+        .unwrap();
+    }
+    text.push_str("  0\n\n");
+    text.push_str(MAIN_OK);
+    program(text)
+}
+
+/// `heap_sites`と同じ形の本体で、領域の代わりにふつうの`data`を使う。差が、領域を1つ開く費用である。
+pub fn plain_sites(n: usize) -> Source {
+    let mut text = "\
+data Own = Own Int
+data NewOwn = New Own
+
+make : Unit -> NewOwn
+make () = New (Own 1)
+
+finish : Own -> (Int -> <e> b) -> <e> b
+finish (Own k) f = f k
+
+ref : Int -> Int -> Own
+ref a b = Own b
+
+get : Own -> Int
+get (Own k) = k
+
+run : Unit -> Int
+run () =
+"
+    .to_string();
+    for i in 0..n {
+        writeln!(
+            text,
+            "  let r{i} = (let New own = make () in finish own (fn rg -> get (ref rg {i})))"
+        )
+        .unwrap();
     }
     text.push_str("  0\n\n");
     text.push_str(MAIN_OK);
@@ -2003,19 +2060,19 @@ pub fn bind_shared_wide_err(n: usize) -> Source {
     shared_binds("y1 y2 y3 y4 y5 y6", "(y1, y2, y3, y4, y5, y6)", n, true)
 }
 
-/// `n`個の外の空のリストのそれぞれの要素を、`run_heap`の中の深い型`t{n}`に束ねる。`t{n}`は領域のセルを持つので、
+/// `n`個の外の空のリストのそれぞれの要素を、`finish`の中の深い型`t{n}`に束ねる。`t{n}`は領域のセルを持つので、
 /// どの束ねも領域の定数を外へ出す。2つ目からの束ねは、最初の束ねが脱出を記録した節点で止まる。
 pub fn escape_many(n: usize) -> Source {
-    let mut text = "import std.Heap (run_heap, new)\n\ndata Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
+    let mut text = "import std.Arena (NewArena (..), finish, ref)\n\ndata Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
     for k in 1..=n {
         writeln!(text, "  let u{k} = Nil").unwrap();
     }
-    text.push_str("  let r = run_heap (fn () ->\n");
-    boxes(&mut text, "t", "(new 1)", n);
+    text.push_str("  let r = (let New own = Arena.new () in finish own (fn rg ->\n");
+    boxes(&mut text, "t", "(ref rg 1)", n);
     for k in 1..=n {
         writeln!(text, "    let s{k} = same u{k} (t{n} :: Nil)").unwrap();
     }
-    text.push_str("    0)\n  println \"ok\"\n");
+    text.push_str("    0))\n  println \"ok\"\n");
     program(text)
 }
 
@@ -2047,19 +2104,23 @@ fn two_box_chains(a: &str, b: &str, n: usize) -> Source {
     program(text)
 }
 
-/// n個の`run_heap`を順に置き、どれも16段の`Box`の鎖を通して領域のセルを自分の外の`u{k}`に漏らす。
+/// n個の`finish`を順に置き、どれも16段の`Box`の鎖を通して領域のセルを自分の外の`u{k}`に漏らす。
 pub fn escape_siblings(n: usize) -> Source {
-    let mut text = "import std.Heap (run_heap, new)\n\ndata Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
+    let mut text = "import std.Arena (NewArena (..), finish, ref)\n\ndata Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
     for k in 1..=n {
         writeln!(text, "  let u{k} = Nil").unwrap();
     }
     for k in 1..=n {
-        writeln!(text, "  let r{k} = run_heap (fn () ->").unwrap();
-        text.push_str("    let t0 = new 1\n");
+        writeln!(
+            text,
+            "  let r{k} = (let New own = Arena.new () in finish own (fn rg ->"
+        )
+        .unwrap();
+        text.push_str("    let t0 = ref rg 1\n");
         for level in 1..=16 {
             writeln!(text, "    let t{level} = Box t{}", level - 1).unwrap();
         }
-        writeln!(text, "    let s = same u{k} (t16 :: Nil)\n    0)").unwrap();
+        writeln!(text, "    let s = same u{k} (t16 :: Nil)\n    0))").unwrap();
     }
     text.push_str("  println \"ok\"\n");
     program(text)
