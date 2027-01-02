@@ -1,9 +1,15 @@
 //! 開いた領域 (docs/spec/types.mdの「隠した領域」) の診断。
 
 use eml_diagnostics::{Diagnostic, Label as DiagnosticLabel, TextRange};
-use eml_hir::{TypeDefKind, TypeRefId, TypeRefKind};
+use eml_extern::ExternType;
+use eml_hir::{
+    ExprKind, Function, ItemMap, OpMultiplicity, Program, TypeDefKind, TypeRefId, TypeRefKind,
+};
 use rustc_hash::FxHashSet;
 
+use crate::BodyTypes;
+use crate::kind::Span;
+use crate::store::{TypeId, TypeKind, TypeStore};
 use crate::table::{Label, Token, Ty, TyShape};
 
 use super::body::BodyCheck;
@@ -12,6 +18,48 @@ use super::scope::{Scope, ScopeKind};
 /// 開いた領域の値をパターンの範囲の外へ出す直し方。E2024と、関数の結果のE2001が使う。
 pub(super) const KEEP_WITH_ARENA: &str =
     "return it together with its `Arena`, in a `data` that hides the region";
+
+/// 領域の持ち主か、領域を隠す`data`の値を持つ変数と、途中で終わりうるラムダの位置。そのラムダが変数を捕まえると、途中で
+/// 終わったときに、持ち主は中で手放される (docs/spec/linearity.mdの「暗黙の後始末」)。E3002のhelpが、両方の位置を見る。
+pub(super) fn losing(
+    program: &Program,
+    bodies: &ItemMap<Function, BodyTypes>,
+    types: &TypeStore,
+) -> FxHashSet<Span> {
+    let owns = |ty: TypeId| match types.kind(ty) {
+        TypeKind::Con { id, .. } => match program[*id].kind {
+            TypeDefKind::Extern(ty) => ty == Some(ExternType::HeapArena),
+            _ => !program[*id].hidden.is_empty(),
+        },
+        _ => false,
+    };
+    let stops = |ty: TypeId| match types.kind(ty) {
+        TypeKind::Fn { row, .. } => row.effects().iter().any(|effect| {
+            let mut operations = program[effect].operations.iter();
+            effect == program.panic()
+                || operations.any(|&op| program[op].multiplicity == OpMultiplicity::Never)
+        }),
+        _ => false,
+    };
+    let mut spans = FxHashSet::default();
+    for (id, typing) in bodies.iter() {
+        let Some(body) = program.body(id) else {
+            continue;
+        };
+        let typed =
+            |ty: Option<&TypeId>, test: &dyn Fn(TypeId) -> bool| ty.is_some_and(|&ty| test(ty));
+        let locals = (body.locals.iter())
+            .filter(|&(local, _)| typed(typing.locals.get(local), &owns))
+            .map(|(_, local)| local.range);
+        let lambdas = (body.exprs.iter())
+            .filter(|(_, node)| matches!(node.kind, ExprKind::Lambda(_)))
+            .filter(|&(expr, _)| typed(typing.exprs.get(expr), &stops))
+            .map(|(_, node)| node.range);
+        let file = program.file(id.module);
+        spans.extend(locals.chain(lambdas).map(|range| Span { file, range }));
+    }
+    spans
+}
 
 impl BodyCheck<'_, '_> {
     /// 本体のパターンが開いた範囲と領域の定数を、開いた順に並べる。

@@ -45,6 +45,16 @@ impl Table<'_> {
         region
     }
 
+    /// 型の中に空の領域があるか。
+    pub fn has_empty_region(&self, ty: Ty) -> bool {
+        self.empty_region.is_some_and(|region| {
+            let &TyShape::Rigid(rigid) = self.shape(region) else {
+                unreachable!("the empty region is a constant")
+            };
+            self.token_occurs(Token::Rigid(rigid), ty)
+        })
+    }
+
     /// 解決した`row`から、空の領域のラベルを除く。
     pub(super) fn without_empty(&self, row: Row) -> Row {
         let empty = |arg: Ty| Some(self.resolve(arg)) == self.empty_region;

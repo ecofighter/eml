@@ -3,8 +3,8 @@
 
 use eml_diagnostics::{Diagnostic, Label, TextRange, TextSize};
 use eml_hir::{
-    EffectId, EffectKind, ExprId, Generics, Program, RowRef, TypeRef, TypeRefId, TypeRefKind,
-    TypeVarId, ValueItem,
+    EffectId, EffectKind, ExprId, Generics, ModuleOrigin, Program, RowRef, TypeRef, TypeRefId,
+    TypeRefKind, TypeVarId, ValueItem,
 };
 use la_arena::Arena;
 use rustc_hash::FxHashMap;
@@ -130,8 +130,11 @@ impl BodyCheck<'_, '_> {
             ),
         );
         let file = self.program.modules[item.module()].file;
-        for (range, text) in vars.iter().filter_map(|&(var, _)| named.shown(var)) {
-            diagnostic = diagnostic.with_secondary(Label::new(file, range, text));
+        // 標準モジュールの宣言は利用者が直せないので、指さない
+        if !self.is_builtin(item) {
+            for (range, text) in vars.iter().filter_map(|&(var, _)| named.shown(var)) {
+                diagnostic = diagnostic.with_secondary(Label::new(file, range, text));
+            }
         }
         for help in self.region_helps(expr, item, &vars, missing) {
             diagnostic = diagnostic.with_help(help);
@@ -228,7 +231,14 @@ impl BodyCheck<'_, '_> {
         (params, ty)
     }
 
-    /// 領域の変数`region`を具体化した式のうち、領域の足りない所`at`の直前にあるものと、その宣言。
+    /// 標準モジュールの宣言か。
+    fn is_builtin(&self, item: ValueItem) -> bool {
+        let origin = self.program.modules[item.module()].origin;
+        matches!(origin, ModuleOrigin::Builtin(_))
+    }
+
+    /// 領域の変数`region`を具体化した式のうち、領域の足りない所`at`の直前にあるものと、その宣言。標準モジュールの外の宣言を
+    /// 先に選ぶ。関数を受け取る呼び出しが領域を決めないときも、渡したラムダの中の`get`は同じ領域を持つためである。
     fn region_owner(&self, region: Ty, at: Option<Span>) -> Option<(ExprId, ValueItem)> {
         let end = at.map_or(TextSize::from(u32::MAX), |span| span.range.start());
         let uses = self.typing.instantiations.iter();
@@ -238,9 +248,9 @@ impl BodyCheck<'_, '_> {
         });
         holders
             .map(|(expr, (item, ..))| (expr, *item))
-            .max_by_key(|&(expr, _)| {
+            .max_by_key(|&(expr, item)| {
                 let start = self.body.exprs[expr].range.start();
-                (start <= end).then_some(start)
+                (!self.is_builtin(item), (start <= end).then_some(start))
             })
     }
 

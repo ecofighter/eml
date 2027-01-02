@@ -10,6 +10,7 @@ E2001 <input 3> 1:59 mismatched types
   <input 3> 1:59 expected `Ref _ Int`, found `Ref h1 Int`
   <input 3> 1:53 argument 1 of `next`
   <input 3> 1:6 `h1` is the region opened here
+  note: `_` is a region that nothing decided where the value was bound, and no cell is in it
 > :type fn r -> Arena.get r + 1
 fn r -> Arena.get r + 1 : Ref a Int -> <Heap a, Panic> Int
 --- close ---

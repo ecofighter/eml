@@ -71,7 +71,7 @@ impl Level for Multiplicity {
 
 /// ファイルを持つ位置。由来は別のモジュールの中を指しうる
 /// (docs/implementation/architecture.md の「`eml_types` の内部」)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Span {
     pub file: FileId,
     pub range: TextRange,

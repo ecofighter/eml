@@ -15,5 +15,8 @@ backtrace:
 E2015 <input 4> 1:116 `get` performs `Heap h1`, but an input may perform only `IO` and `Panic`
   <input 4> 1:116 this call performs `Heap h1`
   <input 4> 1:5 `h1` is the region opened here
+  help: `Heap` cannot be handled; use the cells inside `within` or `finish` of their `Arena`, as in `finish a (fn r -> …)`
+> let New a = Arena.new () in let (c, a) = Arena.within a (fn r -> Arena.ref r 1) in finish a (fn _ -> Arena.get c)
+1
 --- close ---
 no leaks

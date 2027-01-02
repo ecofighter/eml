@@ -1,0 +1,71 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaStaleCalls.em
+---
+error[E2002]: `g` performs `Heap h1`, which the signature of `afterClose` does not allow
+  --> check-fail/types/arenaStaleCalls.em:31:3
+   |
+26 | afterClose : Unit -> Int
+   |              ----------- the row of this signature does not include it
+27 | afterClose () =
+28 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+...
+31 |   g ()
+   |   ^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `finish` performs `Heap h1`, which the signature of `rowInOther` does not allow
+  --> check-fail/types/arenaStaleCalls.em:39:3
+   |
+33 | rowInOther : Unit -> Int
+   |              ----------- the row of this signature does not include it
+34 | rowInOther () =
+35 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+...
+39 |   finish b (fn _ -> runRow g)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `finish` performs `Heap h1`, which the signature of `valueInOther` does not allow
+  --> check-fail/types/arenaStaleCalls.em:47:3
+   |
+41 | valueInOther : Unit -> Int
+   |                ----------- the row of this signature does not include it
+42 | valueInOther () =
+43 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+...
+47 |   finish b (fn rb -> run rb g)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `open_` performs `Heap h1`, which the signature of `besideOther` does not allow
+  --> check-fail/types/arenaStaleCalls.em:51:11
+   |
+49 | besideOther : Box -> Box -> <Panic> Int
+   |                      ------------------ the row of this signature does not include it
+50 | besideOther (Box a r) (Box b s) =
+   |              ------- `h1` is the region opened here
+51 |   let g = open_ (fn () -> get r)
+   |           ^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `g` performs `Heap h1`, which the signature of `besideOther` does not allow
+  --> check-fail/types/arenaStaleCalls.em:53:11
+   |
+49 | besideOther : Box -> Box -> <Panic> Int
+   |                      ------------------ the row of this signature does not include it
+50 | besideOther (Box a r) (Box b s) =
+   |              ------- `h1` is the region opened here
+...
+53 |   let m = g ()
+   |           ^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed

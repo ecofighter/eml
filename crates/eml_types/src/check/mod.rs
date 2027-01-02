@@ -307,7 +307,7 @@ pub(crate) fn check_module(
         &unreliable,
         &schemes,
     ));
-    diagnostics.extend(report_violations(program, files, &types, violated));
+    diagnostics.extend(report_violations(program, files, &types, &bodies, violated));
     let mut c_shapes = FxHashMap::default();
     for (id, function) in program.functions() {
         if !matches!(function.kind, FunctionKind::C(_)) || function.signature.is_none() {
@@ -1268,6 +1268,7 @@ fn report_violations(
     program: &Program,
     files: &SourceFiles,
     types: &TypeStore,
+    bodies: &ItemMap<Function, BodyTypes>,
     mut origins: Vec<KindOrigin>,
 ) -> Vec<Diagnostic> {
     origins.sort_by_cached_key(|origin| {
@@ -1279,6 +1280,11 @@ fn report_violations(
         )
     });
     origins.dedup();
+    let twice = |origin: &KindOrigin| matches!(origin.reason, KindReason::UsedMoreThanOnce { .. });
+    let losing = match origins.iter().any(twice) {
+        true => heap::losing(program, bodies, types),
+        false => FxHashSet::default(),
+    };
     let mut carried = FxHashSet::default();
     let mut out = Vec::new();
     for origin in origins {
@@ -1288,7 +1294,9 @@ fn report_violations(
         {
             continue;
         }
-        out.push(report::linear_misuse(program, files, types, &origin));
+        out.push(report::linear_misuse(
+            program, files, types, &losing, &origin,
+        ));
     }
     out
 }
@@ -1543,6 +1551,7 @@ mod tests {
             &program,
             &files,
             &types,
+            &eml_hir::ItemMap::default(),
             vec![origin(entry), origin(prelude)],
         );
         let files: Vec<_> = reported.iter().map(|d| d.primary.file).collect();
@@ -1569,7 +1578,15 @@ mod tests {
         let (first, second) = (omitted("xx"), omitted("yy"));
         let key = |origin: &KindOrigin| origin.reason.order_key(&types, &program.names);
         assert_eq!(key(&first), key(&second));
-        let report = |origins| report_violations(&program, &files, &types, origins);
+        let report = |origins| {
+            report_violations(
+                &program,
+                &files,
+                &types,
+                &eml_hir::ItemMap::default(),
+                origins,
+            )
+        };
         let reported = report(vec![first.clone(), second.clone()]);
         assert_eq!(reported.len(), 2);
         assert_eq!(reported, report(vec![second, first]));

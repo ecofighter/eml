@@ -157,9 +157,11 @@
 
   | | main | U2の後 | U3B | U4 | U5 |
   |---|---:|---:|---:|---:|---:|
-  | `run` | 801 | 807 | 813 | 880 | U5で足した分 |
-  | `check-fail` | 325 | 326 | 328 | 378 | U5で足した分 |
+  | `run` | 801 | 807 | 813 | 880 | 880 |
+  | `check-fail` | 325 | 326 | 328 | 378 | 381 |
   | `run-fail` | 90 | 90 | 90 | 90 | 90 |
+
+  U5は、`check-fail`に`regionNotDecidedPlace`、`arenaStaleCalls`、`arenaStaleEscapes`の3本を足す。`run`は変わらないので、`SCOPE`も変わらない。
 
   U3Bは、`run`に`localFunctionOrder`、`rowOfPermissionsInAnyOrder`、`undecidedTypeInALabel`と、移す3本を足す。`check-fail`は、3本を移し、`infiniteLabelArgument`、`growingLabelsBesideAnArgument`、`clauseWithoutAName`、`refusedPermissionLeavesTheRowOpen`、`handlerClauseOfAnotherType`の5本を足す。U4とU5の数は、承認した計画の差 (`run`は63、`check-fail`は45) に、3.4の[新]の`run`3本 (`regionThroughALongChain`、`regionWaitsForItsType`、`twoHiddenRegions`) と`check-fail`7本 (U3Bの後の2本と`hiddenRegionMixed`を含む)、`run/heap/arenaExamples` (`std.Arena`の文書の例を走らせる) を足したものである。`SCOPE`も同じ差で直す
 - `bench.rs`の`RunStats`: `uf`と`uf_poly` (`evidence_steps` 40000→0、`rc_increments` 40001→0、`allocations` 26→22)、`uf_one_cell` (`allocations` 11→7)、`vec_swap` (32→28)、4本の`peak`、`boxes`、unwindの地点の数。どれも減る [R]
@@ -440,7 +442,8 @@ enum Use {
 - E1001、E1002、E1069、E2001、E2002、E2013、E2015、E2024、E3002の文とhelp (`check/report.rs`、`check/heap.rs`、`check/mod.rs`)。どのhelpも、そのとおりに直したプログラムを走らせて確かめる
 - E2001のnote「`_` is a region that nothing decided …」と、それが使う`has_empty_region`
 - **E2027が指す所を、利用者の書いた呼び出しにする。** `each (fn c -> get c + get r) []`では、今は主のラベルがラムダの中の`get`を、副のラベルが`std/Arena.em`の宣言を指し、原因の呼び出し`each`を言わない [V]。`check/undecided.rs`の`region_owner`は、同じ領域を具体化した参照のうち、標準モジュールの外の宣言のものを先に選ぶ。そのような参照がないときだけ標準モジュールの関数を選び、`std/`の中は指さない。テスト: `check-fail/types/regionNotDecidedPlace` (付録の`forms/valueBesideCallbackOld`)。主のラベルが`each`を指し、どのラベルも`<std>`を指さない。`region_helps.rs`に、新しいhelpのとおり`each`の引数1に型を書いた形を足す (0を出す [V])
-- `arenas_lost` (約70行) はE3002のhelpのためだけにある。短くできなければ、helpを固定の1文にして消す
+- `arenas_lost` (約70行) はE3002のhelpのためだけにある。短くできなければ、helpを固定の1文にして消す。短くし、`check/heap.rs`の`losing`にした。E3002の「2回以上使った」があるときだけ、持ち主を持つ変数と途中で終わりうるラムダの位置を集める
+- REPLの入力のE2015は、開いた領域の`Heap`のhelpを出していなかった。足りないラベルから開いた領域を除いた後で`Heap`を探していたためである。除いたラベルの有無で決める。`repl/heap/input_effect`に、helpのとおりに直した入力を足す
 - 付録の`programs/stale/`のうち、閉じたセルに届く10本を`check-fail`の1つか2つのファイルに入れる。領域を名指す値とrow変数の両方で書いてあるのは、項目だけで書くとE1070が先に出て、守りたい検査を隠すためである
 - 残りのプログラム: 複数の領域、`multi`と`once`、`par`、`Async`、`blocking`、GUI、モジュールをまたぐ`hiddenRegion`
 

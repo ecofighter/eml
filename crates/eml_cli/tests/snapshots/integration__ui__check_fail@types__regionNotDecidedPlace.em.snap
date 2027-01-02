@@ -1,0 +1,27 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/regionNotDecidedPlace.em
+---
+error[E2027]: the region `h` of `each` is not decided here
+  --> check-fail/types/regionNotDecidedPlace.em:11:9
+   |
+ 5 | each : (Ref h Int -> <Heap h, Panic> Int) -> List (Ref h Int) -> <Heap h, Panic> Int
+   |         -------------------------------- this argument names `h`
+...
+11 | top r = each (fn c -> get c + get r) []
+   |         ^^^^ no value here names the region
+   |                               ----- the function here performs `Heap h`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: write the type of argument 1 of `each`, as in `let x : Ref h Int -> <Heap h, Panic> Int = ..`
+
+error[E2027]: the region `h` of `get` is not decided here
+  --> check-fail/types/regionNotDecidedPlace.em:17:34
+   |
+17 | hidden r = match Reader (fn c -> get c + get r) with
+   |                                  ^^^ no value here names the region
+   |                                          ----- the function here performs `Heap h`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: write the type of argument 1 of `get`, as in `let x : Ref h Int = ..`

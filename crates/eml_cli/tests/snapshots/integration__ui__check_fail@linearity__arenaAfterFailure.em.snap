@@ -13,6 +13,7 @@ error[E3002]: `t` must be used exactly once, but it is used more than once
    |                     ^ used again here
    |
    = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: a failure inside this lambda frees the arena of `t`; to keep it, catch the failure inside `within` and return the arena together with the result
 
 error[E3002]: `a` must be used exactly once, but it is used more than once
   --> check-fail/linearity/arenaAfterFailure.em:24:29
@@ -24,6 +25,7 @@ error[E3002]: `a` must be used exactly once, but it is used more than once
    |                             ^ used again here
    |
    = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: a failure inside this lambda frees the arena of `a`; to keep it, catch the failure inside `within` and return the arena together with the result
 
 error[E3002]: `t` must be used exactly once, but it is used more than once
   --> check-fail/linearity/arenaAfterFailure.em:31:8

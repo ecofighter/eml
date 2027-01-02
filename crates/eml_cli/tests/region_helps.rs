@@ -1,5 +1,5 @@
-//! 領域のE1070とE2027のhelpは、値の型を書くか、効かないラベルを除くだけで、計算を変えない。helpのとおりに直したプログラムが
-//! 動き、直す前の書き方が求めていた値を出すことを確かめる (docs/spec/types.mdの「推論」)。
+//! 領域の診断のhelpは、値の型を書く、効かないラベルを除く、持ち主と一緒に返すのように、計算を変えずに直す。helpのとおりに直した
+//! プログラムが動き、直す前の書き方が求めていた値を出すことを確かめる (docs/implementation/diagnostics.md)。
 
 use eml_test_support::{check, run};
 
@@ -281,6 +281,229 @@ fn a_declaration_names_its_region() {
                 before: boxed,
                 after: "data Box = forall k. Box (Arena k) (Unit -> <Heap k, Panic> Int)\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop r =\n  let New a = Arena.new ()\n  let (c, a) = Arena.within a (fn g -> ref g 5)\n  match Box a (fn () -> get c) with\n    | Box b f -> finish b (fn _ -> f ())",
                 prints: "5",
+            },
+        ],
+    );
+}
+
+/// 関数を受け取る呼び出しを指し、渡したラムダの中の`get`は指さない。
+#[test]
+fn a_callback_gets_its_type() {
+    followed(
+        "each : (Ref x Int -> <Heap x, Panic> Int) -> List (Ref x Int) -> <Heap x, Panic> Int\neach f cs = match cs with\n  | [] -> 0\n  | c :: rest -> f c + each f rest\n\ntop : Ref h Int -> <Heap h, Panic> Int\n",
+        &[Help {
+            help: "write the type of argument 1 of `each`, as in `let x : Ref h Int -> <Heap h, Panic> Int = ..`",
+            before: "top r = each (fn c -> get c + get r) []",
+            after: "top r =\n  let x : Ref h Int -> <Heap h, Panic> Int = fn c -> get c + get r\n  each x []",
+            prints: "0",
+        }],
+    );
+    followed(
+        "data Reader = forall k. Reader (Ref k Int -> <Heap k, Panic> Int)\n\ntop : Ref h Int -> <Heap h, Panic> Int\n",
+        &[Help {
+            help: "write the type of argument 1 of `get`, as in `let x : Ref h Int = ..`",
+            before: "top r = match Reader (fn c -> get c + get r) with\n  | Reader _ -> get r",
+            after: "top r = match Reader (fn c -> let x : Ref h Int = c in get x + get r) with\n  | Reader _ -> get r",
+            prints: "5",
+        }],
+    );
+}
+
+#[test]
+fn a_cell_leaves_its_pattern_with_its_arena() {
+    followed(
+        "",
+        &[
+            Help {
+                help: "return it together with its `Arena`, in a `data` that hides the region",
+                before: "made : Unit -> Ref h Int\nmade () =\n  let New a = Arena.new ()\n  let (r, a) = Arena.within a (fn g -> ref g 7)\n  Arena.close a\n  r\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop _ = get (made ())",
+                after: "data Kept = forall k. Kept (Arena k) (Ref k Int)\n\nmade : Unit -> Kept\nmade () =\n  let New a = Arena.new ()\n  let (r, a) = Arena.within a (fn g -> ref g 7)\n  Kept a r\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop _ = match made () with\n  | Kept a r -> finish a (fn _ -> get r)",
+                prints: "7",
+            },
+            Help {
+                help: "return it together with its `Arena`, in a `data` that hides the region",
+                before: "data Kept = forall k. Kept (Arena k) (Ref k Int)\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop _ =\n  let r = (let New a = Arena.new () in finish a (fn g -> ref g 7))\n  get r",
+                after: "data Kept = forall k. Kept (Arena k) (Ref k Int)\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop _ =\n  let Kept a r = (let New a = Arena.new () in let (r, a) = Arena.within a (fn g -> ref g 7) in Kept a r)\n  finish a (fn _ -> get r)",
+                prints: "7",
+            },
+        ],
+    );
+}
+
+#[test]
+fn a_cell_is_read_while_its_arena_is_open() {
+    followed(
+        "top : Ref h Int -> <Heap h, Panic> Int\n",
+        &[
+            Help {
+                help: "only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed",
+                before: "top _ =\n  let New a = Arena.new ()\n  let (r, a) = Arena.within a (fn g -> ref g 7)\n  let n = get r\n  Arena.close a\n  n",
+                after: "top _ =\n  let New a = Arena.new ()\n  let (r, a) = Arena.within a (fn g -> ref g 7)\n  let (n, a) = Arena.within a (fn _ -> get r)\n  Arena.close a\n  n",
+                prints: "7",
+            },
+            Help {
+                help: "`NewArena` hides its region; open it with a pattern first, as in `let New … = …`",
+                before: "top _ =\n  let a = Arena.new ()\n  finish a (fn g -> get (ref g 7))",
+                after: "top _ =\n  let New a = Arena.new ()\n  finish a (fn g -> get (ref g 7))",
+                prints: "7",
+            },
+        ],
+    );
+    followed(
+        "",
+        &[Help {
+            help: "the caller of `withCell` chooses `h`, and only a callback mentions a cell of it, so no arena opened here can allow `Heap h`; let the caller open the region and pass the value that holds its cells",
+            before: "withCell : Int -> (Ref h Int -> <Heap h | e> b) -> <e> b\nwithCell n f =\n  let New a = Arena.new ()\n  finish a (fn g -> f (ref g n))\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop _ = withCell 7 get",
+            after: "withCell : Arena h -> Int -> (Ref h Int -> <Heap h | e> b) -> <e> b\nwithCell a n f = finish a (fn g -> f (ref g n))\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop _ =\n  let New a = Arena.new ()\n  withCell a 7 get",
+            prints: "7",
+        }],
+    );
+}
+
+#[test]
+fn an_entry_is_added_to_the_signature() {
+    followed(
+        "top : Ref h Int -> <Heap h, Panic> Int\ntop r = through get r + peek 1 r\n\n",
+        &[
+            Help {
+                help: "add `Heap h` to the row of the signature of `through`, as in `-> <Heap h> ...`",
+                before: "through : (Ref h Int -> <Heap h> Int) -> Ref h Int -> Int\nthrough f c = f c\n\npeek : Int -> Ref h Int -> <Heap h> Int\npeek n r = get r",
+                after: "through : (Ref h Int -> <Heap h> Int) -> Ref h Int -> <Heap h> Int\nthrough f c = f c\n\npeek : Int -> Ref h Int -> <Heap h> Int\npeek n r = get r",
+                prints: "10",
+            },
+            Help {
+                help: "the signature of `peek` comes from the class `Peek`; add `Heap h` to its row there, as in `-> <Heap h> ...`",
+                before: "through : (Ref h Int -> <Heap h> Int) -> Ref h Int -> <Heap h> Int\nthrough f c = f c\n\nclass Peek t where\n  peek : t -> Ref h Int -> Int\n\ninstance Peek Int where\n  peek _ r = get r",
+                after: "through : (Ref h Int -> <Heap h> Int) -> Ref h Int -> <Heap h> Int\nthrough f c = f c\n\nclass Peek t where\n  peek : t -> Ref h Int -> <Heap h> Int\n\ninstance Peek Int where\n  peek _ r = get r",
+                prints: "10",
+            },
+        ],
+    );
+}
+
+#[test]
+fn an_arena_survives_a_failure_inside_within() {
+    followed(
+        "",
+        &[
+            Help {
+                help: "a failure inside this lambda frees the arena of `a`; to keep it, catch the failure inside `within` and return the arena together with the result",
+                before: "top : Ref h Int -> <Heap h, Panic> Int\ntop _ =\n  let New a = Arena.new ()\n  let (r, a) = Arena.within a (fn g -> ref g 7)\n  match try_panic (fn () -> finish a (fn _ -> get r / 0)) with\n    | Ok n -> n\n    | Err _ -> finish a (fn _ -> get r)",
+                after: "top : Ref h Int -> <Heap h, Panic> Int\ntop _ =\n  let New a = Arena.new ()\n  let (r, a) = Arena.within a (fn g -> ref g 7)\n  let (n, a) = Arena.within a (fn _ -> try_panic (fn () -> get r / 0))\n  match n with\n    | Ok n ->\n      Arena.close a\n      n\n    | Err _ -> finish a (fn _ -> get r)",
+                prints: "7",
+            },
+            Help {
+                help: "a failure inside this lambda frees the arena of `k`; to keep it, catch the failure inside `within` and return the arena together with the result",
+                before: "data Kept = forall k. Kept (Arena k) (Ref k Int)\n\nhalf : Kept -> <Panic> Int\nhalf (Kept a r) = finish a (fn _ -> get r / 0)\n\nread : Kept -> Int\nread (Kept a r) = finish a (fn _ -> get r)\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop _ =\n  let New a = Arena.new ()\n  let (r, a) = Arena.within a (fn g -> ref g 7)\n  let k = Kept a r\n  match try_panic (fn () -> half k) with\n    | Ok n -> n\n    | Err _ -> read k",
+                after: "data Kept = forall k. Kept (Arena k) (Ref k Int)\n\nhalf : Kept -> (Result String Int, Kept)\nhalf (Kept a r) =\n  let (n, a) = Arena.within a (fn _ -> try_panic (fn () -> get r / 0))\n  (n, Kept a r)\n\nread : Kept -> Int\nread (Kept a r) = finish a (fn _ -> get r)\n\ntop : Ref h Int -> <Heap h, Panic> Int\ntop _ =\n  let New a = Arena.new ()\n  let (r, a) = Arena.within a (fn g -> ref g 7)\n  let (n, k) = half (Kept a r)\n  let m = read k\n  match n with\n    | Ok n -> n\n    | Err _ -> m",
+                prints: "7",
+            },
+        ],
+    );
+}
+
+#[test]
+fn a_type_in_a_body_does_not_name_an_opened_region() {
+    followed(
+        "top : Ref h Int -> <Heap h, Panic> Int\n",
+        &[
+            Help {
+                help: "a type in a body can name only the variables of the signature; if `k` stands for a region that a pattern opens, leave the type out, take the part with a pattern, or move this code into a top-level function with the region in its signature",
+                before: "top _ =\n  let New a = Arena.new ()\n  finish a (fn g ->\n    let r : Ref k Int = ref g 7\n    get r)",
+                after: "top _ =\n  let New a = Arena.new ()\n  finish a (fn g ->\n    let r = ref g 7\n    get r)",
+                prints: "7",
+            },
+            Help {
+                help: "a type in a body can name only the variables of the signature; if `k` stands for a region that a pattern opens, leave the type out, take the part with a pattern, or move this code into a top-level function with the region in its signature",
+                before: "top _ =\n  let New a = Arena.new ()\n  finish a (fn g ->\n    let first = fn (p : (Ref k Int, Int)) -> get (fst p)\n    first (ref g 7, 1))",
+                after: "top _ =\n  let New a = Arena.new ()\n  finish a (fn g ->\n    let first = fn (r, _) -> get r\n    first (ref g 7, 1))",
+                prints: "7",
+            },
+            Help {
+                help: "a type in a body can name only the variables of the signature; if `k` stands for a region that a pattern opens, leave the type out, take the part with a pattern, or move this code into a top-level function with the region in its signature",
+                before: "top _ =\n  let New a = Arena.new ()\n  finish a (fn g ->\n    let r : Ref k Int = ref g 7\n    get r)",
+                after: "top _ =\n  let New a = Arena.new ()\n  finish a start\n\nstart : Region k -> <Heap k> Int\nstart g =\n  let r : Ref k Int = ref g 7\n  get r",
+                prints: "7",
+            },
+        ],
+    );
+    followed(
+        "data Cells h = Cells { code : Ref h Int }\n\ntop : Ref h Int -> <Heap h, Panic> Int\n",
+        &[
+            Help {
+                help: "a region opened by a pattern has no name to write in `T`; if `T` needs one, take the field with a pattern, as in `fn (C { code }) -> …`, or move this code into a top-level function with the region in its signature",
+                before: "top _ =\n  let New a = Arena.new ()\n  finish a (fn g ->\n    let code = fn c -> get c.code\n    code (Cells { code = ref g 7 }))",
+                after: "top _ =\n  let New a = Arena.new ()\n  finish a (fn g ->\n    let code = fn (Cells { code }) -> get code\n    code (Cells { code = ref g 7 }))",
+                prints: "7",
+            },
+            Help {
+                help: "a region opened by a pattern has no name to write in `T`; if `T` needs one, take the field with a pattern, as in `fn (C { code }) -> …`, or move this code into a top-level function with the region in its signature",
+                before: "top _ =\n  let New a = Arena.new ()\n  finish a (fn g ->\n    let code = fn c -> get c.code\n    code (Cells { code = ref g 7 }))",
+                after: "top _ =\n  let New a = Arena.new ()\n  finish a (fn g -> code (Cells { code = ref g 7 }))\n\ncode : Cells h -> <Heap h> Int\ncode c = get c.code",
+                prints: "7",
+            },
+        ],
+    );
+}
+
+#[test]
+fn a_declaration_hides_its_region() {
+    followed(
+        "top : Ref h Int -> <Heap h, Panic> Int\ntop _ =\n  let New a = Arena.new ()\n  let (r, a) = Arena.within a (fn g -> ref g 7)\n  read (Kept a r) True\n\n",
+        &[
+            Help {
+                help: "to hide a region, write `forall k.` before the constructor",
+                before: "data Kept = Kept (Arena k) (Ref k Int)\n\nread : Kept -> Bool -> Int\nread (Kept a r) _ = finish a (fn _ -> get r)",
+                after: "data Kept = forall k. Kept (Arena k) (Ref k Int)\n\nread : Kept -> Bool -> Int\nread (Kept a r) _ = finish a (fn _ -> get r)",
+                prints: "7",
+            },
+            Help {
+                help: "write one arm for each alternative",
+                before: "data Kept = forall k. Kept (Arena k) (Ref k Int)\n\nread : Kept -> Bool -> Int\nread k b = match (k, b) with\n  | (Kept a r, True) | (Kept a r, False) -> finish a (fn _ -> get r)",
+                after: "data Kept = forall k. Kept (Arena k) (Ref k Int)\n\nread : Kept -> Bool -> Int\nread k b = match (k, b) with\n  | (Kept a r, True) -> finish a (fn _ -> get r)\n  | (Kept a r, False) -> finish a (fn _ -> get r)",
+                prints: "7",
+            },
+        ],
+    );
+    followed(
+        "top : Ref h Int -> <Heap h, Panic> Int\n",
+        &[Help {
+            help: "hide no region and let the row parameter `<e>` of `Box` stand for these effects",
+            before: "top r = match Box (fn () -> get r) with\n  | Box f -> f ()\n\ndata Box <e> = forall k. Box (Unit -> <Heap k, Panic | e> Int)",
+            after: "top r = match Box (fn () -> get r) with\n  | Box f -> f ()\n\ndata Box <e> = Box (Unit -> <e> Int)",
+            prints: "5",
+        }],
+    );
+}
+
+#[test]
+fn a_variable_is_a_region_or_a_type() {
+    followed(
+        "top : Ref h Int -> <Heap h, Panic> Int\n",
+        &[
+            Help {
+                help: "use one type variable for the region and another for the type",
+                before: "top r = both 1 r\n\nboth : h -> Ref h Int -> <Heap h> Int\nboth _ r = get r",
+                after: "top r = both 1 r\n\nboth : t -> Ref h Int -> <Heap h> Int\nboth _ r = get r",
+                prints: "5",
+            },
+            Help {
+                help: "a parameter is a region only if a field uses it as one, as in `Ref h Int`",
+                before: "top r = tagged (Tag 1) r\n\ndata Tag h = Tag Int\n\ntagged : Tag h -> Ref h Int -> <Heap h, Panic> Int\ntagged (Tag n) r = n + get r",
+                after: "top r = tagged (Tag 1 None) r\n\ndata Tag h = Tag Int (Option (Ref h Int))\n\ntagged : Tag h -> Ref h Int -> <Heap h, Panic> Int\ntagged (Tag n _) r = n + get r",
+                prints: "6",
+            },
+            Help {
+                help: "name the region with a type variable, such as `h`",
+                before: "top r = read r\n\nread : Ref Int Int -> <Heap Int> Int\nread r = get r",
+                after: "top r = read r\n\nread : Ref h Int -> <Heap h> Int\nread r = get r",
+                prints: "5",
+            },
+            Help {
+                help: "the import only gives it a qualified name; write `Arena.within`",
+                before: "top r =\n  let New a = Arena.new ()\n  let (n, a) = within a (fn g -> get (ref g 7))\n  Arena.close a\n  n",
+                after: "top r =\n  let New a = Arena.new ()\n  let (n, a) = Arena.within a (fn g -> get (ref g 7))\n  Arena.close a\n  n",
+                prints: "7",
             },
         ],
     );

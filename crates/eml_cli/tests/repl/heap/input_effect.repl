@@ -3,3 +3,4 @@
 > Arena.get (panic "no cell")
 > (let New own = Arena.new () in finish own (fn rg -> Arena.get (Arena.ref rg 2)))
 > let New a = Arena.new () in let (c, a) = Arena.within a (fn r -> Arena.ref r 1) in let n = finish a (fn _ -> 0) in Arena.get c
+> let New a = Arena.new () in let (c, a) = Arena.within a (fn r -> Arena.ref r 1) in finish a (fn _ -> Arena.get c)

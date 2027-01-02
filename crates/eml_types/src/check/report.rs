@@ -18,6 +18,7 @@ use crate::kind::{
 use crate::store::TypeStore;
 use crate::table::{Exporter, Label as RowLabel, Row, Ty, TyShape, UnifyError, VarNames};
 use eml_extern::ExternType;
+use rustc_hash::FxHashSet;
 
 use super::body::{AmbientId, BodyCheck};
 use crate::effects::EffectSet;
@@ -683,28 +684,22 @@ impl BodyCheck<'_, '_> {
                     format!("{name} performs {quoted}, but an input may perform only {allowed}"),
                     Label::new(file, range, format!("this call performs {quoted}")),
                 );
-                // `Heap`は操作を持たず、`within`と`finish`だけが取り除く (docs/spec/effects.mdの「組み込みの`Heap`」)
-                let heap = self
-                    .program
-                    .heap_effect()
-                    .filter(|&heap| self.table.context.contains(&added.effects(), heap));
-                let handled = match heap {
-                    Some(heap) => added.without(self.table, heap),
-                    None => added,
-                };
-                let mut diagnostic = diagnostic;
-                if heap.is_some() {
-                    diagnostic = diagnostic.with_help(
+                // `Heap`は操作を持たず、`within`と`finish`だけが取り除く (docs/spec/effects.mdの「組み込みの`Heap`」)。入力には
+                // シグネチャがないので、決まっている領域はどれも入力が開いたもので、`added`には残らない
+                let diagnostic = if opened.is_empty() {
+                    diagnostic
+                } else {
+                    diagnostic.with_help(
                         "`Heap` cannot be handled; use the cells inside `within` or `finish` of their `Arena`, as in `finish a (fn r -> …)`",
-                    );
+                    )
+                };
+                if added.is_empty() {
+                    return diagnostic;
                 }
-                if !handled.is_empty() {
-                    diagnostic = diagnostic.with_help(format!(
-                        "handle {} inside the input, as in `handle … with …`",
-                        handled.quoted(&|effect| names.effect(effect))
-                    ));
-                }
-                diagnostic
+                diagnostic.with_help(format!(
+                    "handle {} inside the input, as in `handle … with …`",
+                    added.quoted(&|effect| names.effect(effect))
+                ))
             }
             AmbientSource::Lambda(origin) => {
                 let diagnostic = Diagnostic::error(
@@ -1012,6 +1007,11 @@ impl BodyCheck<'_, '_> {
             Origin::Inferred => diagnostic,
         };
         let mut diagnostic = self.region_labels(diagnostic, &tys, &[]);
+        if tys.iter().any(|&ty| self.table.has_empty_region(ty)) {
+            diagnostic = diagnostic.with_note(
+                "`_` is a region that nothing decided where the value was bound, and no cell is in it",
+            );
+        }
         if let Some(constructor) = self.hides_expected(tys) {
             diagnostic = diagnostic.with_help(format!(
                 "`{found}` hides its region; open it with a pattern first, as in `let {constructor} … = …`"
@@ -1129,6 +1129,7 @@ pub(super) fn linear_misuse(
     program: &Program,
     files: &SourceFiles,
     types: &TypeStore,
+    losing: &FxHashSet<Span>,
     origin: &KindOrigin,
 ) -> Diagnostic {
     let file = origin.span.file;
@@ -1148,13 +1149,25 @@ pub(super) fn linear_misuse(
             name,
             first,
             second,
-        } => Diagnostic::error(
-            codes::LINEAR_VALUE_USED_TWICE,
-            format!("`{name}` must be used exactly once, but it is used more than once"),
-            Label::new(file, *second, "used again here"),
-        )
-        .with_secondary(Label::new(file, *first, "first used here"))
-        .with_note(LINEAR_NOTE),
+        } => {
+            let diagnostic = Diagnostic::error(
+                codes::LINEAR_VALUE_USED_TWICE,
+                format!("`{name}` must be used exactly once, but it is used more than once"),
+                Label::new(file, *second, "used again here"),
+            )
+            .with_secondary(Label::new(file, *first, "first used here"))
+            .with_note(LINEAR_NOTE);
+            let lambda = Span {
+                file,
+                range: *first,
+            };
+            if !losing.contains(&origin.span) || !losing.contains(&lambda) {
+                return diagnostic;
+            }
+            diagnostic.with_help(format!(
+                "a failure inside this lambda frees the arena of `{name}`; to keep it, catch the failure inside `within` and return the arena together with the result"
+            ))
+        }
         KindReason::NotUsed { name, path, fix } => {
             let mut help = format!("pass `{name}` to `drop`");
             let (how, label) = match path {

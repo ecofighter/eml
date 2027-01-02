@@ -43,5 +43,6 @@ E2001 <input 9> 1:59 mismatched types
   <input 9> 1:59 expected `Ref _ Int`, found `Ref h1 Int`
   <input 9> 1:52 argument 1 of `later`
   <input 9> 1:6 `h1` is the region opened here
+  note: `_` is a region that nothing decided where the value was bound, and no cell is in it
 --- close ---
 no leaks
