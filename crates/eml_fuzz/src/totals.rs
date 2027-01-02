@@ -6,29 +6,48 @@ use std::fmt::Write;
 /// `--count`のないrunは、機械がどれほど遅くても、少なくともこの数のプログラムを作り、`SHAPES`と照らす。
 pub const LEAST: u64 = 500;
 
-/// 100個のプログラムのうち、それぞれの形があるべき最小の数。測った割合のおよそ4分の1である。はじめの形は`main`から届
-/// く関数にあり、"yield"から後の形はrunで起きたことである。"mask kept"は`optimize`の後のCore IRに`mask`が残ったことで
-/// ある。`layers`がなくても100個のうち12個に残るので、下限を高くする。
-const SHAPES: [(&str, u64); 19] = [
-    ("layers", 8),
-    ("same effect nested", 20),
-    ("state", 23),
-    ("never", 15),
-    ("return clause", 24),
-    ("mask", 13),
-    ("polymorphic recursion", 5),
-    ("once", 22),
-    ("partial application", 3),
-    ("waiting par child", 2),
-    ("lin tuple match", 5),
-    ("multi", 11),
-    ("taken apart twice", 7),
-    ("mask kept", 18),
-    ("yield", 12),
-    ("unwinding", 10),
-    ("par on another worker", 2),
-    ("task on another worker", 5),
-    ("channel", 3),
+/// 1,000個のプログラムのうち、それぞれの形があるべき最小の数。測った割合のおよそ4分の1までで、`LEAST`個のrunが偶然に
+/// 下回らないように、少ない形ほど低くする。1は、形が1つも出ないrunだけを落とす。はじめの形は`main`から届く関数にあり、"two
+/// regions at once"から"region on another worker"までと"yield"から後の形は、runで起きたことである。"mask kept"は
+/// `optimize`の後のCore IRに`mask`が残ったことである。`layers`がなくても100個のうち12個に残るので、下限を高くする。
+pub const SHAPES: [(&str, u64); 37] = [
+    ("layers", 80),
+    ("regions", 70),
+    ("two regions at once", 30),
+    ("two regions in one box", 15),
+    ("within again", 15),
+    ("non-nested lifetimes", 10),
+    ("region of many cells", 1),
+    ("owner in data", 20),
+    ("owner through a function", 1),
+    ("closure in another arena", 1),
+    ("functions over region rows", 25),
+    ("failure over a region", 1),
+    ("multi inside a region", 1),
+    ("multi around a region", 1),
+    ("stored multi continuation", 1),
+    ("paused region", 25),
+    ("region in a par child", 30),
+    ("owner in a par child", 5),
+    ("region on another worker", 5),
+    ("same effect nested", 200),
+    ("state", 230),
+    ("never", 150),
+    ("return clause", 240),
+    ("mask", 130),
+    ("polymorphic recursion", 50),
+    ("once", 220),
+    ("partial application", 30),
+    ("waiting par child", 20),
+    ("lin tuple match", 50),
+    ("multi", 110),
+    ("taken apart twice", 70),
+    ("mask kept", 180),
+    ("yield", 120),
+    ("unwinding", 100),
+    ("par on another worker", 4),
+    ("task on another worker", 50),
+    ("channel", 30),
 ];
 
 pub struct Finding {
@@ -60,7 +79,7 @@ impl Totals {
         }
         for (shape, least) in SHAPES {
             let found = self.shapes.get(shape).copied().unwrap_or(0);
-            let few = programs >= LEAST && found * 100 < least * programs;
+            let few = programs >= LEAST && found * 1000 < least * programs;
             good &= !few;
             let share = found as f64 * 100.0 / programs.max(1) as f64;
             let lost = if few {
@@ -80,7 +99,8 @@ mod tests {
 
     /// `programs`個のプログラムのうち、どの形もちょうど下限の割合にある集計。
     fn at_the_floors(programs: u64) -> Totals {
-        let shapes = SHAPES.map(|(shape, least)| (shape.to_string(), least * programs / 100));
+        let shapes =
+            SHAPES.map(|(shape, least)| (shape.to_string(), (least * programs).div_ceil(1000)));
         Totals {
             programs,
             shapes: shapes.into(),

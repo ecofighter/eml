@@ -770,12 +770,18 @@ profile `fuzz`は、releaseにdebug assertionsと、整数の桁あふれの確�
 - 仕事の量も作り方が抑える。関数は前の関数だけを呼び、再帰はリテラルから数え下ろし、1つの文が届く呼び出しと`multi`の操作の数に上限を置く
 - 並行なプログラムは、joinした後の`main`からだけ出力する。channelは、もう一方の端を待つ前に使う
 - 3分の1のプログラムには、エフェクトを扱う関数で、外側の同じエフェクトを起こす関数の値を包んだもの (`src/layers.rs`) を入れる。`mask`を残した呼び出しの多くはここから出る
+- 100個に約30個のプログラムには、領域を開く式 (`src/regions.rs`) を入れる。領域は、ほかの領域の中、失敗や継続が抜ける所、`par`の子の中でも開く。持ち主は`data`とリストに入れ、関数と`par`の子に渡す
+  - 走った所で読んだセルの値は、失敗か`panic`が途中で捨てたブロックのものを除いて、出力する1つの数に行き着く。セルは違う数で始まるので、違う領域に届いた読みは出力に現れる
+  - 書き込みの多くは、値を読み返し、違えば`panic`する関数`regSet`を通す。ほかの書き込みの誤りは、後でそのセルを読んだときだけ出力に現れる
+  - ブロックの終わりに、そのブロックが作って使わなかったセルを読み、閉包を呼ぶ。閉包の呼び出しは、重なると仕事が指数で増えるので、仕事の見積もりが`WORK`を超えるなら書かない
+  - 字下げの深さを`DEEPEST`で抑え、構文解析の入れ子の上限に届かないことを単体テストで確かめる
 - 1つの値を2回分解して同じ位置を両方で使う形は、両方の数の差を出力するか、`panic`するかを決めるのに使う。どちらの分解も消せない
 
 `src/totals.rs`の`SHAPES`は、プログラムにあるべき形と、その割合の下限を持つ。`run`は、500個以上を作ったときに下限と比べ、下回れば落ちる。`--count`のないrunは、500個に届かなくても落ちる。形は次のとおりである。
 
 - 同じエフェクトの入れ子、handlerの状態、`never`、`return`の節、`multi`、`mask`の要る呼び出し、`optimize`の後に残った`mask`
 - 型の育つ多相再帰、`once`の閉包とその部分適用、`()`のほかにも引数を待つ`par`の子、`Lin`の値を組にした`match`、1つの値の2回の分解
+- runで起きた、領域の使い方。同時に開く2つの領域、1つの箱が隠す2つの領域、2度以上の`within`、開いた順と違う順で閉じる領域、セルの多い領域、`data`に入れた持ち主と関数に渡した持ち主、別の領域に入れた閉包、領域のrowを持つ関数の値、領域から抜ける失敗、領域の内と外の`multi`、セルに入れた`multi`の継続、領域の中で止めた継続、`par`の子の中の領域と、子に渡した持ち主、ほかのworkerに渡せるようにした領域。最後の1つは`RunStats`の`shared_objects`から、残りはプログラムが出力する`reached`の行から数える。出力すると関数に`IO`が付き、`IO`のないコードだけを変えるパスの誤りが隠れるので、領域を使うプログラムの半分は、この行を出力しない
 - runで起きたyieldと巻き戻し、ほかのworkerに渡せるようにした`par`の子、ほかのworkerに置いたタスク、channel
 
 ### 確かめること
@@ -845,7 +851,7 @@ releaseのビルドが間違って動かす報告は、いつも直す。メモ�
   - `mask`の付いた`handle`を特殊化しない
   - 節の`k`の印に、捕獲した値の印を合わせる
 - まれな誤りは、それを入れたpushを通りうる。1,000個に1つのプログラムでだけ現れる誤りを、1,000個のプログラムが見逃す確率は約37%である。毎晩の実行が後から見つけることがある
-- 作らない形: rowの変数を持つ関数の型を引数に取るエフェクト、レコード、自分のインスタンスを持つクラス、`for`と`while`、配列、`std.Arena`、`std.Stream`、定数のほかの文字列、`.|`、利用者のCの関数、REPLの入力。これらを扱うパスを変える段が、形を足す
+- 作らない形: rowの変数を持つ関数の型を引数に取るエフェクト、レコード、自分のインスタンスを持つクラス、`for`と`while`、配列、`std.Stream`、定数のほかの文字列、`.|`、利用者のCの関数、REPLの入力。これらを扱うパスを変える段が、形を足す
 - 2つの形が同じように間違えるもの。translate、evidence passing、LIRのパス、実行系の誤りが、同じ出力になり、検査モードにも見えなければ、報告にならない
 - 形の同じ別の配置で読んだ値。`String`の値を`List`として`switch`しても、検査モードは止まらない([LIR](../spec/lir.md)の「実行の前提」)。出力が変わったときにだけ見つかる
 
@@ -1214,7 +1220,7 @@ Windows 11では、Microsoftから入れたWindows App SDK 2のruntime (`Get-App
 - `aot`: `test`と同じ4つのrunnerで、実行系のライブラリを組むprofile `rtlib` (fat LTO。[ネイティブの実行系](../spec/native.md)の「実行系のライブラリ」)を使い、ABIの識別子のテスト`cargo test -p eml_runtime --profile rtlib --lib abi::`を、ライブラリの4つの変種のfeature (なし、`tls`、`gui-native`、`tls,gui-native`)で1段ずつ流す。`--lib`を付けるのは、`abi::`のテストがlibの単体テストにあり、結合テストのバイナリは1つも流さないのに、fat LTOでコンパイラ全体をリンクするためである。ふつうのテストとプロファイル用のビルドのテストは、どちらもdevプロファイルなので、最適化したビルドで`abi::text()`がリテラルと合うことは、ここで確かめる。続けて`bash nix/runtime.sh`で実行系のディレクトリを組み、unixでは`bash nix/runtime.sh --prof`で双子も組んでから、`aot::`のテストをnextestで流す(「組んだアプリのテスト」)。キャッシュのない実行では、`nix/runtime.sh`の手順の時間が、ライブラリを冷えた状態から組む時間である。キャッシュは`target/`を戻すので、mainがキャッシュを保存した後の実行では冷えた状態にならない。dep-infoの入力の確かめも、macOSとWindowsではここで流れる。LinuxではQt 6をaptの`qt6-base-dev`で入れ、devShellを通さない。fat LTOのビルドは遅いので、ジョブの時間の上限は90分にする。ubuntu-26.04では、最後の段「gui link without development packages」が、新しい`ubuntu:24.04`のコンテナで、リポジトリの根を読むだけの作業ディレクトリにして`nix/gui-link-check.sh`を流す。スクリプトは`gcc`、`libc6-dev`、`libqt6widgets6`だけを入れ、前の段が組んだ`target/debug/eml`で`tests/ui/run/gui/counter.em`を`--profile gui`で組む。リンクが成功し、組んだアプリの`ldd`に`not found`がなく、`libQt6Widgets.so.6`があることを求める。Qtの開発用のパッケージがない機械で、toolkitを呼ぶアプリのQtの参照が解けることを確かめる。コンテナの中ではcargoを流さない。ソースの時刻の変わった写しの上で`target/`を組み直すと、ABIの識別子の後半がソースと合わなくなりうるためである
 - `nix-build`: Linux (ubuntu-26.04)で`nix build -L`を流す。パッケージは`nix/dist.sh`で`eml_cli`を`gui-native`を足したreleaseで組み、実行系のライブラリも組んで置き、組み立ての中でテストをreleaseで流す(「nix buildの中で流さないテスト」)。テストのバイナリをどれもthin LTOでリンクすると、流す時間の何倍もかかるので、`flake.nix`の`preCheck`がテストのビルドだけLTOを切る。入れる`eml`はthin LTOで組み、LTOのあるreleaseのテストは、`stress`と`depth`のジョブの`#[ignore]`の行だけで、ふだんのテストをLTOのあるreleaseで流すジョブはない。入れた後の検査で、入れた`eml`でhello worldを組んで動かす([配布とGUIの前提](distribution.md)の「配布物の配置」)。10分を超えるので、ほかのジョブと並べて自分のジョブで流す。`-L`は組み立ての出力をログに出す。続けて、`result/bin/.eml-wrapped`が`libQt6Widgets.so.6`に動的にリンクすること(`readelf -d`)と、`result`に`libQt6*`、`*.dll`、`*.msix`、`runtime-prof`がないことを確かめる
 - `nix-build-prof`: Linux (ubuntu-26.04)で、プロファイル用のパッケージ`.#eml-prof`を組み、`result-prof/bin/.eml-wrapped`の`mov    %rsp,%rbp`の数が15000以上であることと、`result-prof`に`libQt6*`、`*.dll`、`*.msix`、`runtime-prof`がないことを確かめる。`nix-build`と組み立てを共有しないので、並べて流す
-- `fuzz`: Linux (ubuntu-26.04)で、profile `fuzz`の`eml_fuzz`を組み、実行の番号`github.run_id`を種にして、150秒と500個の遅い方まで流す (「生成したプログラムの比較」)。150秒で約720個、毎秒約5個を作る。1回の実行で見つかるとは限らない。375個に1個の割合で現れる誤りを1回で見つける確率は約85%、1,500個に1個なら約38%で、毎晩の実行 (同じ速さなら約6,200個) では、1,500個に1個でも約98%になる。落ちたジョブを流し直すと、同じ種になる。種は毎回変わるので、変更と関係のない古い誤りで落ちることがある。`test`のジョブを待たない。中身は、下の`fuzz.yml`を呼ぶだけである
+- `fuzz`: Linux (ubuntu-26.04)で、profile `fuzz`の`eml_fuzz`を組み、実行の番号`github.run_id`を種にして、150秒と500個の遅い方まで流す (「生成したプログラムの比較」)。毎秒約3個を作るので、500個で終わることが多い。1回の実行で見つかるとは限らない。375個に1個の割合で現れる誤りを1回で見つける確率は約74%、1,500個に1個なら約28%で、毎晩の実行 (同じ速さなら約4,100個) では、1,500個に1個でも約93%になる。落ちたジョブを流し直すと、同じ種になる。種は毎回変わるので、変更と関係のない古い誤りで落ちることがある。`test`のジョブを待たない。中身は、下の`fuzz.yml`を呼ぶだけである
 - `fmt`: Linux で `cargo fmt --check` を流す
 - `verus`: Linuxで、ふだんのdevShellを通して`cargo verus verify -p eml_heap`と`cargo verus verify -p eml_steps`と、2つのcrateのverusfmtの検査を流す。`eml_steps`の検証には`--time-expanded --output-json`を付け、その出力を`nix/verus-cost.py`に渡して関数ごとの費用を確かめる (「`eml_steps`の検証」)
 - `licenses`: Linuxで、devShell `.#base`を通して`nix/third-party-licenses.sh --check`を流し、コミットした`THIRD-PARTY-LICENSES.md`と`licenses/runtime/`の変種の通知が生成した結果と同じこと、変種の通知と双子のクレートの組を確かめる ([配布とGUIの前提](distribution.md)の「他者のクレートのライセンス」)。違えば、書き直すコマンドを出して落ちる
