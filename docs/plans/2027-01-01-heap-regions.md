@@ -1,7 +1,7 @@
 # heap-regions: 領域を線形の値にし、`std.Heap`を`std.Arena`に替える
 
 - 作成: 2027-01-01。置く先は`docs/plans/2027-01-01-heap-regions.md`。付録は`docs/plans/2027-01-01-heap-regions/`。どちらも最初のコミットで入れ、Closeで消す
-- 基にするコミット: 9cce63ab9 (main)。以下「main」はこれを指す。U0からU2は、枝`plan/heap-regions`に入っている (HEAD 48eddc753)
+- 基にするコミット: 1d9555b58 (main。段`self-tail-jump`を含む)。この計画の「main」の計測は、その前の9cce63ab9で取った。U0からU2は、枝`plan/heap-regions`に入っている (HEAD 48eddc753)
 - 状態: 2027-01-02の直し。健全性は強い助言者が2度見て、足すものを裁定した (この文書に入っている)。利用者は2027-01-02にこの直しを承認した。利用者は2027-01-02に、`STAGES-r1.md`の順 (この段は群A) と5つの問いに合意した。優先: (1) セルフホストのコンパイラに要るもの。bump: なし
 - 2027-01-01に承認した計画から変わるのは、U3 (U3AからU3Cに分ける)、U4に足すもの、3節のテスト、5節の領域の文、6節の門、7節である。変わった所に[新]を付ける
 - 規則: 利用者が決めた、RULES-r4のI6、15b、31、34。文は付録の`rules.md`。この計画では論じ直さない
@@ -164,6 +164,8 @@
   U5は、`check-fail`に`regionNotDecidedPlace`、`arenaStaleCalls`、`arenaStaleEscapes`の3本を足す。`run`は変わらないので、`SCOPE`も変わらない。
 
   レビューの直しは、`check-fail`に`arenaOpeningHelp`を足す (382)。期待値は、`check-fail/types/regionNotDecided`と`regionNotDecidedPlace` (領域を隠すコンストラクタとその引数を言う)、`heap_partial_over_outer_ref` (部分適用に戻すので、指す所が変わる)、`region_helps.rs`の`a_field_of_a_hidden_region_gets_its_type`のhelpが変わる。`depth/shapes/`の`wide_row_instances`のrowに、型引数を持つラベルを1つ足す。REPLの記録`heap/emptyRegionFunction`を足す
+
+  mainの段`self-tail-jump`に載せ替えた後、自分への末尾呼び出しのループが領域を持ち回る形を足す: `run/heap/arenaLoop`、`run/par/arenaLoopPar`、`run/async/arenaLoopCancelled` (`run`は883)、`run-fail/heap/arenaLoopMemory` (91)。`SCOPE`も同じだけ増える
 
   U3Bは、`run`に`localFunctionOrder`、`rowOfPermissionsInAnyOrder`、`undecidedTypeInALabel`と、移す3本を足す。`check-fail`は、3本を移し、`infiniteLabelArgument`、`growingLabelsBesideAnArgument`、`clauseWithoutAName`、`refusedPermissionLeavesTheRowOpen`、`handlerClauseOfAnotherType`の5本を足す。U4とU5の数は、承認した計画の差 (`run`は63、`check-fail`は45) に、3.4の[新]の`run`3本 (`regionThroughALongChain`、`regionWaitsForItsType`、`twoHiddenRegions`) と`check-fail`7本 (U3Bの後の2本と`hiddenRegionMixed`を含む)、`run/heap/arenaExamples` (`std.Arena`の文書の例を走らせる) を足したものである。`SCOPE`も同じ差で直す
 - `bench.rs`の`RunStats`: `uf`と`uf_poly` (`evidence_steps` 40000→0、`rc_increments` 40001→0、`allocations` 26→22)、`uf_one_cell` (`allocations` 11→7)、`vec_swap` (32→28)、4本の`peak`、`boxes`、unwindの地点の数。どれも減る [R]
@@ -751,9 +753,9 @@ U0が書いた項目のうち、下の順と違う所を直す。`docs/future/ro
 | 順 | 段 | 前提 | 変えること |
 |---:|---|---|---|
 | 1 | `heap-regions` | なし | 許しの行に`IO`と`Panic`を足す |
-| 1 | `self-tail-jump` | なし | `heap-regions`と並べて進める。前提を消す |
+| 1 | `self-tail-jump` | なし | 終わったので、ロードマップから項目と前提を消した |
 | 2 | `names` (新) | `heap-regions` | 名前のキャメルケースと、ローカルの`let rec`。下の7.2 |
-| 3 | `typed-core` (書き直す) | `self-tail-jump`、`names` | 2回に分けてmergeする。下の7.2 |
+| 3 | `typed-core` (書き直す) | `names` | 2回に分けてmergeする。下の7.2 |
 | 4 | `typed-lir` | `typed-core` | `evv`と鍵への言及を消す |
 | 5 | `one-field-data` | `typed-lir` | 変えない |
 | 6 | `rules` (9つだけ残す) | `names` | 7.2。`std-containers`より前に置く |

@@ -1,0 +1,17 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/async/arenaLoopCancelled.em
+---
+--- stdout ---
+round 20
+round 15
+round 10
+round 5
+210
+round 20
+round 15
+None
+round 100
+Cancelled
+--- stderr ---
