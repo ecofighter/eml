@@ -163,6 +163,8 @@
 
   U5は、`check-fail`に`regionNotDecidedPlace`、`arenaStaleCalls`、`arenaStaleEscapes`の3本を足す。`run`は変わらないので、`SCOPE`も変わらない。
 
+  レビューの直しは、`check-fail`に`arenaOpeningHelp`を足す (382)。期待値は、`check-fail/types/regionNotDecided`と`regionNotDecidedPlace` (領域を隠すコンストラクタとその引数を言う)、`heap_partial_over_outer_ref` (部分適用に戻すので、指す所が変わる)、`region_helps.rs`の`a_field_of_a_hidden_region_gets_its_type`のhelpが変わる。`depth/shapes/`の`wide_row_instances`のrowに、型引数を持つラベルを1つ足す。REPLの記録`heap/emptyRegionFunction`を足す
+
   U3Bは、`run`に`localFunctionOrder`、`rowOfPermissionsInAnyOrder`、`undecidedTypeInALabel`と、移す3本を足す。`check-fail`は、3本を移し、`infiniteLabelArgument`、`growingLabelsBesideAnArgument`、`clauseWithoutAName`、`refusedPermissionLeavesTheRowOpen`、`handlerClauseOfAnotherType`の5本を足す。U4とU5の数は、承認した計画の差 (`run`は63、`check-fail`は45) に、3.4の[新]の`run`3本 (`regionThroughALongChain`、`regionWaitsForItsType`、`twoHiddenRegions`) と`check-fail`7本 (U3Bの後の2本と`hiddenRegionMixed`を含む)、`run/heap/arenaExamples` (`std.Arena`の文書の例を走らせる) を足したものである。`SCOPE`も同じ差で直す
 - `bench.rs`の`RunStats`: `uf`と`uf_poly` (`evidence_steps` 40000→0、`rc_increments` 40001→0、`allocations` 26→22)、`uf_one_cell` (`allocations` 11→7)、`vec_swap` (32→28)、4本の`peak`、`boxes`、unwindの地点の数。どれも減る [R]
 - externの行の数: `eml_jit/tests/rows.rs` (342→345、インライン48→49、呼ぶ264→266)、`eml_runtime`の`every_row_entry_is_named_after_its_variant` (342→345) [R]
@@ -796,7 +798,7 @@ U0が書いた項目のうち、下の順と違う所を直す。`docs/future/ro
 - `eml_heap`を変える必要が出る
 
 **閉じる作業**
-1. 6節のすべてを最後の木で流し、`benchmarks.md`の表を入れ替える
+1. 6節のすべてを最後の木で流し、`benchmarks.md`の表を入れ替える。表のほかに「`Ref`のセルの費用」も書き直す。消えた行`HeapRegionAlloc`とevidence passingの命令の数、`vec_swap`の`allocations` 32 (今は28) が残っている
 2. ロードマップの「進め方」の順に文書を直し、ロードマップからこの段を消す
 3. 4.1の4の`grep`が0件であることを確かめる
 4. [新] ロードマップから、U3Bが直した項目 (7.2) を消す。5.6の「消すもの」の中身が、`typed-core`の項目から読めることを確かめる

@@ -1,0 +1,37 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaOpeningHelp.em
+---
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:14:18
+   |
+14 | ofPlain s = size s
+   |             ---- argument 1 of `size`
+   |                  ^ expected `Int`, found `Cell`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:18:12
+   |
+18 | ofPattern (Pair r n) = n
+   |            ^^^^^^^^ expected `Int`, found `Pair`
+   |
+   = note: `Pair` is a constructor of `Pair`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:21:16
+   |
+21 | ofCellPattern (Cell r) = 0
+   |                ^^^^^^ expected `Ref h Int`, found `Cell`
+   |
+   = note: `Cell` is a constructor of `Cell`
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaOpeningHelp.em:24:12
+   |
+23 | ofCell : Cell -> Ref h Int
+   |          ----------------- expected because of the signature of `ofCell`
+24 | ofCell s = s
+   |            ^ expected `Ref h Int`, found `Cell`
+   |
+   = help: `Cell` hides its region; open it with a pattern first, as in `match … with | Cell … -> …`

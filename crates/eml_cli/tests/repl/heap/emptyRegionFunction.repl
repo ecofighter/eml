@@ -1,0 +1,11 @@
+# 領域を決めずに束縛した関数は受け入れる。その領域は空なので、後の入力で開いた領域のセルは渡せず、渡した所で断る。シグネチャで領域を
+# 名指す宣言なら、どの領域のセルも受け取る (docs/spec/types.mdの「許しのラベルを決める」)
+> import std.Arena (NewArena (..), Arena, Ref, Heap, ref, get, finish)
+> data Kept = forall k. Kept (Arena k) (Ref k Int)
+> let next = fn r -> get r + 1
+> let k = fn () -> (let New a = Arena.new () in let (r, a) = Arena.within a (fn g -> ref g 3) in Kept a r)
+> match k () with | Kept a r -> finish a (fn _ -> next r)
+> add : Ref h Int -> <Heap h, Panic> Int
+. add r = get r + 1
+.
+> match k () with | Kept a r -> finish a (fn _ -> add r)

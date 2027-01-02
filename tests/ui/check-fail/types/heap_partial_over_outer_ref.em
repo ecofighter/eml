@@ -10,5 +10,5 @@ main () =
   let n = finish own (fn rg ->
     let r1 = ref rg 1
     let New own = Arena.new ()
-    finish own (fn rg -> go r1 rg))
+    finish own (go r1))
   println (show n)

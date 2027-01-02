@@ -126,8 +126,8 @@ impl BodyCheck<'_, '_> {
         leaves
     }
 
-    /// 求める型を、領域を隠したフィールドに持つコンストラクタの表示名。パターンで開き忘れた値のE2001が使う。
-    pub(super) fn hides_expected(&self, [expected, found]: [Ty; 2]) -> Option<String> {
+    /// 求める型のフィールドが、隠した領域を名指すとき、その`data`の値をパターンで開く書き方。開き忘れた値のE2001が使う。
+    pub(super) fn opening_of(&self, [expected, found]: [Ty; 2]) -> Option<String> {
         let program = self.program;
         let head = |ty| match *self.table.shape(self.table.resolve(ty)) {
             TyShape::Con(id, ..) => Some(id),
@@ -137,14 +137,16 @@ impl BodyCheck<'_, '_> {
         let TypeDefKind::Data { constructors } = &def.kind else {
             return None;
         };
-        if def.hidden.is_empty() {
-            return None;
-        }
-        let holds = |field: &TypeRefId| matches!(def.types[*field].kind, TypeRefKind::Con(id, ..) if id == expected);
+        let hides = |&arg: &TypeRefId| matches!(def.types[arg].kind, TypeRefKind::Hidden(_));
+        let holds = |&field: &TypeRefId| matches!(&def.types[field].kind, TypeRefKind::Con(id, args, _) if *id == expected && args.iter().any(hides));
         let ctor = constructors
             .iter()
             .find(|&&ctor| program[ctor].fields.iter().any(holds))?;
-        Some(self.names().constructor(*ctor).into_owned())
+        let ctor = self.names().constructor(*ctor);
+        Some(match constructors.len() {
+            1 => format!("let {ctor} … = …"),
+            _ => format!("match … with | {ctor} … -> …"),
+        })
     }
 
     /// 型とラベルに領域の定数が現れたら、それぞれの地点の頭を指す注記を診断に足す。`h1`がどのパターンの定数かを

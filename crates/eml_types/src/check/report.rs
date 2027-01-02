@@ -1012,9 +1012,12 @@ impl BodyCheck<'_, '_> {
                 "`_` is a region that nothing decided where the value was bound, and no cell is in it",
             );
         }
-        if let Some(constructor) = self.hides_expected(tys) {
+        // コンストラクタのパターンは、もう値を開いている
+        if !matches!(origin, Origin::ConstructorPattern { .. })
+            && let Some(opening) = self.opening_of(tys)
+        {
             diagnostic = diagnostic.with_help(format!(
-                "`{found}` hides its region; open it with a pattern first, as in `let {constructor} … = …`"
+                "`{found}` hides its region; open it with a pattern first, as in `{opening}`"
             ));
         }
         if matches!(origin, Origin::Return) && self.leaves_opening(tys) {

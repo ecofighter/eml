@@ -18,7 +18,7 @@ eml を実装するエージェントとプログラマのための文書群で�
 | [spec/modules.md](spec/modules.md) | 規範 | モジュール、パッケージ、manifest (`eml.toml`) とその探し方、パスの扱い、import (パッケージのセグメント)、importの循環、2つのPrelude、組み込みのパッケージ`core`と`std`、ライブラリの検査、名前の解決、名前空間、instanceの一貫性、公開の範囲、REPLのセッション |
 | [spec/types.md](spec/types.md) | 規範 | Kind、関数型、型推論、型クラスの制約、数の型、フィールドの解決、`var`の変数 (範囲の外へ出る閉包を含む)、操作の型変数の範囲、領域の型引数と隠した領域、REPLの入力 |
 | [spec/linearity.md](spec/linearity.md) | 規範 | 線形性と `drop`、線形性の検査パス、暗黙の後始末、レコードとタプル、配列の変数 |
-| [spec/effects.md](spec/effects.md) | 規範 | 操作の多重度、持ち越し規則、handler の意味、extern のエフェクトの `IO`、標準ライブラリの `FileIn`、組み込みの `Panic`、抽象エフェクト、`var` のエフェクト、健全性 |
+| [spec/effects.md](spec/effects.md) | 規範 | 操作の多重度、持ち越し規則、handler の意味、extern のエフェクトの `IO`、標準ライブラリの `FileIn`、組み込みの`Panic`と`Heap`、抽象エフェクト、`var` のエフェクト、健全性 |
 | [spec/exhaustiveness.md](spec/exhaustiveness.md) | 規範 | 網羅性の検査 |
 | [spec/stdlib.md](spec/stdlib.md) | 規範 | 標準ライブラリ: スクリプトの起動、`List`、`String`、`Env`、ハンドル、`Stdin`、`Stdout`と`Stderr`、`FileIn`、`FileOut`、`Fs`、`Proc`、エフェクトのモジュール (`Yield`、`Fail`、`State`、`Iter`)、実行時エラー、`Prelude`、`core`の境界、`try_io`、`try_panic`、`exit`、`for`と`while`、`std.Float`、`std.Char`、`std.Byte`、`Bytes`、`std.Array`、`std.MutArray`、`std.UnboxedArray`、`std.MutUnboxedArray`、`std.Map`、`std.Set`、`std.Par`、`std.Async` (タスクの上限、取り消し、時間、`compute`を含む)、`std.Chan`、`std.Atomic`、`std.Arena`、`std.Net`、`std.Tls`、`std.Http`、`std.Signal`、`std.Stream`、`std.Exec`、`std.Test` |
 | [spec/diagnostics.md](spec/diagnostics.md) | 規範 | 診断のデータ構造、診断の順、番号の範囲と各番号の意味、連鎖する診断の抑止、他の言語の書き方へのヒント |

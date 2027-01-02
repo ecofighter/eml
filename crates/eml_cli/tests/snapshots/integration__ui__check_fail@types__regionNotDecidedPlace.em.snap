@@ -16,12 +16,15 @@ error[E2027]: the region `h` of `each` is not decided here
    = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
    = help: write the type of argument 1 of `each`, as in `let x : Ref h Int -> <Heap h, Panic> Int = ..`
 
-error[E2027]: the region `h` of `get` is not decided here
-  --> check-fail/types/regionNotDecidedPlace.em:17:34
+error[E2027]: the region `k` of `Reader` is not decided here
+  --> check-fail/types/regionNotDecidedPlace.em:17:18
    |
+14 | data Reader = forall k. Reader (Ref k Int -> <Heap k, Panic> Int)
+   |                                 -------------------------------- this argument names `k`
+...
 17 | hidden r = match Reader (fn c -> get c + get r) with
-   |                                  ^^^ no value here names the region
+   |                  ^^^^^^ no value here names the region
    |                                          ----- the function here performs `Heap h`
    |
    = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
-   = help: write the type of argument 1 of `get`, as in `let x : Ref h Int = ..`
+   = help: write the type of argument 1 of `Reader`, as in `let x : Ref h Int -> <Heap h, Panic> Int = ..`

@@ -269,6 +269,10 @@ mod cells {
                 refused(&mut ctx, |c| HeapNew(c, Word::from_bits(a), Word::imm(9)));
             }
             ctx.heap_mut().decref(array).unwrap();
+            // 線形な物体でも、走査する語の数が違えば領域でない
+            let pair = ctx.heap_mut().alloc_data(0, 2, 1, true);
+            refused(&mut ctx, |c| HeapNew(c, pair, Word::imm(9)));
+            ctx.heap_mut().decref(pair).unwrap();
             assert_eq!(HeapArenaClose(&mut ctx, rg), Ok(()));
             refused(&mut ctx, |c| HeapNew(c, region, Word::imm(9)));
         }

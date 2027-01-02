@@ -37,6 +37,9 @@ pub(crate) enum CallRows {
     Handle { body: Row, outer: Row },
 }
 
+/// 宣言の参照を具体化した型、型引数、row変数、隠した領域の型。
+pub(super) type Reference = (Ty, Vec<Ty>, Vec<RowVar>, Vec<Ty>);
+
 /// 1つの本体の推論結果。使用回数のパス (`usage`) と持ち越しのパス (`carry`) が読む。
 #[derive(Default)]
 pub(crate) struct BodyTyping {
@@ -46,6 +49,8 @@ pub(crate) struct BodyTyping {
     pub pats: ArenaMap<PatId, Ty>,
     /// 参照ごとの具体化。型引数と row 変数は表の変数のままで、`check_body` が carry の後で書き出し、分類する。
     pub instantiations: ArenaMap<ExprId, (ValueItem, Vec<Ty>, Vec<RowVar>)>,
+    /// 領域を隠すコンストラクタの参照が、隠した領域に置いた型。`Constructor::hidden`の順に並ぶ。E2027だけが読む。
+    pub hidden: ArenaMap<ExprId, Vec<Ty>>,
     /// 本体が動く row。引数をたどり終えた後の今の row である。`check_body` が `RowYield` に分類する。
     pub ambient: Option<Row>,
     /// ラムダの本体が動く row。キーはラムダの式である。
@@ -385,7 +390,7 @@ impl<'c> BodyCheck<'_, 'c> {
         let nil = ValueItem::Constructor(self.program.lang.nil);
         let instantiated =
             self.with_kind_origin(range, KindReason::Unified, |this| this.instantiate(nil));
-        let Some((list, _, _)) = instantiated else {
+        let Some((list, ..)) = instantiated else {
             return self.table.error;
         };
         let TyShape::Con(_, args, _) = self.table.shape(list) else {
@@ -724,7 +729,7 @@ impl<'c> BodyCheck<'_, 'c> {
 
     /// トップレベルの値を参照するたびに、宣言の型の形を具体化する。呼び出し先の Kind の制約は複写せず、Kind の具体化の
     /// 記録を残して段2で展開する (docs/spec/types.md の「推論」)。シグネチャがなければ `None` である。
-    pub(super) fn instantiate(&mut self, decl: ValueItem) -> Option<(Ty, Vec<Ty>, Vec<RowVar>)> {
+    pub(super) fn instantiate(&mut self, decl: ValueItem) -> Option<Reference> {
         let shape = self.signatures.get(decl)?;
         let instantiated = shape.instantiate(self.table);
         Some(self.record_instance(decl, instantiated))
@@ -733,12 +738,7 @@ impl<'c> BodyCheck<'_, 'c> {
     /// 領域を隠すコンストラクタのパターンが値を開く。1つ深い範囲に入り、隠した領域をその深さの新しい定数にする。
     /// 定数は初めから範囲の深さで作るので、範囲の外の型へは束縛の走査を通ってしか出ない
     /// (docs/spec/types.mdの「隠した領域」)。
-    fn open(
-        &mut self,
-        pat: PatId,
-        ctor: ConstructorId,
-        inside: TextRange,
-    ) -> Option<(Ty, Vec<Ty>, Vec<RowVar>)> {
+    fn open(&mut self, pat: PatId, ctor: ConstructorId, inside: TextRange) -> Option<Reference> {
         let decl = ValueItem::Constructor(ctor);
         let shape = self.signatures.get(decl)?;
         self.table.level += 1;
@@ -763,18 +763,14 @@ impl<'c> BodyCheck<'_, 'c> {
         Some(self.record_instance(decl, instantiated))
     }
 
-    fn record_instance(
-        &mut self,
-        decl: ValueItem,
-        instantiated: Instantiated,
-    ) -> (Ty, Vec<Ty>, Vec<RowVar>) {
+    fn record_instance(&mut self, decl: ValueItem, instantiated: Instantiated) -> Reference {
         let Instantiated {
             ty,
             args,
+            hidden,
             rows,
             lin,
             mult,
-            ..
         } = instantiated;
         self.instances.push(Instance {
             decl,
@@ -782,7 +778,7 @@ impl<'c> BodyCheck<'_, 'c> {
             mult,
             origin: self.table.kind_origin(),
         });
-        (ty, args, rows)
+        (ty, args, rows, hidden)
     }
 
     /// `check` の間だけ、作る Kind の制約の由来を設定する。
@@ -834,9 +830,12 @@ impl<'c> BodyCheck<'_, 'c> {
         let instantiated = self.with_kind_origin(range, KindReason::Passed(name), |this| {
             this.instantiate(item)
         });
-        let Some((ty, args, rows)) = instantiated else {
+        let Some((ty, args, rows, hidden)) = instantiated else {
             return self.table.error;
         };
+        if !hidden.is_empty() {
+            self.typing.hidden.insert(id, hidden);
+        }
         // 宣言の参照も、局所変数の参照と同じく矢印を広げる。呼び出しの位置でも同じにする。制約がなければ `Unr` に解けるので、
         // 呼び出しの意味は変わらない。この変数は宣言の `Shape` の番号を持たないので、`Instance.lin` には入れない
         // (docs/spec/types.md の「値を読む式の矢印の線形性」)
@@ -1226,7 +1225,7 @@ impl<'c> BodyCheck<'_, 'c> {
                 this.open(pat, ctor, inside)
             }
         });
-        let mut ty = instantiated.map_or(self.table.error, |(ty, _, _)| ty);
+        let mut ty = instantiated.map_or(self.table.error, |(ty, ..)| ty);
         let mut fields = Vec::new();
         for _ in args {
             match *self.table.shape(ty) {

@@ -3,8 +3,8 @@
 
 use eml_diagnostics::{Diagnostic, Label, TextRange, TextSize};
 use eml_hir::{
-    EffectId, EffectKind, ExprId, Generics, ModuleOrigin, Program, RowRef, TypeRef, TypeRefId,
-    TypeRefKind, TypeVarId, ValueItem,
+    EffectId, EffectKind, ExprId, Generics, HiddenVar, ModuleOrigin, Program, RowRef, TypeRef,
+    TypeRefId, TypeRefKind, TypeVarId, ValueItem,
 };
 use la_arena::Arena;
 use rustc_hash::FxHashMap;
@@ -111,7 +111,7 @@ impl BodyCheck<'_, '_> {
         let callee = self.program.value_name(item);
         let named = declared(self.program, item);
         let names: Vec<String> = (vars.iter())
-            .map(|&(var, _)| format!("`{}`", named.generics.type_vars()[var].name))
+            .map(|&(var, _)| format!("`{}`", named.name(var)))
             .collect();
         let (region, is) = match names.len() {
             1 => ("region", "is"),
@@ -147,7 +147,7 @@ impl BodyCheck<'_, '_> {
         &mut self,
         expr: ExprId,
         item: ValueItem,
-        vars: &[(TypeVarId, Ty)],
+        vars: &[(Var, Ty)],
         missing: &[RowLabel],
     ) -> Vec<String> {
         let callee = self.program.value_name(item);
@@ -160,19 +160,21 @@ impl BodyCheck<'_, '_> {
             opened |= lacks.is_some_and(|region| self.is_opened(region));
             let name = match lacks.map(|region| self.table.shape(region)) {
                 Some(&TyShape::Rigid(rigid)) => self.table.rigid_name(rigid),
-                _ => &named.generics.type_vars()[var].name,
+                _ => named.name(var),
             };
             names.types.insert(region, name.to_string());
         }
         let (params, result) = self.spine(expr);
+        let built = matches!(item, ValueItem::Constructor(_));
         let mut helps: Vec<String> = Vec::new();
         for &(var, _) in vars {
-            let name = &named.generics.type_vars()[var].name;
+            let name = named.name(var);
             let Some(place) = named.place(var) else {
                 continue;
             };
             let (what, example) = match place {
-                Place::Param(at) if !matches!(item, ValueItem::Constructor(_)) => (
+                // 隠した領域は、コンストラクタの結果の型に現れないので、引数の型だけが決める
+                Place::Param(at) if !built || matches!(var, Var::Hidden(_)) => (
                     format!("the type of argument {} of `{callee}`", at + 1),
                     params.get(at).map(|&param| (param, "..".to_string())),
                 ),
@@ -197,7 +199,7 @@ impl BodyCheck<'_, '_> {
                 })
                 .map(|(ty, value)| format!(", as in `let x : {ty} = {value}`"))
                 .unwrap_or_default();
-            let built = matches!(place, Place::Result) || matches!(item, ValueItem::Constructor(_));
+            let built = matches!(place, Place::Result) || built && matches!(var, Var::Declared(_));
             let help = if opened {
                 format!(
                     "the region opened here has no name; move this into a top-level function whose signature names the region, and write {what} there"
@@ -242,8 +244,9 @@ impl BodyCheck<'_, '_> {
     fn region_owner(&self, region: Ty, at: Option<Span>) -> Option<(ExprId, ValueItem)> {
         let end = at.map_or(TextSize::from(u32::MAX), |span| span.range.start());
         let uses = self.typing.instantiations.iter();
-        let holders = uses.filter(|(_, (_, args, _))| {
-            let mut args = args.iter();
+        let holders = uses.filter(|&(expr, (_, args, _))| {
+            let hidden = self.typing.hidden.get(expr);
+            let mut args = args.iter().chain(hidden.into_iter().flatten());
             args.any(|&arg| self.table.resolve(arg) == region)
         });
         holders
@@ -255,14 +258,29 @@ impl BodyCheck<'_, '_> {
     }
 
     /// `expr`の宣言の型変数のうち、`regions`に具体化したものと、その領域。
-    fn region_vars(&self, expr: ExprId, regions: &[Ty]) -> Vec<(TypeVarId, Ty)> {
+    fn region_vars(&self, expr: ExprId, regions: &[Ty]) -> Vec<(Var, Ty)> {
         let (item, args, _) = &self.typing.instantiations[expr];
-        let vars = declared(self.program, *item).generics.type_vars();
-        (vars.iter().zip(args))
-            .map(|((var, _), &arg)| (var, self.table.resolve(arg)))
+        let vars = declared(self.program, *item).generics.type_vars().iter();
+        let vars = vars.map(|(var, _)| Var::Declared(var)).zip(args);
+        let hidden = self.typing.hidden.get(expr).into_iter().flatten();
+        let first = match item {
+            ValueItem::Constructor(ctor) => self.program[*ctor].hidden.start,
+            _ => 0,
+        };
+        let hidden = (first..).map(Var::Hidden).zip(hidden);
+        (vars.chain(hidden))
+            .map(|(var, &arg)| (var, self.table.resolve(arg)))
             .filter(|(_, arg)| regions.contains(arg))
             .collect()
     }
+}
+
+/// 宣言の領域の変数。
+#[derive(Clone, Copy, PartialEq)]
+enum Var {
+    Declared(TypeVarId),
+    /// コンストラクタが隠した領域。`TypeDef::hidden`の番号である。
+    Hidden(u32),
 }
 
 /// 宣言の中で、`Heap h`のラベルのほかに領域を名指す所。
@@ -279,6 +297,7 @@ enum Place {
 struct Declared<'a> {
     program: &'a Program,
     generics: &'a Generics,
+    hidden: &'a [HiddenVar],
     types: &'a Arena<TypeRef>,
     params: Vec<TypeRefId>,
     /// 関数の結果の型。コンストラクタの結果は書かない。
@@ -289,12 +308,19 @@ struct Declared<'a> {
 }
 
 impl Declared<'_> {
-    fn names(&self, root: TypeRefId, var: TypeVarId) -> bool {
+    fn name(&self, var: Var) -> &str {
+        match var {
+            Var::Declared(var) => &self.generics.type_vars()[var].name,
+            Var::Hidden(index) => &self.hidden[index as usize].name,
+        }
+    }
+
+    fn names(&self, root: TypeRefId, var: Var) -> bool {
         names_region(self.program, self.types, root, var)
     }
 
     /// 集合のラベルのほかに、領域`var`を名指す所。なければ、どの使い方も領域を決めない。
-    fn place(&self, var: TypeVarId) -> Option<Place> {
+    fn place(&self, var: Var) -> Option<Place> {
         if let Some(at) = self.params.iter().position(|&param| self.names(param, var)) {
             return Some(Place::Param(at));
         }
@@ -309,8 +335,8 @@ impl Declared<'_> {
     }
 
     /// 診断が指す、領域`var`を名指す引数か結果。
-    fn shown(&self, var: TypeVarId) -> Option<(TextRange, String)> {
-        let name = &self.generics.type_vars()[var].name;
+    fn shown(&self, var: Var) -> Option<(TextRange, String)> {
+        let name = self.name(var);
         let (ty, text) = match self.place(var)? {
             Place::Param(at) => (self.params[at], format!("this argument names `{name}`")),
             Place::Result => (self.result?, format!("only the result names `{name}`")),
@@ -328,6 +354,7 @@ fn declared(program: &Program, item: ValueItem) -> Declared<'_> {
             return Declared {
                 program,
                 generics: &def.generics,
+                hidden: &def.hidden,
                 types: &def.types,
                 params: program[id].fields.clone(),
                 result: None,
@@ -365,6 +392,7 @@ fn declared(program: &Program, item: ValueItem) -> Declared<'_> {
     Declared {
         program,
         generics: &signature.generics,
+        hidden: &[],
         types,
         params,
         result: Some(result),
@@ -378,16 +406,12 @@ fn is_set(program: &Program, effect: EffectId) -> bool {
 }
 
 /// 型`root`の中の、集合のラベルのほかの所が、領域`var`を名指すか。
-fn names_region(
-    program: &Program,
-    types: &Arena<TypeRef>,
-    root: TypeRefId,
-    var: TypeVarId,
-) -> bool {
+fn names_region(program: &Program, types: &Arena<TypeRef>, root: TypeRefId, var: Var) -> bool {
     let mut work = vec![root];
     while let Some(id) = work.pop() {
         let rows = match &types[id].kind {
-            TypeRefKind::Var(own) if *own == var => return true,
+            &TypeRefKind::Var(own) if Var::Declared(own) == var => return true,
+            &TypeRefKind::Hidden(own) if Var::Hidden(own) == var => return true,
             TypeRefKind::Var(_) | TypeRefKind::Hidden(_) | TypeRefKind::Error => continue,
             TypeRefKind::Tuple(elements) => {
                 work.extend(elements);

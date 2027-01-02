@@ -1,5 +1,5 @@
 -- 領域の中の`multi`のhandlerは、再開をまたいで同じセルを見る。2度の再開がどちらも1つのセルを1増やすので`[1, 2]`に
--- なる。`multi`の継続は同じ領域のセルにも入れられる。セルから2度再開し、継続の中でも`new`を呼ぶ。検査モードは
+-- なる。`multi`の継続は同じ領域のセルにも入れられる。セルから2度再開し、継続の中でも`ref`を呼ぶ。検査モードは
 -- 漏れも`LinDup`も報告しない
 -- (docs/spec/types.mdの「隠した領域」)
 import std.Arena (Heap, Ref, Region, NewArena (..), finish, ref, get, set)

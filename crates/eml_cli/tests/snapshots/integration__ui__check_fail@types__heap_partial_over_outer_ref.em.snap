@@ -4,13 +4,13 @@ expression: rendered
 input_file: tests/ui/check-fail/types/heap_partial_over_outer_ref.em
 ---
 error[E2001]: mismatched types
-  --> check-fail/types/heap_partial_over_outer_ref.em:13:32
+  --> check-fail/types/heap_partial_over_outer_ref.em:13:17
    |
  9 |   let New own = Arena.new ()
    |       ------- `h1` is the region opened here
 ...
 12 |     let New own = Arena.new ()
    |         ------- `h2` is the region opened here
-13 |     finish own (fn rg -> go r1 rg))
-   |                          -- argument 2 of `go`
-   |                                ^^ expected `Region h1`, found `Region h2`
+13 |     finish own (go r1))
+   |     ------ argument 2 of `finish`
+   |                 ^^^^^ expected `Region h2 -> <Heap h2 | _> _`, found `Region h1 -> <Heap h1 | _> Int`

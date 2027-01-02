@@ -76,7 +76,8 @@ unsafe fn slot<M: Mode>(heap: &Heap<M>, a: i64) -> Result<(Word, usize), RunFaul
     Ok((w, p))
 }
 
-/// 名札`r`の領域。名札は領域の物体の語そのものである。検査モードでは、`r`がこのworkerの生きている領域であることを確かめる。
+/// 名札`r`の領域。名札は領域の物体の語そのものである。検査モードでは、`r`がこのworkerの生きている、領域と同じ形の物体であることを
+/// 確かめる。
 /// 速いモードは確かめない。`r`が生きている領域であることは、型検査が守る前提である (docs/spec/lir.mdの「実行の前提」)。
 ///
 /// # Safety
@@ -97,6 +98,7 @@ unsafe fn arena<M: Mode>(heap: &Heap<M>, r: Word) -> Result<Word, RunFault> {
     unsafe {
         let meta = heap.meta(w).map_err(|_| RunFault::Internal(NOT_A_REGION))?;
         let region = p == NEWEST && meta.kind() == Kind::Data && meta.lin();
+        let region = region && heap.scanned_len(w) == Ok(1);
         if !region || heap.is_unique(w) != Ok(true) {
             return Err(refused);
         }

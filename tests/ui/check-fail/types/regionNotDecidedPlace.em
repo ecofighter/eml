@@ -10,7 +10,7 @@ each f cs = match cs with
 top : Ref h Int -> <Heap h, Panic> Int
 top r = each (fn c -> get c + get r) []
 
--- 隠した領域を名指すのが`get`だけなら、`get`の呼び出しを指す。標準モジュールの中は指さない
+-- 領域を隠すコンストラクタも、ラムダの中の`get`より先に指す
 data Reader = forall k. Reader (Ref k Int -> <Heap k, Panic> Int)
 
 hidden : Ref h Int -> <Heap h, Panic> Int

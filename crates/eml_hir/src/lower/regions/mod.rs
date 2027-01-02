@@ -71,12 +71,10 @@ fn each_child(def_map: &DefMap, ty: &TypeRef, mut visit: impl FnMut(Owner, TypeR
 }
 
 fn each_label(def_map: &DefMap, row: &RowRef, visit: &mut impl FnMut(Owner, TypeRefId)) {
-    // instanceのメソッドのシグネチャはクラスのrowを共有する。型引数のないラベルをたどると、instanceの数とラベルの数の積になる
-    if let RowRef::Closed { labels, .. } | RowRef::Open { labels, .. } = row
-        && !labels.args.is_empty()
-    {
+    // instanceのメソッドのシグネチャはクラスのrowを共有する。型引数のないラベルもたどると、instanceの数とラベルの数の積になる
+    if let RowRef::Closed { labels, .. } | RowRef::Open { labels, .. } = row {
         let mut args = labels.args.iter();
-        for &effect in labels.effects.iter() {
+        for &effect in labels.with_args.iter() {
             for (index, &arg) in args
                 .by_ref()
                 .take(def_map.effect_params(effect))

@@ -685,6 +685,7 @@ impl SignatureCopy<'_> {
     fn labels(&mut self, labels: &WrittenLabels) -> WrittenLabels {
         WrittenLabels {
             effects: Arc::clone(&labels.effects),
+            with_args: Arc::clone(&labels.with_args),
             args: labels.args.iter().map(|&arg| self.ty(arg)).collect(),
         }
     }

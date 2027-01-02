@@ -1459,12 +1459,15 @@ pub fn wide_row_record(n: usize) -> Source {
     })
 }
 
-/// 幅の広いrowをメソッドの型に書いたクラスの、`n`個のinstance。`f`はどれも使わない。
+/// 幅の広いrowをメソッドの型に書いたクラスの、`n`個のinstance。`f`はどれも使わない。型引数を持つラベルを1つ混ぜ、そのラベルを
+/// 探すためにrowの全体をinstanceごとに読む段があれば、2乗になるようにする。
 pub fn wide_row_instances(n: usize) -> Source {
     let instances = joined(n, "", |k| {
         format!("data D{k} =\n  | D{k}\n\ninstance C D{k} where\n  m x = ()\n\n")
     });
-    let before = format!("class C a where\n  m : a -> <{{row}}> Unit\n\n{instances}");
+    let before = format!(
+        "effect P a where\n  p : Unit -> a\n\nclass C a where\n  m : a -> <{{row}}, P Int> Unit\n\n{instances}"
+    );
     wide_row(n, &before, |_| String::new())
 }
 

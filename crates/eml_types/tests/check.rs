@@ -737,6 +737,47 @@ fn an_extern_effect_with_a_parameter_is_only_reported() {
     assert_eq!(codes, ["E1033"]);
 }
 
+/// ラベルは領域の集合にならず、ふつうのエフェクトの対になるので、領域の診断は出ない。
+#[test]
+fn a_user_extern_effect_with_a_parameter_is_matched_like_an_ordinary_one() {
+    let only_a_label_names_it = "extern effect S a
+
+one : (Unit -> <S x> Int) -> Int
+one f = 1
+
+g : (Unit -> <S Int> Int) -> Int
+g f = one f";
+    assert_eq!(codes(only_a_label_names_it), ["E1033"]);
+    let no_value_decides_it = "extern effect S a
+
+one : Option x -> (Unit -> <S x> Int) -> Int
+one o f = 1
+
+g : (Unit -> <S Int> Int) -> Int
+g f = one None f";
+    assert_eq!(codes(no_value_decides_it), ["E1033"]);
+    let types_in_labels = "extern effect S a
+
+one : (Unit -> <S (Option x)> Int) -> x -> Int
+one f x = 1
+
+g : (Unit -> <S (Option Int)> Int) -> Int
+g f = one f 1
+
+h : (Unit -> <S (Option Int)> Int) -> Int
+h f = one f \"a\"
+
+k : (Unit -> <S Int> Int) -> (Unit -> <S String> Int) -> List (Unit -> <S String> Int)
+k f g = [f, g]";
+    insta::assert_debug_snapshot!(check_short(types_in_labels), @r#"
+    [
+        "E1033 1:1 `extern` is only allowed in the standard library",
+        "E2001 10:13 mismatched types",
+        "E2001 13:10 mismatched types",
+    ]
+    "#);
+}
+
 fn codes(text: &str) -> Vec<String> {
     let checked = eml_test_support::check(text);
     checked
@@ -1070,4 +1111,32 @@ fn many_missing_effects_are_listed_without_an_example_or_a_fix() {
         checked.diagnostics[0].fix.is_some()
     };
     assert_eq!((fixed(10), fixed(11)), (true, false));
+}
+
+/// 呼び出しの包含を解いて初めて対になるラベルの型引数でも、矢印の線形性は等しくなる
+/// (docs/spec/types.mdの「呼び出しの包含を解く」)。等しくならないと、線形な関数を2回呼ぶプログラムを受け入れる。
+#[test]
+fn a_linear_function_in_a_label_stays_linear_through_a_local_function() {
+    let text = "\
+effect Put a where
+  put : a -> Int
+
+make : Unit -> <> once Unit -> Int
+make () = fn () -> 1
+
+callTwice : (Unit -> <Put (Unit -> Int) | e> Int) -> <Panic | e> Int
+callTwice g = handle g () with
+  | fn put f -> f () + f ()
+
+top : Unit -> <Panic> Int
+top () =
+  let b () =
+    let c = make ()
+    put (fn () -> c ())
+  callTwice (fn () -> b ())";
+    let codes: Vec<String> = check_short(text)
+        .iter()
+        .map(|d| d[..5].to_string())
+        .collect();
+    assert_eq!(codes, ["E3001"]);
 }

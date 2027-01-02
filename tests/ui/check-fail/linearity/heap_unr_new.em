@@ -1,4 +1,4 @@
--- E3001: `new`は値の型を`Unr`に縛る。包む関数のスキームもその制約を持つので、`FileIn`のセルは作れない
+-- E3001: `ref`は値の型を`Unr`に縛る。包む関数のスキームもその制約を持つので、`FileIn`のセルは作れない
 import std.FileIn
 import std.Arena (Heap, Ref, Region, ref)
 

@@ -281,6 +281,7 @@ impl TypeLowering<'_> {
             None => None,
         };
         let mut effects = Vec::new();
+        let mut with_args = Vec::new();
         let mut all_args = Vec::new();
         for effect in row.effects() {
             let path = path_name(effect.path());
@@ -305,6 +306,9 @@ impl TypeLowering<'_> {
                     let path_range = effect.path().map_or(effect.range(), |path| path.range());
                     self.check_exposed(TypeItem::Effect(id), path_range);
                     effects.push(id);
+                    if expected > 0 {
+                        with_args.push(id);
+                    }
                     all_args.extend(args);
                 }
                 // 型とクラスの名前は row に書けない
@@ -328,6 +332,7 @@ impl TypeLowering<'_> {
         let range = row.range();
         let labels = WrittenLabels {
             effects: effects.into(),
+            with_args: with_args.into(),
             args: all_args,
         };
         match (valid, tail) {

@@ -93,14 +93,18 @@ error[E2027]: the region `h` of `Conf` is not decided here
    = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
    = help: write the type where the value is bound, as in `let x : Conf h = Conf ..`, or build it in a function whose signature names the region
 
-error[E2027]: the region of a `Heap` entry is not decided here
-  --> check-fail/types/regionNotDecided.em:58:44
+error[E2027]: the region `k` of `Kept` is not decided here
+  --> check-fail/types/regionNotDecided.em:58:24
    |
+55 | data Kept = forall k. Kept (Option (Ref k Int)) (Unit -> <Heap k> Int)
+   |                             ------------------ this argument names `k`
+...
 58 | hiddenByNone r = match Kept None (fn () -> get r) with
-   |                                            ^^^^^ the function here performs `Heap h`
+   |                        ^^^^ no value here names the region
+   |                                            ----- the function here performs `Heap h`
    |
    = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
-   = help: write the type of the value that names the region where it is bound
+   = help: write the type of argument 1 of `Kept`, as in `let x : Option (Ref h Int) = ..`
 
 error[E2027]: the region `h` of `step` is not decided here
   --> check-fail/types/regionNotDecided.em:67:20

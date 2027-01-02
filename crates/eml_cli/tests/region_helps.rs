@@ -168,7 +168,7 @@ top : Ref h Int -> <Heap h, Panic> Int
     );
 }
 
-/// 隠した領域には、参照する側の名前がない。helpは引数の番号を言わない。
+/// 隠した領域は、コンストラクタの作る値の型に現れない。作る値でなく、引数の型を書く。
 #[test]
 fn a_field_of_a_hidden_region_gets_its_type() {
     followed(
@@ -178,7 +178,7 @@ data Kept = forall k. Kept (Option (Ref k Int)) (Unit -> <Heap k, Panic> Int)
 top : Ref h Int -> <Heap h, Panic> Int
 ",
         &[Help {
-            help: "write the type of the value that names the region where it is bound",
+            help: "write the type of argument 1 of `Kept`, as in `let x : Option (Ref h Int) = ..`",
             before: "top r = match Kept None (fn () -> get r) with\n  | Kept _ _ -> get r",
             after: "top r =\n  let x : Option (Ref h Int) = None\n  match Kept x (fn () -> get r) with\n    | Kept _ _ -> get r",
             prints: "5",
@@ -301,9 +301,9 @@ fn a_callback_gets_its_type() {
     followed(
         "data Reader = forall k. Reader (Ref k Int -> <Heap k, Panic> Int)\n\ntop : Ref h Int -> <Heap h, Panic> Int\n",
         &[Help {
-            help: "write the type of argument 1 of `get`, as in `let x : Ref h Int = ..`",
+            help: "write the type of argument 1 of `Reader`, as in `let x : Ref h Int -> <Heap h, Panic> Int = ..`",
             before: "top r = match Reader (fn c -> get c + get r) with\n  | Reader _ -> get r",
-            after: "top r = match Reader (fn c -> let x : Ref h Int = c in get x + get r) with\n  | Reader _ -> get r",
+            after: "top r =\n  let x : Ref h Int -> <Heap h, Panic> Int = fn c -> get c + get r\n  match Reader x with\n    | Reader _ -> get r",
             prints: "5",
         }],
     );
@@ -506,5 +506,19 @@ fn a_variable_is_a_region_or_a_type() {
                 prints: "7",
             },
         ],
+    );
+}
+
+/// ほかのコンストラクタを持つ`data`の値は、`let`では開けない。
+#[test]
+fn a_value_with_several_constructors_is_opened_by_a_match() {
+    followed(
+        "data Cell = forall k. Cell (Arena k) (Ref k Int) | Plain Int\n\nmake : Int -> Cell\nmake n =\n  let New a = Arena.new ()\n  let (r, a) = Arena.within a (fn g -> ref g n)\n  Cell a r\n\ntop : Ref h Int -> <Heap h, Panic> Int\n",
+        &[Help {
+            help: "`Cell` hides its region; open it with a pattern first, as in `match … with | Cell … -> …`",
+            before: "top _ = finish (make 7) (fn _ -> 7)",
+            after: "top _ = match make 7 with\n  | Cell a r -> finish a (fn _ -> get r)\n  | Plain n -> n",
+            prints: "7",
+        }],
     );
 }

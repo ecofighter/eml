@@ -1187,6 +1187,8 @@ pub enum TypeRefKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WrittenLabels {
     pub effects: Arc<[EffectId]>,
+    /// `effects`のうち型引数を持つもの。写したシグネチャの型引数だけをたどる段が、広いrowのほかのラベルを読まないために持つ。
+    pub with_args: Arc<[EffectId]>,
     /// 全ラベルの型引数を、書いた順に1列に並べる。
     pub args: Vec<TypeRefId>,
 }
