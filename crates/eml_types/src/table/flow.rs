@@ -6,7 +6,8 @@
 //! (`Inclusions::labels`) を超えない。型の節点は作らないので、型の組を結ぶのは節点の数より少ない。成り立たない包含は
 //! もう見ない。
 
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 use super::*;
 
@@ -35,8 +36,12 @@ pub(crate) struct LateFailure {
 #[derive(Default)]
 pub(super) struct Inclusions {
     pub(super) all: Vec<Edge>,
-    /// 呼び出し先の末尾が束縛された包含。
-    queue: VecDeque<u32>,
+    /// 呼び出し先の末尾が束縛された包含。呼び出し先の成分から順に見る。
+    queue: BinaryHeap<Reverse<(u32, u32)>>,
+    /// 型引数のないラベルだけが増え、本体を読み終えてから見る包含。
+    deferred: Vec<u32>,
+    /// 本体を読み終えた後の、包含ごとの成分の順。
+    ranks: Option<Vec<u32>>,
     /// ラベルが出そろい、rowの末尾を決めているか。
     ending: bool,
     /// 書いたrowごとの、1つのエフェクトのラベルの数の最大の和。有限の解では、どのrowの1つのエフェクトのラベルも、書いた
@@ -54,13 +59,70 @@ impl Table<'_> {
     /// 変数を束縛した後に呼び、その変数を待つ包含を並べる。
     pub(super) fn wake(&mut self, var: RowVar) {
         let waiting = std::mem::take(&mut self.row_vars[var.0 as usize].waiting);
+        if waiting.is_empty() {
+            return;
+        }
+        let bound = self.row_vars[var.0 as usize].binding.as_ref();
+        let bound = bound.expect("a bound variable wakes");
+        // 型引数のないラベルは型を決めないので、1つずつ運ばずに、読み終えてからまとめて運ぶ
+        if self.inclusions.ranks.is_none()
+            && bound.args().is_empty()
+            && let Tail::Var(end) = bound.tail
+            && !self.is_rigid_row(end)
+            && self.row_vars[end.0 as usize].binding.is_none()
+        {
+            self.inclusions.deferred.extend(&waiting);
+            self.row_vars[end.0 as usize].waiting.extend(waiting);
+            return;
+        }
         for at in waiting {
             self.enqueue(at);
         }
     }
 
     fn enqueue(&mut self, at: u32) {
-        self.inclusions.queue.push_back(at);
+        let ranks = &self.inclusions.ranks;
+        let rank = (ranks.as_ref()).map_or(0, |ranks| ranks.get(at as usize).copied().unwrap_or(0));
+        self.inclusions.queue.push(Reverse((rank, at)));
+    }
+
+    /// 本体を読み終えた後で、残したラベルを、呼び出し先の成分から順に運ぶ。
+    pub fn run_deferred(&mut self) {
+        let mut ends: FxHashMap<RowVar, usize> = FxHashMap::default();
+        let mut edges: Vec<Vec<usize>> = Vec::new();
+        let mut node = |end: Tail, edges: &mut Vec<Vec<usize>>| match end {
+            Tail::Var(end) => Some(*ends.entry(end).or_insert_with(|| {
+                edges.push(Vec::new());
+                edges.len() - 1
+            })),
+            Tail::Closed | Tail::Error => None,
+        };
+        let mut callees = Vec::new();
+        for inclusion in &self.inclusions.all {
+            if !inclusion.labels {
+                callees.push(None);
+                continue;
+            }
+            let from = node(self.resolved_tail(&inclusion.from), &mut edges);
+            let to = node(self.resolved_tail(&inclusion.to), &mut edges);
+            if let (Some(from), Some(to)) = (from, to) {
+                edges[to].push(from);
+            }
+            callees.push(from);
+        }
+        let mut rank = vec![0; edges.len()];
+        for (at, members) in crate::kind::graph::components(&edges).iter().enumerate() {
+            members.iter().for_each(|&member| rank[member] = at as u32);
+        }
+        let ranks = callees.iter().map(|from| from.map_or(0, |from| rank[from]));
+        self.inclusions.ranks = Some(ranks.collect());
+        let mut deferred = std::mem::take(&mut self.inclusions.deferred);
+        deferred.sort_unstable();
+        deferred.dedup();
+        for at in deferred {
+            self.enqueue(at);
+        }
+        self.run_inclusions();
     }
 
     /// 呼び出し先のrow`from`を今のrow`to`に含める。後で成り立たないと分かるかもしれない包含は、番号`call`を持つ。
@@ -166,7 +228,7 @@ impl Table<'_> {
         }
         // 新しい末尾は、束縛の走査が、足した先の変数の深さまで下げる
         let level = std::mem::replace(&mut self.level, u32::MAX);
-        while let Some(at) = self.inclusions.queue.pop_front() {
+        while let Some(Reverse((_, at))) = self.inclusions.queue.pop() {
             let inclusion = &self.inclusions.all[at as usize];
             if inclusion.failed {
                 continue;

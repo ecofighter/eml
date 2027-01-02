@@ -26,6 +26,7 @@ impl BodyCheck<'_, '_> {
     /// rowの末尾を決め、領域のラベルを流し、誤りと`mask`を記録する。`query`はREPLの`:type`で問い合わせた式の型で、
     /// そこから届く末尾は閉じない。
     pub(super) fn solve_inclusions(&mut self, query: &[Ty]) {
+        self.table.run_deferred();
         let keep = self.table.keep_open(query);
         self.table.end_rows();
         let refusals = self.table.solve_regions(query);
