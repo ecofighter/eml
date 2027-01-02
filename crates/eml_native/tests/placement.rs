@@ -415,7 +415,7 @@ fn every_inline_access_has_its_audit() {
     );
 }
 
-/// `mem.rs`と`lower/`の`MemFlagsData`は、`MemFlagsData::trusted()`か、`bitcast`の`MemFlagsData::new()`だけである。
+/// `eml_native`のソースの`MemFlagsData`は、`MemFlagsData::trusted()`か、`bitcast`の`MemFlagsData::new()`だけである。
 /// `trusted`に印を足すのは、止める語のロードの`volatile`だけである。`readonly`や`can_move`の付いたロードは、Craneliftが
 /// 前のロードの値に置き換えたり、動かしたりできるので、見張りの外れた添字や、解放した物体を読みうる
 /// (docs/spec/native.mdの「行の下ろし方」)。綴りを数える見張りで、別名を通した印は見つけない。
@@ -423,11 +423,7 @@ fn every_inline_access_has_its_audit() {
 #[test]
 fn mem_flags_are_trusted() {
     let sources = native();
-    let scanned: Vec<&Source> = sources
-        .iter()
-        .filter(|source| source.path == "mem.rs" || source.path.starts_with("lower/"))
-        .collect();
-    for source in &scanned {
+    for source in &sources {
         // `with_readonly`や`set_can_move`のように、印の名前を含む語も数える
         for flag in ["readonly", "can_move"] {
             assert_eq!(
@@ -444,7 +440,7 @@ fn mem_flags_are_trusted() {
             source.path
         );
     }
-    let mem = scanned
+    let mem = sources
         .iter()
         .find(|source| source.path == "mem.rs")
         .expect("mem.rs exists");
@@ -459,7 +455,7 @@ fn mem_flags_are_trusted() {
         "stop_bits marks its load of the stop word volatile ({NATIVE})"
     );
     let mut exempt = Vec::new();
-    for source in &scanned {
+    for source in &sources {
         let code = &source.code;
         let mut n = 0;
         for (at, _) in code.match_indices("MemFlagsData::") {
@@ -482,7 +478,7 @@ fn mem_flags_are_trusted() {
     }
     assert_eq!(
         exempt,
-        [("lower/audit.rs", 1), ("lower/c.rs", 2)],
+        [("bridge.rs", 1), ("lower/audit.rs", 1), ("lower/c.rs", 2)],
         "the bitcasts that name MemFlagsData::new() ({NATIVE})"
     );
 }

@@ -117,7 +117,7 @@ LOOPのN案は、入口に今の安全点を全部残し、回る辺に共有の
 | T4 | `tasks.rs` `a_loop_that_hits_the_depth_limit_at_its_entry_releases_its_arguments` | ループの関数の入口が`ResourceLimit`を上げ、引数を手放す (`leave`)。両方のモード、8 MiBのスタック |
 | T5 | `origins.rs` `the_head_of_a_loop_is_check_and_its_round_is_the_tail_call` | 安全点の役割は`Check`、`jump`の位置の役割は`Call`で入る先なし |
 | T6 | `hoist.rs` `a_value_of_the_head_moves_to_the_head` | 根`[entry, head]`で、`head`の引数に依る命令は`head`の終端の前へ、引数を持たない命令は`entry`の終端の前へ移る。動かないのは、`entry`にある命令と、`head`の引数に依る`head`の命令である。`head`にある引数のない命令は`entry`へ移る |
-| T7 | 深さのコーパスの平らな形`loop_literals` (`shapes/flat.rs`と`shapes/mod.rs`) | 下のプログラム。`Shape { small: 2_048, growth: Some(Gated(2_048)), ..Shape::flat(...) }`。D3のフラグを外すと`cat_loop_literals`が門で落ちる |
+| T7 | 深さのコーパスの平らな形`loop_literals` (`shapes/flat.rs`と`shapes/mod.rs`) | 下のプログラム。`Shape { small: 512, growth: Some(Gated(2_048)), ..Shape::flat(...) }`。`small`は、2,048では1つの場合がdevで1.26秒かかり、1秒の規則を超えるので、512にする。D3のフラグを外すと`cat_loop_literals`が門で落ちる |
 | T8 | `workers.rs` `the_memory_limit_of_another_worker_stops_a_loop_without_calls` | 左の子は確保も呼び出しもせずに回り続け、worker 1が取った右の子がヒープの上限を超える。runは「the memory limit is exceeded」で終わる。両方のモード |
 | T9 | `tasks.rs` `a_cancelled_loop_stops_at_its_next_wait` | 取り消されたタスクの待たないループは最後の周まで回り、待ちを持つループは次の待ちで`Cancelled`になる |
 | T10 | `par.rs` `latent::a_loop_that_forks_each_round_reuses_its_record` | 周ごとに`par`を持ち、2つの道で自分を呼ぶループ。昇格はworkerの数が1、2、4のどれでも10回で、出力も同じ |
