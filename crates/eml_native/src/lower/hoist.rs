@@ -127,15 +127,20 @@ mod tests {
         let later_insts: Vec<_> = func.layout.block_insts(later).collect();
         assert_eq!(later_insts.len(), 2);
         assert_eq!(later_insts[0], def(loaded));
+        verify(&func);
+    }
+
+    fn verify(func: &Function) {
         let cpu = cranelift_codegen::isa::lookup(target_lexicon::Triple::host())
             .expect("Cranelift supports this machine");
         let isa = abi::isa(cpu, abi::Imports::Absolute).expect("the flags make an ISA");
-        cranelift_codegen::verify_function(&func, isa.flags())
+        cranelift_codegen::verify_function(func, isa.flags())
             .expect("the hoisted function verifies");
     }
 
     /// ループの頭も根になる。頭の引数に依る命令は頭の終端の前へ、引数を持たない命令は、頭にあっても入りのブロックの
-    /// 終端の前へ移る。入りのブロックの命令と、頭の引数に依る頭の命令は動かない。
+    /// 終端の前へ移る。入りのブロックの命令と、頭の引数に依る頭の命令は動かない。頭の引数から読むロードと、その結果に依る命令は、
+    /// 本体に残る。
     #[test]
     fn a_value_of_the_head_moves_to_the_head() {
         let mut signature = Signature::new(CallConv::SystemV);
@@ -164,7 +169,10 @@ mod tests {
         let sum = b.ins().iadd(of_body, of_param);
         let sum = b.ins().iadd(sum, three);
         let sum = b.ins().iadd(sum, of_head);
-        b.ins().jump(head, &[sum.into()]);
+        let loaded = mem::fault(&mut b, round);
+        let of_load = b.ins().iadd(loaded, round);
+        let next = b.ins().iadd(sum, of_load);
+        b.ins().jump(head, &[next.into()]);
         b.seal_all_blocks();
         b.finalize(TargetFrontendConfig {
             default_call_conv: CallConv::SystemV,
@@ -184,6 +192,11 @@ mod tests {
         let of_head_block = insts(head);
         assert_eq!(of_head_block[..2], [def(of_head), def(of_body)]);
         assert_eq!(of_head_block.len(), 6);
-        assert_eq!(insts(body).len(), 1);
+        let of_body_block = insts(body);
+        assert_eq!(
+            of_body_block[..of_body_block.len() - 1],
+            [def(loaded), def(of_load), def(next)]
+        );
+        verify(&func);
     }
 }
