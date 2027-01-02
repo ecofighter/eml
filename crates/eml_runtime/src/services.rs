@@ -26,15 +26,16 @@ use eml_sched::job::Root;
 crate::entries::table! {
     pub(crate) export const SERVICES;
 
-    /// 失敗を起こさない入口の安全点の冷たい側。`function`は呼んだ関数のコードのアドレスである。止める語を見てから、
-    /// スタックポインタが`stack_limit`より下なら、上限の表を地点`Defers`で引いて、続けるか止めるかを決める。表はそこで
-    /// 失敗を起こさない (docs/spec/native.mdの「安全点」、「タスクの上限」)。
+    /// 失敗を起こさない安全点の冷たい側。ループの頭と、失敗を起こさない入口が呼ぶ。`function`は呼んだ関数の
+    /// コードのアドレスである。止める語を見てから、スタックポインタが`stack_limit`より下なら、上限の表を地点`Defers`で
+    /// 引いて、続けるか止めるかを決める。表はそこで失敗を起こさない (docs/spec/native.mdの「安全点」、「タスクの上限」)。
     ///
     /// # Safety
     /// `ctx.runtime()`は`worker::of`の前提を満たす`Worker`を指し、`ctx.jmp`は置いてある (`eml_enter`の中である)。
-    /// このworkerのスレッドから呼ぶ。`ctx`は関数の入口の状態で、`heap_mut`の前提を守っている (`evv`は有効な
-    /// evidenceの一覧である)。置いた失敗はない。このworkerの輪の記録は、どれも生きているフレームのものである。拍が
-    /// それを昇格するためである (`par::Latent`の約束)。`run`が`enter`で入ったコードの関数の入口は、どれも満たす
+    /// このworkerのスレッドから呼ぶ。`ctx`は関数の入口かループの頭の状態で、`heap_mut`の前提を守っている
+    /// (`evv`は有効なevidenceの一覧である)。置いた失敗はない。このworkerの輪の記録は、どれも生きているフレームの
+    /// ものである。拍がそれを昇格するためである (`par::Latent`の約束)。`run`が`enter`で入ったコードの関数の入口とループの
+    /// 頭は、どれも満たす
     /// (docs/spec/native.mdの「実行の始めと終わり」、「`par`」)。
     pub shim[Service] fn eml_rt_safepoint(ctx, function: i64) {
         let at = Some(CodeAt { function: function as usize, site: None });
@@ -265,7 +266,7 @@ const MISPLACED_YIELD: RunFault =
 /// `eml_rt_no_case`の誤り。
 const NO_CASE: RunFault = RunFault::Internal("a switch has no case for its value");
 
-/// 入口の安全点の判断。止める語を見てから、スタックポインタが`stack_limit`より下なら、上限の表を地点`site`で引く。
+/// 安全点の判断。止める語を見てから、スタックポインタが`stack_limit`より下なら、上限の表を地点`site`で引く。
 /// 下でなければ、時計が尽きているときだけ拍を打つ。上限の失敗を置いたら`Ok(true)`を返し、置いた失敗は
 /// `eml_rt_failed`が入口で上げる。止めるときは誤りを記録して`Err`を返す (docs/spec/native.mdの「安全点」、「時計」、
 /// 「タスクの上限」)。2つのサービスにインラインで入れるのは、比べるスタックポインタを、呼んだサービス自身のフレームの
@@ -328,8 +329,8 @@ unsafe fn beat<M: Mode>(ctx: &mut Ctx<M>) -> Result<(), Fatal> {
     // SAFETY: 呼ぶ側の約束
     let (worker, ctx) = unsafe { worker::split(ctx) };
     if worker.latent.len() > 0 && ctx.yielding() == 0 {
-        // SAFETY: 呼ぶ側の約束により`ctx`は関数の入口の状態で、`heap_mut`の前提を守っている。yieldの途中でないことは
-        // 上で確かめた。輪の記録は、このworkerのjoinしていないforkの生きている記録である
+        // SAFETY: 呼ぶ側の約束により`ctx`は関数の入口かループの頭の状態で、`heap_mut`の前提を守っている。yieldの途中で
+        // ないことは上で確かめた。輪の記録は、このworkerのjoinしていないforkの生きている記録である
         unsafe { par::promote(worker, ctx) }?;
     }
     ctx.set_clock(if worker.latent.len() > 0 { BEAT } else { IDLE });

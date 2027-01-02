@@ -297,6 +297,7 @@ shapes! {
     cons_arms => Shape { small: 256, guard: 16_384, growth: Some(Gated(2_048)), ..Shape::flat(flat::cons_arms) },
     many_arms => Shape { small: HALF, ..Shape::flat(flat::many_arms) },
     many_arms_nested => Shape { small: 1_024, ..Shape::flat(flat::many_arms_nested) },
+    loop_literals => Shape { small: 512, growth: Some(Gated(2_048)), ..Shape::flat(flat::loop_literals) },
     tuple_default => Shape { expected: Outcome::Diagnostics(&["E4002"]), ..Shape::flat(flat::tuple_default) },
     // 守りの大きさの`apply`の引数は`MAX_LIST`を超える
     branch_args => Shape { small: 1_024, guard_over: Some(Limit::Lir), growth: Some(Recorded(2_048, Both)), ..Shape::flat(flat::branch_args) },

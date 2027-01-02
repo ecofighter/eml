@@ -262,8 +262,8 @@ unsafe fn aborted<M: Mode>(
 /// しない (docs/implementation/testing.mdの「`eml_steps`の検証」)。
 ///
 /// # Safety
-/// `ctx`と`worker`はこのworkerのもので、`ctx`は文の境目か関数の入口の状態で、`heap_mut`の前提を守っている。yieldの
-/// 途中でない。輪の記録はどれも生きている (`Latent`の約束)。
+/// `ctx`と`worker`はこのworkerのもので、`ctx`は文の境目か、関数の入口か、ループの頭の状態で、`heap_mut`の前提を
+/// 守っている。yieldの途中でない。輪の記録はどれも生きている (`Latent`の約束)。
 #[inline(never)]
 pub(crate) unsafe fn promote<M: Mode>(
     worker: &mut Worker<'_>,

@@ -462,3 +462,41 @@ fn a_growing_heap_hits_the_memory_limit() {
         );
     }
 }
+
+/// 自分への末尾呼び出しは、引数を同時に置き換える。入れ替えても、先に書いた値を後の引数が読まない
+/// (docs/spec/native.mdの「関数の形」)。
+#[test]
+fn a_loop_swaps_its_parameters_each_round() {
+    let text = format!(
+        "entry entry$main\n{MAIN}\
+fn swap(a.0: int, b.1: int, x.2: float, y.3: float, n.4: int) -> (int, int, float, float) {{
+  switch n.4 {{ 0 -> b1, 1 -> b2, _ -> b3 }}
+b1:
+  return (a.0, b.1, x.2, y.3)
+b2:
+  tail call swap(b.1, a.0, y.3, x.2, 0)
+b3:
+  let m.5: int = extern \"core.Prelude.Num Int.-\"(n.4, 1)
+  tail call swap(b.1, a.0, y.3, x.2, m.5)
+}}
+"
+    );
+    let swapped = |n| {
+        call(
+            &text,
+            "swap",
+            &[
+                Arg::I64(1),
+                Arg::I64(2),
+                Arg::F64(0.5),
+                Arg::F64(1.5),
+                Arg::I64(n),
+            ],
+        )
+    };
+    let even = [Arg::I64(1), Arg::I64(2), Arg::F64(0.5), Arg::F64(1.5)];
+    let odd = [Arg::I64(2), Arg::I64(1), Arg::F64(1.5), Arg::F64(0.5)];
+    for (n, expected) in [(0, &even), (1, &odd), (2, &even), (9, &odd)] {
+        assert_eq!(&swapped(n)[..], &expected[..], "{n}");
+    }
+}

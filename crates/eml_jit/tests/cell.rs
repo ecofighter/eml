@@ -101,7 +101,7 @@ fn a_fast_get_is_a_load_and_a_dup() {
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -186,7 +186,7 @@ fn a_fast_set_stores_and_releases_the_old_value() {
 
     block4:
         v8 = load.i64 notrap aligned v0+40
-        v9 = load.i32 notrap aligned v8
+        v9 = load.i32 notrap aligned volatile v8
         v10 = iconst.i32 0
         v11 = icmp ne v9, v10  ; v10 = 0
         brif v11, block1, block5
@@ -274,7 +274,7 @@ fn a_fast_swap_touches_no_count() {
 
     block4:
         v8 = load.i64 notrap aligned v0+40
-        v9 = load.i32 notrap aligned v8
+        v9 = load.i32 notrap aligned volatile v8
         v10 = iconst.i32 0
         v11 = icmp ne v9, v10  ; v10 = 0
         brif v11, block1, block5
@@ -336,7 +336,7 @@ fn a_get_used_as_a_value_is_inline() {
 
     block4:
         v7 = load.i64 notrap aligned v0+40
-        v8 = load.i32 notrap aligned v7
+        v8 = load.i32 notrap aligned volatile v7
         v9 = iconst.i32 0
         v10 = icmp ne v8, v9  ; v9 = 0
         brif v10, block1, block5
@@ -470,7 +470,7 @@ fn checked_calls_the_entries() {
 
     block4:
         v8 = load.i64 notrap aligned v0+40
-        v9 = load.i32 notrap aligned v8
+        v9 = load.i32 notrap aligned volatile v8
         v10 = iconst.i32 0
         v11 = icmp ne v9, v10  ; v10 = 0
         brif v11, block1, block5

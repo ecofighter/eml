@@ -509,6 +509,47 @@ fn f() -> unit {
         );
         assert_eq!(out.lock().unwrap().as_slice(), b"1\n");
     }
+
+    /// 自分を末尾で呼ぶループは、周ごとに頭で止める語を読む。1周目に立てた割り込みは次の周の頭で止める
+    /// (docs/spec/native.mdの「安全点」)。
+    #[test]
+    fn an_interrupt_in_a_loop_stops_it_at_the_next_round() {
+        let text = "\
+entry entry$main
+fn entry$main() -> unit {
+  let u.0: unit = call f(3)
+  return u.0
+}
+fn f(n.0: int) -> unit {
+  switch n.0 { 0 -> b1, _ -> b2 }
+b1:
+  return ()
+b2:
+  let s.1: obj = extern \"core.Prelude.Show Int.show\"(n.0)
+  let u.2: unit = extern std.Prelude.println(s.1)
+  let m.3: int = extern \"core.Prelude.Num Int.-\"(n.0, 1)
+  tail call f(m.3)
+}
+";
+        for mode in [
+            eml_runtime::CompileMode::Release,
+            eml_runtime::CompileMode::Debug,
+        ] {
+            let config = RunConfig::new(Clock::virtual_time()).with_mode(mode);
+            let (host, out) = interrupting_host(&config.control);
+            let mut machine = NativeMachine::new(&config, host);
+            let loaded = machine
+                .load(&program(text), &Linked::default())
+                .unwrap_or_else(|error| panic!("{error:?}"));
+            let finished = machine.run(loaded, options());
+            machine.close();
+            assert_eq!(
+                finished.map_err(|error| error.to_string()),
+                Err("interrupted in `f`".to_string())
+            );
+            assert_eq!(out.lock().unwrap().as_slice(), b"3\n");
+        }
+    }
 }
 
 const PRINTS: &str = "\

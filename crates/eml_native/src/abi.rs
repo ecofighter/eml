@@ -41,6 +41,11 @@ pub fn isa(cpu: isa::Builder, imports: Imports) -> CodegenResult<OwnedTargetIsa>
     let colocated = if imports.colocated() { "true" } else { "false" };
     for (name, value) in [
         ("opt_level", "speed"),
+        // LICMはループの中で変わらない計算を外へ出す。アドレス (`symbol_value`、`func_addr`) には使う所で作り直す規則が
+        // ないので、外へ出したアドレスはループの間レジスタかスタックに残り、レジスタ割り当ての時間が大きさの2乗を超えて
+        // 伸びる。ロードに`readonly`と`can_move`を付けない規則は、このフラグの値によらない
+        // (docs/spec/native.mdの「`eml_enter`」、「行の下ろし方」)
+        ("enable_licm", "false"),
         ("enable_verifier", verifier()),
         ("is_pic", "false"),
         ("use_colocated_libcalls", colocated),

@@ -1,7 +1,7 @@
 //! 直接の呼び出し、複数の値を返す呼び出し、末尾呼び出し (docs/spec/native.md の「関数の形」)。
-use cranelift_codegen::ir::{FuncRef, InstBuilder, Value};
+use cranelift_codegen::ir::{BlockArg, FuncRef, InstBuilder, Value};
 use cranelift_module::Module;
-use eml_lir::{BlockId, Call, VarId};
+use eml_lir::{Atom, BlockId, Call, FnIdx, VarId};
 
 use super::function::FnLower;
 use super::unwind::{After, Point};
@@ -37,8 +37,16 @@ impl<M: Module> FnLower<'_, '_, M> {
     }
 
     /// 末尾呼び出し。呼ぶ側のフレームは呼ぶ先に置き換わるので、呼んだ後に確かめることはない。呼ぶ先が戻ったときに、
-    /// 呼ぶ側の呼び手が中断を確かめる。
+    /// 呼ぶ側の呼び手が中断を確かめる。自分への直接の末尾呼び出しは、フレームを保ったままループの頭へ跳ぶ。
     pub(super) fn tail_call(&mut self, call: &Call) {
+        if let (Some(head), Call::Direct(callee, atoms)) = (self.head, call)
+            && self.callees.id(*callee) == self.id
+        {
+            let args = self.arguments(*callee, atoms);
+            let args: Vec<BlockArg> = args.into_iter().map(BlockArg::Value).collect();
+            self.b.ins().jump(head, &args);
+            return;
+        }
         let (callee, args) = self.direct(call);
         self.b.ins().return_call(callee, &args);
     }
@@ -48,13 +56,18 @@ impl<M: Module> FnLower<'_, '_, M> {
         let Call::Direct(callee, atoms) = call else {
             panic!("the native lowering has no rule for `{call:?}`")
         };
-        let function = self.callees.program.function(*callee);
-        let mut args = Vec::with_capacity(atoms.len() + 1);
-        args.push(self.ctx);
-        for (&atom, &param) in atoms.iter().zip(function.params()) {
-            args.push(self.atom(atom, function.repr(param)));
-        }
+        let mut args = vec![self.ctx];
+        args.extend(self.arguments(*callee, atoms));
         let callee = self.func_ref(self.callees.id(*callee));
         (callee, args)
+    }
+
+    /// 関数`callee`の引数のReprで作る、`atoms`の値。
+    fn arguments(&mut self, callee: FnIdx, atoms: &[Atom]) -> Vec<Value> {
+        let function = self.callees.program.function(callee);
+        self.atoms(
+            atoms,
+            function.params().iter().map(|&var| function.repr(var)),
+        )
     }
 }
