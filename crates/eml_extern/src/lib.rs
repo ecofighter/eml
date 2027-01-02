@@ -404,10 +404,12 @@ table! {
     pub enum ExternEffect: EffectRow {
         Io => EffectRow {
             name: "std.Prelude.IO",
+            params: 0,
             multiplicity: EffectMultiplicity::Once,
         },
         Panic => EffectRow {
             name: "core.Prelude.Panic",
+            params: 0,
             multiplicity: EffectMultiplicity::Never,
         },
     }
@@ -423,6 +425,9 @@ pub enum EffectMultiplicity {
 
 pub struct EffectRow {
     pub name: &'static str,
+    /// 型引数の数。型引数を持つエフェクトのラベルは、rowの中で型引数の集合になる
+    /// (docs/spec/types.mdの「許しのラベルを決める」)。
+    pub params: usize,
     pub multiplicity: EffectMultiplicity,
 }
 

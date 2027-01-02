@@ -3,6 +3,8 @@ use rustc_hash::FxHashSet;
 use super::level::Member;
 use super::unify::Meet;
 use super::*;
+use eml_hir::ModuleId;
+
 use crate::effects::share;
 use crate::walk::any_preorder;
 
@@ -16,8 +18,8 @@ pub(crate) enum Token {
 }
 
 impl Table<'_> {
-    /// ラベルと末尾からrowを作る。同じエフェクトのラベルの順を保つ。externのエフェクトは型引数を持たず、集合が1つに
-    /// まとめる。
+    /// ラベルと末尾からrowを作る。同じエフェクトのラベルの順を保つ。型引数のないexternのエフェクトは、集合が1つにまとめ
+    /// る。
     pub fn row(&self, mut labels: Vec<Label>, tail: Tail) -> Row {
         let effects = self
             .context
@@ -27,14 +29,28 @@ impl Table<'_> {
         EffectRow::new(effects, share(args), tail)
     }
 
-    /// 束縛済みのrow変数を展開したrow。変数ごとに覚えた結果を使うので、ラベルの型引数を写すのは、変数の手前と
-    /// 束縛先のどちらにも型引数があるときだけである。
+    /// 束縛済みのrow変数を展開し、書いた末尾の変数が持つ許しを足したrow。変数ごとに覚えた結果を使うので、ラベルの
+    /// 型引数を写すのは、変数の手前と束縛先のどちらにも型引数があるときだけである。空の領域のラベルは除く
+    /// (`Table::empty_region`)。結果の末尾は書いた末尾と別の変数でありうるので、型には書かない。
     pub fn resolve_row(&self, row: &Row) -> Row {
-        match row.tail {
-            Tail::Var(var) if self.row_vars[var.0 as usize].binding.is_some() => {
-                self.concat(row, &self.end_of(var))
-            }
-            _ => row.clone(),
+        let permits = match row.tail {
+            Tail::Var(var) => &self.row_vars[var.0 as usize].permits,
+            Tail::Closed | Tail::Error => return self.without_empty(row.clone()),
+        };
+        let row = self.expand(row);
+        self.without_empty(if permits.effects().is_empty() {
+            row
+        } else {
+            let more = self.only(permits, &row);
+            self.concat(&more, &row)
+        })
+    }
+
+    /// 束縛済みのrow変数を展開したrow。許しは書いたものだけで、末尾の変数のものは足さない。
+    pub(super) fn expand(&self, row: &Row) -> Row {
+        match self.end(row) {
+            Some(end) => self.concat(row, &end),
+            None => row.clone(),
         }
     }
 
@@ -67,6 +83,16 @@ impl Table<'_> {
                 .as_ref()
                 .map_or(binding.tail, |end| end.tail),
         )
+    }
+
+    /// `row`の末尾が束縛した変数なら、その先を解決したrow。
+    pub(super) fn end(&self, row: &Row) -> Option<Row> {
+        match row.tail {
+            Tail::Var(var) if self.row_vars[var.0 as usize].binding.is_some() => {
+                Some(self.end_of(var))
+            }
+            _ => None,
+        }
     }
 
     /// 束縛した変数`var`を解決したrow。道のどの変数にも`end`として覚えさせ、次に読むときは、その末尾の先だけを読む
@@ -144,25 +170,54 @@ impl Table<'_> {
         EffectRow::new(effects, args, back.tail)
     }
 
-    /// `a`のラベルのうち、`b`の同じエフェクトのラベルと前から対にして余ったもの (scoped labels)。
-    pub fn missing_from(&self, a: &Row, b: &Row) -> Labels {
-        let effects = self.context.minus(a.effects(), b.effects());
-        let mut args = Vec::with_capacity(effects.args());
-        if !effects.is_empty() && !a.args().is_empty() {
-            let mut start = 0;
-            for leaf in a.effects().parametric() {
-                let arity = leaf.facts.arity;
-                let paired = b.effects().count(leaf.facts.key).min(leaf.count);
-                let end = start + (leaf.count * arity) as usize;
-                args.extend(&a.args()[start + (paired * arity) as usize..end]);
-                start = end;
-            }
+    /// 2つのrowを等しくする対と両側の余り (docs/spec/types.mdの「推論」)。同じエフェクトのラベルは、それぞれのrowの
+    /// 中の順で前から対にする (scoped labels)。集合のラベルは対にせず、相手にないものを余りにする。対と余りを1度に
+    /// 求めるのは、束縛を挟んで別々に求めると食い違いうるためである。
+    pub(super) fn match_equal(&self, a: &Row, b: &Row) -> (Pairs, Labels, Labels) {
+        (
+            self.pairs(a, b),
+            self.only_handled(a, b),
+            self.only_handled(b, a),
+        )
+    }
+
+    /// `a`のラベルのうち、`b`と対にならないもの。許しは数えない。
+    pub(super) fn only_handled(&self, a: &Row, b: &Row) -> Labels {
+        self.handled(&self.only(a, b))
+    }
+
+    /// `row`から許しを除いたもの。
+    pub(super) fn handled<T: Copy>(&self, row: &EffectRow<Ty, T>) -> EffectRow<Ty, T> {
+        if row.effects().permits() == 0 {
+            return row.clone();
         }
+        let row = match row.args() {
+            [] => row.clone(),
+            _ => self.retain_sets(row, |_, _| false),
+        };
+        EffectRow::new(
+            self.context.handled(row.effects()),
+            row.shared_args(),
+            row.tail,
+        )
+    }
+
+    /// `row`の許しだけ。
+    pub(super) fn permitted<T>(&self, row: &EffectRow<Ty, T>) -> Labels {
+        let effects = self.context.permitted(row.effects());
+        let args = match row.args() {
+            [] => Vec::new(),
+            _ => self
+                .set_labels(row)
+                .into_iter()
+                .flat_map(|l| l.args)
+                .collect(),
+        };
         EffectRow::new(effects, share(args), ())
     }
 
     /// 2つのrowの同じエフェクトのラベルを前から対にした組のうち、型引数が違うもの。左は`a`である。
-    pub(super) fn pairs(&self, a: &Row, b: &Row) -> Vec<(Label, Label)> {
+    pub(super) fn pairs(&self, a: &Row, b: &Row) -> Pairs {
         let mut pairs = Vec::new();
         if a.args().is_empty()
             || b.args().is_empty()
@@ -174,9 +229,13 @@ impl Table<'_> {
         for leaf in a.effects().parametric() {
             let arity = leaf.facts.arity as usize;
             let (other, from) = b.effects().find(leaf.facts.key);
-            for index in 0..leaf.count.min(other) as usize {
-                let left = &a.args()[start + index * arity..][..arity];
-                let right = &b.args()[from + index * arity..][..arity];
+            let left = &a.args()[start..][..leaf.args()];
+            let right = &b.args()[from..][..other as usize * arity];
+            start += left.len();
+            if leaf.facts.is_set() {
+                continue;
+            }
+            for (left, right) in left.chunks(arity).zip(right.chunks(arity)) {
                 if left != right {
                     let label = |args: &[Ty]| Label {
                         effect: leaf.effect,
@@ -185,66 +244,146 @@ impl Table<'_> {
                     pairs.push((label(left), label(right)));
                 }
             }
-            start += leaf.count as usize * arity;
         }
         pairs
     }
 
-    /// 束縛されていない rigid でない row 変数を、閉じた空の row `<>` に束縛する。REPL の入力で、決まらずに残った
-    /// row を決める (docs/spec/types.md の「REPL の入力」)。
-    pub fn close_row(&mut self, var: RowVar) -> Result<(), UnifyError> {
-        self.unify_row(&Row::end(Tail::Var(var)), &Row::pure())
+    /// `a`のラベルのうち、`b`の同じエフェクトのラベルと前から対にして余ったもの。集合のラベルは、同じ領域のラベルが`b`
+    /// にないものである。
+    pub(super) fn only<T, U>(&self, a: &EffectRow<Ty, T>, b: &EffectRow<Ty, U>) -> Labels {
+        let mut effects = self.context.minus(a.effects(), b.effects());
+        if a.args().is_empty() {
+            return EffectRow::new(effects, share(Vec::new()), ());
+        }
+        let mut args = Vec::with_capacity(effects.args());
+        let mut start = 0;
+        for leaf in a.effects().parametric() {
+            let own = &a.args()[start..][..leaf.args()];
+            start += own.len();
+            let (other, from) = b.effects().find(leaf.facts.key);
+            if leaf.facts.is_set() {
+                let only = self.unmatched(own, &b.args()[from..][..other as usize]);
+                if effects.count(leaf.facts.key) != only.len() as u32 {
+                    effects = self.context.with_count(&effects, leaf, only.len() as u32);
+                }
+                args.extend(only);
+            } else {
+                let paired = other.min(leaf.count) * leaf.facts.arity;
+                args.extend(&own[paired as usize..]);
+            }
+        }
+        EffectRow::new(effects, share(args), ())
     }
 
-    /// 呼び出し先のrow `callee`の末尾が束縛のないrigidでない変数で、`keep`に入っていなければ`<>`に閉じる。
-    /// `keep`はREPLの`:type`で閉じずに残すrow変数である。末尾だけを読むので、ラベルの型引数は歩かない
-    /// (docs/spec/types.mdの「呼び出しの包含を解く」)。
-    pub fn close_free_tail(&mut self, callee: &Row, keep: &FxHashSet<RowVar>) {
-        let Tail::Var(var) = self.resolved_tail(callee) else {
-            return;
-        };
-        if self.is_rigid_row(var) || keep.contains(&var) {
-            return;
+    /// 集合`own`の要素のうち、`other`にないもの。`Error`はどの要素とも合う。
+    fn unmatched(&self, own: &[Ty], other: &[Ty]) -> Vec<Ty> {
+        let error = |ty: Ty| matches!(self.shape(ty), TyShape::Error);
+        let mut only: Vec<Ty> = Vec::new();
+        if other.iter().any(|&ty| error(ty)) {
+            return only;
         }
-        let closed = self.close_row(var);
-        debug_assert!(closed.is_ok(), "a free row variable closes");
+        for &x in own {
+            if !error(x) && !other.iter().chain(&only).any(|&y| self.same(x, y)) {
+                only.push(x);
+            }
+        }
+        only
     }
 
-    /// `row`の末尾が束縛のないrigidでない変数なら、末尾を`labels`と新しい末尾に束縛して`Ok(true)`を返す。閉じた
-    /// 末尾、rigidな末尾、`Error`には足せず`Ok(false)`を返し、後の包含の確認が報告する。束ねがラベルの型引数に
-    /// 末尾を見つけたら、末尾を閉路のパスが切った閉路と同じく`Error`にして`Err`を返し、呼び出し側が報告する。
-    /// 束縛のないまま残すと、包含を解く手順がその末尾を`<>`に閉じ、足りないエフェクトの誤りになるためである。束ねの
-    /// 探索が予算を使い切れば束縛は先送りになり、閉路のパスが同じ呼び出しで報告する
-    /// (docs/spec/types.mdの「呼び出しの包含を解く」)。
-    pub fn add_labels(&mut self, row: &Row, labels: Labels) -> Result<bool, UnifyError> {
-        let Tail::Var(var) = self.resolved_tail(row) else {
-            return Ok(false);
+    /// 2つの型が、束縛を変えずに等しいか。同じ節なら中を見ない。書いた型の領域は型変数だけだが、`data`かクラスの型引数
+    /// を通ると、別の節にある同じ型になりうる (docs/spec/types.mdの「許しのラベルを決める」)。誤りのないプログラムの領域は、
+    /// 変数か定数か空の領域で、中にrowを持たない (`check_regions`)。だから、そのプログラムでは下のrowの比較に届かない。
+    pub(super) fn same(&self, a: Ty, b: Ty) -> bool {
+        let rows = |x: &Row, y: &Row| {
+            let (x, y) = (self.row_in_region(x), self.row_in_region(y));
+            (x.effects() == y.effects() && x.tail == y.tail).then_some((x, y))
         };
-        if labels.effects().is_empty() || self.is_rigid_row(var) {
-            return Ok(false);
-        }
-        let rest = labels.with_tail(Tail::Var(self.fresh_row_var()));
-        if let Err(error) = self.bind_row(var, rest) {
-            let cut = self.bind_row(var, Row::error());
-            debug_assert!(cut.is_ok(), "a free row variable takes an error tail");
-            return Err(error);
-        }
-        Ok(true)
+        self.compare(vec![(a, b)], &mut FxHashSet::default(), rows, |x, y| x == y)
     }
 
-    /// `ambient` の末尾が束縛のない rigid でない変数なら、その変数を rigid な変数 `rigid` だけを末尾に持つ row に束縛
-    /// して `true` を返す。ほかの末尾なら表を変えずに `false` を返す。包含の rigid な末尾の固定点が、ラベルを足し
-    /// 終えた今の row を呼び出し先の rigid な変数で閉じるのに使う (docs/spec/types.md の「推論」)。
-    pub fn extend_to_rigid(&mut self, ambient: &Row, rigid: RowVar) -> bool {
-        let Tail::Var(var) = self.resolved_tail(ambient) else {
-            return false;
+    /// 領域の型の中のrowを解決したもの。`resolve_row`は領域を`same`で比べて同じ許しを1つにまとめるので、ここで使うと、
+    /// 型の深さだけ再帰する。まとめるのは同じ節の領域だけにする。まとめ残した2つのrowは、等しくないと答える。
+    fn row_in_region(&self, row: &Row) -> Row {
+        let permits = match row.tail {
+            Tail::Var(var) => &self.row_vars[var.0 as usize].permits,
+            Tail::Closed | Tail::Error => return self.without_empty(row.clone()),
         };
-        if self.is_rigid_row(var) {
-            return false;
+        let row = self.expand(row);
+        let held = self.set_labels(&row);
+        let more = self.retain_sets(permits, |effect, region| {
+            !(held.iter()).any(|label| {
+                label.effect == effect && self.resolve(label.args[0]) == self.resolve(region)
+            })
+        });
+        self.without_empty(self.concat(&more, &row))
+    }
+
+    /// 型の組`work`が、束縛を変えずにどれも等しいか。`rows`は2つのrowを解決して比べ、等しければ、型引数を前から比べる
+    /// ラベルを返す。`arrows`は矢印の線形性を比べる。`seen`の組は見ない。
+    pub(super) fn compare(
+        &self,
+        mut work: Vec<(Ty, Ty)>,
+        seen: &mut FxHashSet<(Ty, Ty)>,
+        rows: impl Fn(&Row, &Row) -> Option<(Row, Row)>,
+        mut arrows: impl FnMut(ArrowLin, ArrowLin) -> bool,
+    ) -> bool {
+        while let Some((a, b)) = work.pop() {
+            let (a, b) = (self.resolve(a), self.resolve(b));
+            if a == b || !seen.insert((a, b)) {
+                continue;
+            }
+            let heads = match (self.shape(a), self.shape(b)) {
+                (TyShape::Con(x, ..), TyShape::Con(y, ..)) => x == y,
+                (TyShape::Tuple(xs), TyShape::Tuple(ys)) => xs.len() == ys.len(),
+                (TyShape::Fn { lin: x, .. }, TyShape::Fn { lin: y, .. }) => arrows(*x, *y),
+                _ => false,
+            };
+            if !heads {
+                return false;
+            }
+            let (mut left, mut right) = ((Vec::new(), Vec::new()), (Vec::new(), Vec::new()));
+            for (ty, (types, own)) in [(a, &mut left), (b, &mut right)] {
+                self.shape(ty).for_each_child(|child| match child {
+                    Child::Ty(ty) => types.push(ty),
+                    Child::Row(row) => own.push(row),
+                });
+            }
+            for (x, y) in left.1.into_iter().zip(right.1) {
+                let Some((x, y)) = rows(x, y) else {
+                    return false;
+                };
+                work.extend(x.args().iter().copied().zip(y.args().iter().copied()));
+            }
+            work.extend(left.0.into_iter().zip(right.0));
         }
-        let bound = self.bind_row(var, Row::end(Tail::Var(rigid)));
-        debug_assert!(bound.is_ok(), "a free row variable takes a rigid tail");
         true
+    }
+
+    /// 書いた`row`から、`module`が宣言したエフェクトの集合のラベルを除いたもの。
+    pub fn without_sets_of(&self, row: &Row, module: ModuleId) -> Row {
+        if row.args().is_empty() {
+            return row.clone();
+        }
+        self.retain_sets(row, |effect, _| effect.module != module)
+    }
+
+    /// 集合のラベル。型引数のないラベルはたどらない。足りないエフェクトの多い本体では、呼び出しごとにここへ来るためであ
+    /// る。
+    pub fn set_labels<T>(&self, row: &EffectRow<Ty, T>) -> Vec<Label> {
+        row.parametric()
+            .filter(|&(effect, _)| self.context.effects[effect].is_set())
+            .map(|(effect, args)| Label {
+                effect,
+                args: args.to_vec(),
+            })
+            .collect()
+    }
+
+    /// 束縛されていないrigidでないrow変数のラベルを、ここまでにする。許しは変えない。呼び出しの包含と、REPLの入力で
+    /// 決まらずに残ったrowが使う (docs/spec/types.mdの「REPL の入力」)。
+    pub fn close_row(&mut self, var: RowVar) {
+        let closed = self.bind_row(var, Row::pure());
+        debug_assert!(closed.is_ok(), "a free row variable closes");
     }
 
     /// 解決した2つの末尾と、相手の側にないラベルを合わせる。呼び手は、末尾を解決してからここまでに何も束縛しない
@@ -367,6 +506,7 @@ impl Table<'_> {
         // `bind_var`と同じく、上書きは等式を失い、健全さを壊す
         assert!(binding.is_none(), "a row variable bound twice");
         *binding = Some(row);
+        self.wake(var);
         self.binds += 1;
         self.suspect(Member::Row(var), checked.unchecked);
         Ok(checked.meet)
@@ -439,15 +579,12 @@ impl Table<'_> {
         len
     }
 
-    /// 戻り値の側に並ぶ矢印の閉じた row を、新しい row 変数で開く。純粋な関数を、エフェクトを持つ関数型の引数に
-    /// 渡せるようにするため (docs/spec/types.md の「推論」)。引数の型の中は開かない。
-    pub fn open_spine(&mut self, ty: Ty) -> Ty {
-        self.open_spine_prefix(ty, usize::MAX)
-    }
-
-    /// `open_spine`を手前の`count`本の矢印に限る。呼び出しは、呼ばれる側の宣言に書いた矢印だけを開く。宣言の型変数に
-    /// 入って届く矢印を開かず、呼び出しごとに背骨の長さの手間をかけないためである(docs/spec/types.mdの「推論」)。
+    /// 戻り値の側に並ぶ矢印のうち手前の`count`本の閉じたrowを、新しいrow変数で開く。純粋な関数を、エフェクトを持つ
+    /// 関数型の引数に渡せるようにするためである (docs/spec/types.mdの「推論」)。引数の型の中は開かない。呼び出しは、
+    /// 呼ばれる側の宣言に書いた矢印だけを開く。宣言の型変数に入って届く矢印を開かず、呼び出しごとに背骨の長さの手間を
+    /// かけないためである。
     pub fn open_spine_prefix(&mut self, ty: Ty, count: usize) -> Ty {
+        self.asked += 1;
         let mut arrows = Vec::new();
         let mut ret = ty;
         {
@@ -468,9 +605,13 @@ impl Table<'_> {
         }
         // 内側の矢印から組み直す。新しいrow変数の番号はこの順で決まる
         for (param, lin, row) in arrows.into_iter().rev() {
-            let row = self.resolve_row(&row);
-            let row = match row.tail {
-                Tail::Closed => row.with_tail(Tail::Var(self.fresh_row_var())),
+            let ended = self.expand(&row);
+            let row = match ended.tail {
+                Tail::Closed => {
+                    let opened = ended.with_tail(Tail::Var(self.fresh_row_var()));
+                    self.open_read(&row, &opened);
+                    opened
+                }
                 Tail::Var(_) | Tail::Error => row,
             };
             ret = self.function_with(param, lin, row, ret);
@@ -539,10 +680,48 @@ pub(super) fn missing(labels: &Labels) -> UnifyError {
     UnifyError::MissingEffects(labels.effects().clone())
 }
 
+/// 型引数を合わせるラベルの対。
+pub(super) type Pairs = Vec<(Label, Label)>;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::context::test_context;
+
+    /// `same`は、別の節にある型を引数、row、末尾まで比べ、束縛のない変数は自分とだけ等しい。違う領域を等しいとみなす
+    /// と、足りないラベルを見落とす。
+    #[test]
+    fn same_compares_types_of_different_nodes_to_the_leaves() {
+        let context = test_context();
+        let mut table = Table::new(&context);
+        let (int, string) = (table.int, table.string);
+        let list = |table: &mut Table, ty| {
+            let list = table.lang.list;
+            table.alloc(TyShape::Con(list, vec![ty], Vec::new()))
+        };
+        let function = |table: &mut Table, arg, tail| {
+            let effects = context.collect([context.cell()]);
+            table.function(int, EffectRow::new(effects, share(vec![arg]), tail), int)
+        };
+        let (first, second) = (list(&mut table, int), list(&mut table, int));
+        let strings = list(&mut table, string);
+        assert!(table.same(first, second));
+        assert!(!table.same(first, strings));
+        let nested = [first, second, strings].map(|ty| list(&mut table, ty));
+        assert!(table.same(nested[0], nested[1]));
+        assert!(!table.same(nested[0], nested[2]));
+        let rows = [first, second, strings].map(|ty| function(&mut table, ty, Tail::Closed));
+        assert!(table.same(rows[0], rows[1]));
+        assert!(!table.same(rows[0], rows[2]));
+        let tail = Tail::Var(table.fresh_row_var());
+        let open = function(&mut table, first, tail);
+        assert!(!table.same(rows[0], open));
+        let (x, y) = (table.fresh_var(), table.fresh_var());
+        assert!(table.same(x, x));
+        assert!(!table.same(x, y));
+        assert_eq!(table.unify(x, strings), Ok(()));
+        assert!(table.same(x, strings));
+    }
 
     // 正しい単一化は束縛のない変数だけを渡すので、公開の関数からは確かめられない
     #[test]

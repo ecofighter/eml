@@ -14,13 +14,14 @@ use crate::kind::problem::Instance;
 use crate::kind::{KindOrigin, KindReason, Provenance, Span};
 use crate::shape::{FieldNodes, Instantiated, Rigids};
 use crate::store::TypeStore;
+use crate::table::Use;
 use crate::table::{MaskTable, Row, RowVar, Table, Tail, Ty, TyShape, UnifyError};
 use crate::written::lower_type;
 use crate::{FieldTarget, IndexTarget, Update, VarClass, codes};
 
 use super::Signatures;
 use super::heap::Region;
-use super::inclusion::Inclusion;
+use super::inclusion::Call;
 use super::report::{AmbientSource, MissingEffects, Origin, callee_subject};
 use super::scope::Scope;
 
@@ -80,7 +81,7 @@ pub(crate) struct BodyTyping {
 
 /// `BodyCheck::ambients`の添字。1つの今のrowの下の呼び出しは、どれも同じ番号を持つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct AmbientId(u32);
+pub(super) struct AmbientId(pub(super) u32);
 
 pub(super) struct BodyCheck<'a, 'c> {
     pub(super) program: &'a Program,
@@ -99,7 +100,7 @@ pub(super) struct BodyCheck<'a, 'c> {
     pub(super) types: &'a mut TypeStore,
     pub(super) diagnostics: &'a mut Vec<Diagnostic>,
     /// 本体で今のrowになったrow。包含は番号で指し、写しを持たない。
-    ambients: Vec<Row>,
+    pub(super) ambients: Vec<Row>,
     /// 本体が起こしてよいエフェクト。シグネチャで最後にたどった矢印のrowか、本体を囲むラムダで最後にたどった
     /// 矢印のrowである。
     pub(super) ambient: AmbientId,
@@ -107,9 +108,10 @@ pub(super) struct BodyCheck<'a, 'c> {
     pub(super) typing: BodyTyping,
     /// Kind の具体化の記録 (`Instance`)。段2が展開する。
     pub(super) instances: Vec<Instance>,
-    /// 呼び出し先の row の末尾が row 変数の呼び出しの包含。本体の検査の後で `solve_inclusions` が解く
-    /// (docs/spec/types.md の「推論」)。
-    pub(super) inclusions: Vec<Inclusion>,
+    /// 呼び出し先のrowの末尾がrow変数か、領域のラベルを持つ呼び出し。本体の検査の後で`solve_inclusions`がもう一度見る。
+    pub(super) calls: Vec<Call>,
+    /// 本体の読みが使った所 (`check_uses`)。読みだけが足す。
+    pub(super) uses: Vec<Use>,
     /// row の包含で誤りを報告した呼び出し。1回の呼び出しの E2002 は、どの矢印で起きても、呼び出しの位置で確かめても
     /// 本体の後で解いても1つだけ報告する。
     pub(super) failed_calls: FxHashSet<ExprId>,
@@ -161,7 +163,8 @@ impl<'a, 'c> BodyCheck<'a, 'c> {
             ambient_source,
             typing: BodyTyping::default(),
             instances: Vec::new(),
-            inclusions: Vec::new(),
+            calls: Vec::new(),
+            uses: Vec::new(),
             failed_calls: FxHashSet::default(),
             missing_effects: Vec::new(),
             mismatched_effects: Vec::new(),
@@ -716,16 +719,19 @@ impl<'c> BodyCheck<'_, 'c> {
         reason: KindReason,
         check: impl FnOnce(&mut Self) -> T,
     ) -> T {
+        let origin = self.kind_origin_at(range, reason);
+        let previous = self.table.set_kind_origin(origin);
+        let result = check(self);
+        self.table.set_kind_origin(previous);
+        result
+    }
+
+    pub(super) fn kind_origin_at(&self, range: TextRange, reason: KindReason) -> Provenance {
         let span = Span {
             file: self.file(),
             range,
         };
-        let previous = self
-            .table
-            .set_kind_origin(Provenance::at(KindOrigin { span, reason }));
-        let result = check(self);
-        self.table.set_kind_origin(previous);
-        result
+        Provenance::at(KindOrigin { span, reason })
     }
 
     /// 名前の参照の型。`open` が偽なら、トップレベルの値の戻り値の側の row を開かない。呼び出しが矢印の row を宣言のまま
@@ -779,7 +785,7 @@ impl<'c> BodyCheck<'_, 'c> {
         // (docs/spec/types.md の「値を読む式の矢印の線形性」)
         let ty = self.table.widen_outer_lin(ty);
         self.typing.instantiations.insert(id, (item, args, rows));
-        if open { self.table.open_spine(ty) } else { ty }
+        if open { self.open(ty, usize::MAX) } else { ty }
     }
 
     /// 呼ばれる値や期待する型がまだ推論用の変数のとき、それを関数型に決める。
@@ -789,7 +795,7 @@ impl<'c> BodyCheck<'_, 'c> {
         if let TyShape::Var(_) = self.table.shape(ty) {
             let function = self.fresh_function();
             // 新しい変数だけでできた関数型なので、単一化は失敗しない
-            let unified = self.table.unify(ty, function);
+            let unified = self.equate(ty, function);
             debug_assert!(
                 unified.is_ok(),
                 "a fresh function type always unifies with a variable"
@@ -917,9 +923,7 @@ impl<'c> BodyCheck<'_, 'c> {
         ty = self.table.widen_outer_lin(ty);
         // 部分適用の残りは、宣言に書いた矢印の戻り値の側のrowを開く。引数が閉じた宣言のrow変数も開くため、
         // 引数を合わせた後で開く
-        ty = self
-            .table
-            .open_spine_prefix(ty, declared.saturating_sub(args.len()));
+        ty = self.open(ty, declared.saturating_sub(args.len()));
         let range = body.exprs[id].range;
         let expectation = if postponed.is_empty() {
             expectation
@@ -967,31 +971,25 @@ impl<'c> BodyCheck<'_, 'c> {
         }
     }
 
-    /// 呼び出し先の矢印の row を今の row に入れる (docs/spec/types.md の「推論」)。末尾が row 変数なら、明示した
-    /// ラベルだけを今すぐ今の row と対にし、末尾は単一化せずに包含として本体の後に回す。ラベルを今すぐ対にするのは、
-    /// 操作の結果の型を後の射影より前に決めるためである。
+    /// 呼び出し先の矢印のrowを今のrowに入れる (docs/spec/types.mdの「推論」)。
     fn include_arg_row(&mut self, row: Row, call: ExprId, index: usize, name: &str) {
-        let range = self.body.exprs[call].range;
+        // 型引数を持つexternのエフェクトは操作を持たず、宣言したモジュールの本体ではどの呼び出しも起こしてよい。その
+        // モジュールの関数がこれでラベルを取り除く (docs/spec/effects.mdの「型引数を持つexternのエフェクト」)
+        self.uses
+            .push(Use::Call(row.clone(), self.ambient_row().clone()));
+        let row = self.table.without_sets_of(&row, self.function_id.module);
         let key = (call, index);
-        let row = self.table.resolve_row(&row);
-        let labels = match row.tail {
-            Tail::Var(_) => row.clone().with_tail(Tail::Closed),
-            Tail::Closed | Tail::Error => row.clone(),
-        };
-        let report = !self.failed_calls.contains(&call);
-        if !self.include_call_row(labels, key, range, name, report) {
-            self.failed_calls.insert(call);
-            return;
-        }
-        if let Tail::Var(_) = row.tail {
-            self.inclusions.push(Inclusion {
-                callee: row,
+        let again = (matches!(row.tail, Tail::Var(_)) || !row.args().is_empty()).then(|| {
+            self.calls.push(Call {
+                callee: row.clone(),
                 ambient: self.ambient,
                 source: self.ambient_source.clone(),
                 key,
                 name: name.to_string(),
             });
-        }
+            self.calls.len() as u32 - 1
+        });
+        self.include_call_row(&row, call, again, name);
     }
 
     /// 矢印に当たらない、型の壊れた呼び出しの引数。ラムダは `Error` の型に対して検査し、引数を `Error` で束縛する。
@@ -1018,20 +1016,6 @@ impl<'c> BodyCheck<'_, 'c> {
     /// 番号の指す今のrow。
     pub(super) fn ambient(&self, ambient: AmbientId) -> &Row {
         &self.ambients[ambient.0 as usize]
-    }
-
-    /// 番号の指す今のrowを、今の束縛まで解決したもの。
-    pub(super) fn resolved_ambient(&self, ambient: AmbientId) -> Row {
-        self.table.resolve_row(self.ambient(ambient))
-    }
-
-    /// 呼び出し先のrowを今のrowに含める(`Table::include_callee`)。
-    pub(super) fn include_callee(&mut self, callee: &Row) -> Result<Option<MaskIdx>, UnifyError> {
-        self.table.include_callee(
-            callee,
-            &self.ambients[self.ambient.0 as usize],
-            &mut self.typing.mask_table,
-        )
     }
 
     /// `check` の間だけ今の row とその由来を替え、終わったら戻す。ラムダの本体は、外側の関数ではなく、ラムダで最後に
@@ -1201,9 +1185,8 @@ impl<'c> BodyCheck<'_, 'c> {
                 _ => fields.push(self.table.error),
             }
         }
-        let unified = self.with_kind_origin(range, KindReason::Unified, |this| {
-            this.table.unify(ty, expected)
-        });
+        let unified =
+            self.with_kind_origin(range, KindReason::Unified, |this| this.equate(ty, expected));
         if unified.is_err() {
             let names = self.names();
             let origin = Origin::ConstructorPattern {
@@ -1229,7 +1212,7 @@ impl<'c> BodyCheck<'_, 'c> {
         let fields: Vec<Ty> = elements.iter().map(|_| self.table.fresh_var()).collect();
         let tuple = self.table.tuple(fields.clone());
         let unified = self.with_kind_origin(range, KindReason::Unified, |this| {
-            this.table.unify(tuple, expected)
+            this.equate(tuple, expected)
         });
         let fields = if unified.is_ok() {
             fields
@@ -1263,7 +1246,7 @@ impl<'c> BodyCheck<'_, 'c> {
             Literal::Unit => self.table.unit,
         };
         let unified = self.with_kind_origin(range, KindReason::Unified, |this| {
-            this.table.unify(found, expected)
+            this.equate(found, expected)
         });
         if unified.is_err() {
             self.mismatch(range, expected, found, &Origin::LiteralPattern);
@@ -1274,9 +1257,8 @@ impl<'c> BodyCheck<'_, 'c> {
     }
 
     pub(super) fn expect(&mut self, range: TextRange, expected: Ty, found: Ty, origin: &Origin) {
-        let unified = self.with_kind_origin(range, KindReason::Unified, |this| {
-            this.table.flow_into(found, expected)
-        });
+        let unified =
+            self.with_kind_origin(range, KindReason::Unified, |this| this.fit(found, expected));
         match unified {
             Ok(()) => {}
             Err(UnifyError::Occurs) => self.diagnostics.push(Diagnostic::error(

@@ -549,6 +549,7 @@ fn extern_on_other_items_is_one_error_each() {
         "extern effect E where\n  op : Unit -> Unit",
         "extern data T a",
         "extern effect E a",
+        "extern effect E a = Int",
         "extern pub f : Int",
         "extern f x = x",
     ]
@@ -562,7 +563,8 @@ fn extern_on_other_items_is_one_error_each() {
         "\"extern data T = | A\" => [\"E0011 1:15 `extern data` cannot have `:`, `=` or `where`\"]",
         "\"extern effect E where\\n  op : Unit -> Unit\" => []",
         "\"extern data T a\" => []",
-        "\"extern effect E a\" => [\"E0011 1:17 `extern effect` cannot have parameters or `=`\"]",
+        "\"extern effect E a\" => []",
+        "\"extern effect E a = Int\" => [\"E0011 1:19 `extern effect` cannot have `=`\"]",
         "\"extern pub f : Int\" => [\"E0011 1:1 `extern` cannot be written before `pub`\"]",
         "\"extern f x = x\" => [\"E0011 1:1 `extern` cannot be written on this item\"]",
     ]

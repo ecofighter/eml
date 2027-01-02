@@ -1,0 +1,26 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/growingLabelsBesideAnArgument.em
+---
+error[E1033]: `extern` is only allowed in the standard library
+ --> check-fail/types/growingLabelsBesideAnArgument.em:3:1
+  |
+3 | extern effect S a
+  | ^^^^^^ user modules cannot declare externs
+  |
+  = help: remove `extern` and define the declaration in eml
+
+error[E2005]: the row grows without end: every call adds `Ask`
+  --> check-fail/types/growingLabelsBesideAnArgument.em:26:17
+   |
+26 |   let loop () = pre (fn () -> loop ())
+   |                 ^^^^^^^^^^^^^^^^^^^^^^ this call adds `Ask`
+
+error[E2001]: `later2` performs `Put (Unit -> <Ask Int, Ask Int, Ask Int, Ask Int, Ask Int, Ask Int, Ask Int, S Int | _> List (Int -> <Ask Int> Int))`, but the row allows `Put (Unit -> <Ask Int, Ask Int, Ask Int, Ask Int, Ask Int, Ask Int, Ask Int, S Int | _> List (Int -> Int))`
+  --> check-fail/types/growingLabelsBesideAnArgument.em:36:48
+   |
+36 |   handle later (fn () -> put (wrapA r loop)) + later2 (fn () -> put (wrapB r other)) with
+   |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Put (Unit -> <Ask Int, Ask Int, Ask Int, Ask Int, Ask Int, Ask Int, Ask Int, S Int | _> List (Int -> <Ask Int> Int))`
+   |
+   = note: the type arguments of an effect must match those in the row

@@ -19,9 +19,11 @@ pub extern println : String -> <IO> Unit
 
 - 等式のないシグネチャ (`pub extern println : String -> <IO> Unit`)。実装は処理系が持ち、eml のコードで本体は書かない
 - `=` のない `data` (`pub extern data Int`、`pub extern data Array a`)。型引数は型変数だけで、値の表し方と Kind は処理系が決める
-- 型引数のない `effect`。`where` と操作の並びを書ける (`pub extern effect IO where …`)。型引数と `=` は書けない (E0011、``` `extern effect` cannot have parameters or `=` ```)
+- `effect`。次のどちらかの形で、`=`は書けない (E0011、``` `extern effect` cannot have `=` ```)
+  - 型引数のない形。`where`と操作の並びを書ける (`pub extern effect IO where …`)
+  - 型引数を1つ持ち、操作を持たない形 (`extern effect S a`)。型引数は領域である ([エフェクトとhandler](effects.md)の「型引数を持つexternのエフェクト」)。型引数の数は処理系の表の行にも書き、型検査が宣言と比べる
 
-extern のエフェクトに型引数を持たせないのは、row の中で重なったラベルを1つにまとめる規則が、型引数のないエフェクトでだけ正しいためである。これ以外の位置の `extern` は構文エラー (E0011) になる ([文法](grammar.md))。extern の型は型引数を書ける。`Array a` のような要素の型を持つ型があるためで、型引数は共変である。ただし、型引数が Kind に効かないハンドルの型 (`std.Chan.Chan a`) の型引数は両方である ([型と Kind](types.md) の「Kind」)。
+これ以外の位置の`extern`は構文エラー(E0011)になる([文法](grammar.md))。externの型は型引数を書ける。`Array a`のような要素の型を持つ型があるためで、型引数は共変である。ただし、型引数がKindに効かないハンドルの型(`std.Chan.Chan a`)の型引数は両方である([型とKind](types.md)の「Kind」)。
 
 - ABIも属性もない`extern`は、標準ライブラリ ([モジュールと名前解決](modules.md)の「標準ライブラリ」) のモジュールにだけ書ける。`extern "C"`は、`unsafe`の許しを持つパッケージのモジュールに書ける ([unsafeの機能](unsafe.md)の「`unsafe`の許し」)。ユーザーのモジュールにABIのない`extern`を書くと、宣言ごとにE1033にする。helpで`extern`を外すよう示すが、外すとE1005やE1025になるので自動の修正にはしない。宣言はexternとして読み、E1005、E1025、`where`がないことの誤りは重ねて出さない。externのシグネチャに続く等式は、離れていても読み捨て、E1018とE1019も出さない。E1033は宣言ごとに1つで、その宣言を使った位置には重ねない。handlerの節の先頭にユーザーのexternの関数を書いても、E1009を重ねずに節を捨てる
 - extern の宣言は、処理系が持つ表の行を、モジュールの正式な名前で修飾した名前 (`std.Prelude.println`、`std.FileIn.open`) で指す。表にない名前や、表の行と食い違う宣言は処理系の誤りで、診断ではなくテストで防ぐ

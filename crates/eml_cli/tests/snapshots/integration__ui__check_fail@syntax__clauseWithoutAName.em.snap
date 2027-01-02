@@ -1,0 +1,10 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/syntax/clauseWithoutAName.em
+---
+error[E0011]: expected a lowercase name
+ --> check-fail/syntax/clauseWithoutAName.em:8:10
+  |
+8 |     | fn -> 1
+  |          ^^ found `->`

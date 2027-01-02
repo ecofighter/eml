@@ -1,5 +1,3 @@
-use rustc_hash::FxHashSet;
-
 use super::*;
 use crate::MaskIdx;
 use crate::context::{Context, test_context};
@@ -57,11 +55,51 @@ impl Table<'_> {
         Ok(mask.map_or_else(Vec::new, |mask| items[mask.0 as usize].clone()))
     }
 
+    fn open_spine(&mut self, ty: Ty) -> Ty {
+        self.open_spine_prefix(ty, usize::MAX)
+    }
+
     fn missing_labels(&self, callee: &Row, ambient: &Row) -> Vec<Label> {
         let (callee, ambient) = (self.resolve_row(callee), self.resolve_row(ambient));
-        self.missing_from(&callee, &ambient)
-            .with_tail(Tail::Closed)
-            .list()
+        self.only(&callee, &ambient).with_tail(Tail::Closed).list()
+    }
+
+    /// 本体を読み終えた後の、1つの包含とその`mask`。
+    fn include_callee(
+        &mut self,
+        callee: &Row,
+        ambient: &Row,
+        masks: &mut MaskTable,
+    ) -> Result<Option<MaskIdx>, UnifyError> {
+        let included = self.include(callee, ambient, Some(0));
+        self.end_rows();
+        let late = self.late_failures().pop();
+        included.and(late.map_or(Ok(()), |late| Err(late.error)))?;
+        Ok(self.call_mask(callee, ambient, masks))
+    }
+
+    /// `row`の末尾にラベルを、`row`に許しを足す。`row`が伸びないrowなら偽を返す。
+    fn add_labels(&mut self, row: &Row, labels: Labels) -> Result<bool, UnifyError> {
+        let end = Row::end(self.resolved_tail(row));
+        let handled = self.handled(&labels).with_tail(Tail::Closed);
+        let permits = self.permitted(&labels).with_tail(Tail::Closed);
+        let added = self.include(&handled, &end, None);
+        match added.and_then(|()| self.include(&permits, row, None)) {
+            Ok(()) => Ok(true),
+            Err(UnifyError::MissingEffects(_)) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// シグネチャのrow変数`rigid`で終わる呼び出しを、本体を読み終えた後に`row`に含める。
+    fn extend_to_rigid(&mut self, row: &Row, rigid: RowVar) -> bool {
+        let open = matches!(self.resolved_tail(row), Tail::Var(end) if !self.is_rigid_row(end));
+        let included = self.include_row(&Row::end(Tail::Var(rigid)), row);
+        open && included.is_ok()
+    }
+
+    fn holds_sets(&self, a: &Row, b: &Row) -> bool {
+        self.absent_set_labels(a, b).is_empty()
     }
 }
 
@@ -128,10 +166,11 @@ fn an_open_row_absorbs_the_missing_labels() {
         table.resolve_row(&open),
         row_of(table.context, vec![Label::plain(io)], Tail::Closed)
     );
+    // 許しは束縛に入らず、多重度を上げない
     let sigma = table.row_multiplicity_var(r);
     assert_eq!(
         solve(&table.multiplicity).0[sigma.index()],
-        Multiplicity::Once
+        Multiplicity::Never
     );
 }
 
@@ -169,11 +208,15 @@ fn two_open_rows_share_a_fresh_tail() {
 fn rows_with_the_same_tail_and_different_labels_report_the_missing_effects() {
     let context = test_context();
     let mut table = Table::new(&context);
-    let io = table.context.externs.io;
+    let (io, var) = (table.context.externs.io, context.var());
     let r = table.fresh_row_var();
-    let a = row_of(table.context, vec![Label::plain(io)], Tail::Var(r));
+    let a = row_of(table.context, vec![Label::plain(var)], Tail::Var(r));
     let b = row_of(table.context, vec![], Tail::Var(r));
-    assert_eq!(table.unify_row(&a, &b), Err(table.missing(vec![io])));
+    assert_eq!(table.unify_row(&a, &b), Err(table.missing(vec![var])));
+    // 許しは対にならないので、末尾が持てばよい (docs/spec/types.mdの「許しのラベルを決める」)
+    let a = row_of(table.context, vec![Label::plain(io)], Tail::Var(r));
+    assert_eq!(table.unify_row(&a, &b), Ok(()));
+    assert_eq!(table.resolve_row(&b).list(), vec![Label::plain(io)]);
 }
 
 #[test]
@@ -1026,7 +1069,7 @@ fn a_closed_row_variable_reads_as_the_empty_row() {
     let tail = table.fresh_row_var();
     let open = row_of(table.context, Vec::new(), Tail::Var(tail));
     let f = table.function(table.int, open, table.int);
-    assert_eq!(table.close_row(tail), Ok(()));
+    table.close_row(tail);
     assert_eq!(shown(&table, f), "Int -> Int");
     assert_eq!(table.unsolved([f]), (Vec::new(), Vec::new()));
 }
@@ -1359,8 +1402,8 @@ impl Ambients for Indexed {
         missing
     }
 
-    fn end(&mut self, table: &Table, which: usize) -> Row {
-        Row::end(table.resolved_tail(&self.ambients[which]))
+    fn end(&mut self, _: &Table, which: usize) -> Row {
+        self.ambients[which].clone()
     }
 }
 
@@ -1450,7 +1493,12 @@ fn run_inclusions<A: Ambients>(
             }
             _ => {
                 let callee = rows.row(&table, 3, false);
-                out += &format!("{:?}\n", state.include(&mut table, &callee, which));
+                let included = state.include(&mut table, &callee, which);
+                out += &format!("{included:?}\n");
+                // 失敗した包含が残す束縛は、モデルと違ってよい
+                if included.is_err() {
+                    return out;
+                }
             }
         }
     }
@@ -1591,6 +1639,40 @@ fn an_indexed_inclusion_agrees_with_unifying_the_whole_row() {
 #[ignore = "full differential set"]
 fn an_indexed_inclusion_agrees_with_unifying_the_whole_row_full() {
     compare_inclusions(1..200_000);
+}
+
+/// 型引数が合わない呼び出しに、足りている許しを足りないと言わない。合わなかった型引数は、`IO`を受け取れないrowへの関係を
+/// 残して終わるので、呼び出しの許しを先に流さないと、`IO`がそこで断られる。
+#[test]
+fn a_call_with_wrong_label_arguments_lacks_no_permission() {
+    let program = row_program();
+    let context = Context::new(&program);
+    let mut table = Table::new(&context);
+    let io = Label::plain(table.context.externs.io);
+    let a = Label::plain(effect_named(&program, "A"));
+    let state = |arg| Label {
+        effect: effect_named(&program, "S"),
+        args: vec![arg],
+    };
+    let end = Tail::Var(table.fresh_rigid_row("e"));
+    let open = Tail::Var(table.fresh_row_var());
+    assert_eq!(
+        table.include(&Row::end(end), &Row::end(open), Some(0)),
+        Ok(())
+    );
+    let (unit, int) = (table.unit, table.int);
+    let through = table.function(unit, Row::end(open), int);
+    let closed = row_of(table.context, vec![a], Tail::Closed);
+    let closed = table.function(unit, closed, int);
+    let callee = row_of(table.context, vec![io, state(through)], end);
+    let ambient = row_of(table.context, vec![state(closed)], open);
+    assert_eq!(
+        table.include(&callee, &ambient, Some(1)),
+        Err(UnifyError::EffectArgs {
+            left: state(through),
+            right: state(closed),
+        })
+    );
 }
 
 #[test]
@@ -3806,7 +3888,7 @@ fn a_bind_between_two_exports_refreshes_the_memo() {
         if bind_type {
             assert_eq!(table.unify(x, int), Ok(()));
         } else {
-            assert_eq!(table.close_row(row), Ok(()));
+            table.close_row(row);
         }
         let mut exporter = Exporter::diagnostic_with(&table, &mut types, memo);
         let after = exporter.export(function);
@@ -4013,7 +4095,7 @@ fn closing_marks_no_node_of_a_label_argument() {
     // 世代を1つ進めて、前の処理の印と区別する
     drop(table.start_walk());
     let before = table.marks.borrow().generation;
-    table.close_free_tail(&callee, &FxHashSet::default());
+    table.close_row(tail);
     assert_eq!(table.resolve_row(&callee).tail, Tail::Closed);
     let marks = table.marks.borrow();
     for node in nodes {
@@ -4277,4 +4359,298 @@ fn a_remembered_pair_agrees_with_a_fresh_walk() {
     }
     assert!(clashed > 100, "{clashed} tables remember a clash");
     assert!(settled > 100, "{settled} tables remember a settled pair");
+}
+
+/// 型引数を持つexternのエフェクトを持つ`test_context`と、そのエフェクト。
+fn context_with_set() -> (Context, EffectId) {
+    let mut context = test_context();
+    let set = context.cell();
+    context.permit(set);
+    (context, set)
+}
+
+/// 領域のラベルを持つ2つの関数の型と、領域`h`と`k`。左は`<S h>`、右は`<S k | e>`で、`S`は
+/// 型引数を持つexternのエフェクト、`k`と`e`は決まっていない変数である。
+fn waiting_functions(
+    table: &mut Table,
+    set: EffectId,
+    params: [Ty; 2],
+) -> ([(Ty, Row); 2], [Ty; 2]) {
+    let linearity = table.fresh_lin_var();
+    let (h, _) = table.fresh_region_rigid("h", linearity);
+    let k = table.fresh_var();
+    table.wait_region(k);
+    let tail = Tail::Var(table.fresh_row_var());
+    let labels = |region| {
+        let args = vec![region];
+        vec![Label { effect: set, args }]
+    };
+    let rows = [
+        table.row(labels(h), Tail::Closed),
+        table.row(labels(k), tail),
+    ];
+    let int = table.int;
+    let functions = [0, 1].map(|at| {
+        let row = rows[at].clone();
+        (table.function(params[at], row.clone(), int), row)
+    });
+    (functions, [h, k])
+}
+
+/// 外側の単一化が失敗すると、中で足した許しの関係は捨てる。同じ2つの関数の型だけをもう一度合わせれば、関係もまた足さ
+/// れ、領域を決めた後に等しくなる (docs/spec/types.mdの「許しのラベルを決める」)。
+#[test]
+fn a_row_pair_dropped_by_a_failure_waits_again() {
+    let (context, set) = context_with_set();
+    let mut table = Table::new(&context);
+    let params = [table.int, table.int];
+    let ([(f, a), (g, b)], [h, k]) = waiting_functions(&mut table, set, params);
+    let left = table.tuple(vec![f, table.int]);
+    let right = table.tuple(vec![g, table.string]);
+    assert_eq!(table.unify(left, right), Err(UnifyError::Mismatch));
+    assert!(table.failed);
+    assert_eq!(table.unify(f, g), Ok(()));
+    assert_eq!(table.unify(h, k), Ok(()));
+    solve_rows(&mut table, Vec::new());
+    assert!(table.holds_sets(&a, &b) && table.holds_sets(&b, &a));
+    assert_eq!(table.unify_row(&a, &b), Ok(()));
+}
+
+/// 誤りの跡が違いを吸った型の組は、外側が失敗しても覚えているので、捨てた許しの関係は戻らない。rowは違ったまま残るが、
+/// 失敗も残るので、本体の終わりの確認が、診断のない本体を通さない (`Table::settle_permits`)。
+#[test]
+fn a_row_pair_lost_beside_an_error_leaves_the_failure() {
+    let (context, set) = context_with_set();
+    let mut table = Table::new(&context);
+    let params = [table.error, table.int];
+    let ([(f, a), (g, b)], _) = waiting_functions(&mut table, set, params);
+    let left = table.tuple(vec![f, table.int]);
+    let right = table.tuple(vec![g, table.string]);
+    assert_eq!(table.unify(left, right), Err(UnifyError::Mismatch));
+    assert_eq!(table.unify(f, g), Ok(()));
+    solve_rows(&mut table, Vec::new());
+    assert!(!table.holds_sets(&a, &b));
+    assert!(table.failed);
+}
+
+/// `same`は、領域の型の中のrowを、束縛した末尾の変数が持つ許しまで比べる。落とすと、許しの違う領域を等しいとみなす。
+#[test]
+fn a_row_inside_a_region_holds_the_permissions_of_its_tail() {
+    let (context, set) = context_with_set();
+    let mut table = Table::new(&context);
+    let linearity = table.fresh_lin_var();
+    let (region, _) = table.fresh_region_rigid("h", linearity);
+    let end = table.fresh_row_var();
+    let label = Label {
+        effect: set,
+        args: vec![region],
+    };
+    let held = table.row(vec![label], Tail::Closed);
+    let through = Row::end(Tail::Var(end));
+    solve_rows(&mut table, vec![flow(held.clone(), through.clone())]);
+    table.close_row(end);
+    let (unit, int) = (table.unit, table.int);
+    let [through, held, pure] =
+        [through, held, Row::pure()].map(|row| table.function(unit, row, int));
+    assert!(table.same(through, held));
+    assert!(!table.same(through, pure));
+}
+
+/// 「`from`が`to`に含まれる」という包含。
+#[derive(Clone)]
+struct Flow {
+    from: Row,
+    to: Row,
+}
+
+/// 包含を積みながら解き、領域を決め終え、許しを流す。包含の誤りを、包含の番号とともに返す。
+fn include_all(table: &mut Table, flows: &[Flow]) -> Vec<(u32, UnifyError)> {
+    let mut failed = Vec::new();
+    for (at, Flow { from, to }) in flows.iter().enumerate() {
+        if let Err(error) = table.include(from, to, Some(at as u32)) {
+            failed.push((at as u32, error));
+        }
+    }
+    table.end_rows();
+    let late = table.late_failures().into_iter();
+    failed.extend(late.map(|late| (late.call, late.error)));
+    failed
+}
+
+/// 包含と許しの関係を解き終える。誤りはない。
+fn solve_rows(table: &mut Table, flows: Vec<Flow>) {
+    assert_eq!(include_all(table, &flows), Vec::new());
+    assert!(table.solve_regions(&[]).is_empty());
+    table.close_regions();
+}
+
+fn flow(from: Row, to: Row) -> Flow {
+    Flow { from, to }
+}
+
+/// `Ask (Unit -> from Int)`を、`allowed`のラベルを持つ`Ask (Unit -> <.. | e> Int)`に含め、`e`を2つの包含でつないだ先の
+/// rowを返す。`e`は型引数が対になって初めて決まる。
+fn flow_through_an_argument(
+    table: &mut Table,
+    from: Row,
+    allowed: Vec<Label>,
+    mut flows: Vec<Flow>,
+) -> Row {
+    let [e, middle, last] = [(); 3].map(|()| Tail::Var(table.fresh_row_var()));
+    let allowed = table.row(allowed, e);
+    let [from, allowed] = [from, allowed].map(|row| {
+        let (unit, int) = (table.unit, table.int);
+        let label = Label {
+            effect: table.context.ask(),
+            args: vec![table.function(unit, row, int)],
+        };
+        table.row(vec![label], Tail::Closed)
+    });
+    flows.push(flow(from, allowed));
+    flows.push(flow(Row::end(e), Row::end(middle)));
+    flows.push(flow(Row::end(middle), Row::end(last)));
+    solve_rows(table, flows);
+    table.resolve_row(&Row::end(last))
+}
+
+/// 型引数の単一化がrowに入れるラベルは、外のどのrowが持つラベルより多くても流れる。上限が型引数の中のrowも数える
+/// ためである。流れないと、正しいプログラムを断る。
+#[test]
+fn the_label_limit_counts_the_rows_in_label_arguments() {
+    let (context, _) = context_with_set();
+    let mut table = Table::new(&context);
+    let label = Label {
+        effect: context.ask(),
+        args: vec![table.int],
+    };
+    let many = table.row(vec![label; 40], Tail::Closed);
+    let reached = flow_through_an_argument(&mut table, many, Vec::new(), Vec::new());
+    assert_eq!(reached.effects().len(), 40);
+}
+
+/// 型引数の単一化は、何も束縛せずに、許しの関係だけを足すこともある。その関係にも領域のラベルを流す。流さないと、正しい
+/// プログラムを断る。
+#[test]
+fn a_row_pair_that_an_argument_adds_flows_too() {
+    let (context, set) = context_with_set();
+    let mut table = Table::new(&context);
+    let linearity = table.fresh_lin_var();
+    let [h, g] = ["h", "g"].map(|name| {
+        let (region, _) = table.fresh_region_rigid(name, linearity);
+        let args = vec![region];
+        vec![Label { effect: set, args }]
+    });
+    let end = Tail::Var(table.fresh_row_var());
+    let late = table.row(g, Tail::Closed);
+    let flows = vec![flow(late.clone(), Row::end(end))];
+    let from = table.row(h.clone(), end);
+    let reached = flow_through_an_argument(&mut table, from, h, flows);
+    assert!(table.holds_sets(&late, &reached));
+}
+
+/// `Ask`が輪をたどるたびに増える包含と、その育つrowを持つ2つの関数型を`Ask`の型引数で等しくする包含。関数型の結果は
+/// `results`である。
+fn growing_flows(table: &mut Table, set: EffectId, results: [Ty; 2]) -> Vec<Flow> {
+    let linearity = table.fresh_lin_var();
+    let (h, _) = table.fresh_region_rigid("h", linearity);
+    let (ask, int, unit) = (table.context.ask(), table.int, table.unit);
+    let [grown, inner, other] = [(); 3].map(|()| Tail::Var(table.fresh_row_var()));
+    let asked = |arg| Label {
+        effect: ask,
+        args: vec![arg],
+    };
+    let performing = |table: &mut Table, end, result| {
+        let label = Label {
+            effect: set,
+            args: vec![h],
+        };
+        let row = table.row(vec![label], end);
+        let function = table.function(unit, row, result);
+        table.row(vec![asked(function)], Tail::Closed)
+    };
+    let from = performing(table, grown, results[0]);
+    let to = performing(table, other, results[1]);
+    let more = table.row(vec![asked(int)], inner);
+    vec![
+        flow(more, Row::end(grown)),
+        flow(Row::end(grown), Row::end(inner)),
+        flow(from, to),
+    ]
+}
+
+/// 有限の解のない輪のある本体でも、見直しは終わる。上限が書いたrowで決まるので、育つrowはいつまでも育たない。
+#[test]
+fn a_growing_cycle_ends_beside_an_argument() {
+    let (context, set) = context_with_set();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let flows = growing_flows(&mut table, set, [int, int]);
+    let failed = include_all(&mut table, &flows);
+    assert!(
+        (failed.iter()).all(|(_, error)| matches!(error, UnifyError::Grows(_))),
+        "{failed:?}"
+    );
+    let grown = table.resolve_row(&flows[0].to).effects().len();
+    assert!(grown <= 8, "{grown}");
+}
+
+/// 失敗した単一化は束縛を残すので、やり直すと育つrowがまた育つ。失敗した包含はもう見直さず、その誤りを返す。
+#[test]
+fn the_fixed_point_ends_at_a_failed_argument() {
+    let (context, set) = context_with_set();
+    let mut table = Table::new(&context);
+    let int = table.int;
+    let asks = Label {
+        effect: context.ask(),
+        args: vec![int],
+    };
+    let asks = table.row(vec![asks], Tail::Closed);
+    let results = [
+        table.function(int, Row::pure(), int),
+        table.function(int, asks, int),
+    ];
+    let flows = growing_flows(&mut table, set, results);
+    let failed = include_all(&mut table, &flows);
+    assert!(
+        failed
+            .iter()
+            .any(|(at, error)| *at == 2 && matches!(error, UnifyError::EffectArgs { .. })),
+        "{failed:?}"
+    );
+    assert!(table.failed);
+}
+
+/// 領域の変数がなく始まる本体でも、ラベルの型引数の中で初めて出会った2つのrowに、許しの関係を足す。`closed`なら、
+/// 片方の関数の末尾を、どのラベルも持たないrowに含める。その末尾には相手の集合のラベルが要るので、断る。
+#[test]
+fn a_row_pair_first_met_in_an_argument_is_not_lost() {
+    for closed in [false, true] {
+        let (context, set) = context_with_set();
+        let mut table = Table::new(&context);
+        let linearity = table.fresh_lin_var();
+        let (int, unit, ask) = (table.int, table.unit, context.ask());
+        let functions = ["h", "g"].map(|name| {
+            let (region, _) = table.fresh_region_rigid(name, linearity);
+            let end = Tail::Var(table.fresh_row_var());
+            let args = vec![region];
+            let row = table.row(vec![Label { effect: set, args }], end);
+            (table.function(unit, row.clone(), int), row, end)
+        });
+        let arg = table.fresh_var();
+        let asked = |table: &Table, arg| {
+            let args = vec![arg];
+            table.row(vec![Label { effect: ask, args }], Tail::Closed)
+        };
+        let to = asked(&table, arg);
+        let mut flows: Vec<Flow> = (functions.iter())
+            .map(|(function, ..)| flow(asked(&table, *function), to.clone()))
+            .collect();
+        if closed {
+            flows.push(flow(Row::end(functions[0].2), Row::pure()));
+        }
+        assert_eq!(include_all(&mut table, &flows), Vec::new());
+        let refused = !table.solve_regions(&[]).is_empty();
+        table.close_regions();
+        assert_eq!(refused, closed);
+    }
 }

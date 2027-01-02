@@ -8,4 +8,4 @@ error[E2001]: mismatched types
    |
 11 |   let (a, b) = Par.par noisy (fn () -> 2)
    |                ------- argument 1 of `par`
-   |                        ^^^^^ expected `Unit -> <Panic> _`, found `Unit -> <IO | _> Int`
+   |                        ^^^^^ expected `Unit -> <Panic> _`, found `Unit -> <IO> Int`

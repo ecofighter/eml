@@ -85,8 +85,7 @@ impl BodyCheck<'_, '_> {
             "no bind reached the region variable before its scope"
         );
         // 失敗すれば、releaseビルドでも定数のない地点を受け入れてE2024が走らないので、必ず止める
-        self.table
-            .unify(var, rigid_ty)
+        self.equate(var, rigid_ty)
             .expect("a fresh variable unifies with the region constant");
         let head = self.body.heap_sites[region.site];
         self.typing.scopes.push(Scope {
@@ -100,6 +99,14 @@ impl BodyCheck<'_, '_> {
             inside: self.body.exprs[region.arg].range,
             value: Some(ret),
         });
+    }
+
+    /// 本体で開いた領域か。
+    pub(super) fn is_opened(&self, region: Ty) -> bool {
+        self.typing.scopes.iter().any(|scope| {
+            matches!(scope.kind, ScopeKind::Heap { rigid, .. }
+                if self.table.token_occurs(Token::Rigid(rigid), region))
+        })
     }
 
     /// 型とラベルに領域の定数が現れたら、それぞれの地点の頭を指す注記を診断に足す。`h1`がどの`run_heap`の定数かを

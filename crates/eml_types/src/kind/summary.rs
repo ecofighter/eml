@@ -11,6 +11,7 @@ use super::eval::{SchemeFacts, scheme_facts};
 use super::problem::KindScheme;
 use super::solve::{LinSolution, kept_components};
 use crate::store::Lin;
+use crate::table::ArrowLin;
 use crate::ty::Linearity;
 
 /// 成分から下にたどって届くもの。
@@ -21,6 +22,13 @@ enum Below {
     Lin,
     /// 届いた宣言自身の変数。成分ごとに番号のいちばん小さい変数を持ち、`Unr` に畳まれた変数は除く。小さい順に並ぶ。
     Vars(Rc<[u32]>),
+}
+
+/// Kind変数の書き出す値。`Lin`との違いは、2つ以上の宣言自身の変数のjoinに、まだ番号を振っていないことである。
+#[derive(PartialEq)]
+enum Value {
+    One(Lin),
+    Join(Rc<[u32]>),
 }
 
 /// SCC の1つのメンバーの、表の Kind 変数から書き出す値への写像。`joins` は初めて現れた順に番号を振るので、書き出す順に
@@ -80,24 +88,53 @@ impl<'s> BodyKinds<'s> {
 
     /// 表の Kind 変数 `var` を書き出す値。
     pub fn lin(&mut self, var: KindVar) -> Lin {
+        match self.value(var) {
+            Value::One(lin) => lin,
+            Value::Join(vars) => self.number(vars),
+        }
+    }
+
+    /// 2つの矢印の線形性が、解いた制約の上で等しいか。`joins`の番号は変えない。
+    pub fn same_arrows(&mut self, a: ArrowLin, b: ArrowLin) -> bool {
+        if let (ArrowLin::Var(a), ArrowLin::Var(b)) = (a, b) {
+            let component = |var: KindVar| {
+                let merged = var.index() + self.offset;
+                self.solution.graph.component[merged]
+            };
+            if component(a) == component(b) {
+                return true;
+            }
+        }
+        let mut value = |lin| match lin {
+            ArrowLin::Known(lin) => Value::One(constant(lin)),
+            ArrowLin::Var(var) => self.value(var),
+        };
+        value(a) == value(b)
+    }
+
+    fn value(&mut self, var: KindVar) -> Value {
         let merged = var.index() + self.offset;
         // 止まる所がなければ集合はいつも空なので、たどらずに最小解を使う。値は下の規則と同じになる
         if self.lin_vars == 0 {
-            return constant(self.solution.values[merged]);
+            return Value::One(constant(self.solution.values[merged]));
         }
         let component = self.solution.graph.component[merged];
         if let Some(shapes) = self.kept.get(&component) {
-            return self.fold(shapes[0]);
+            return Value::One(self.fold(shapes[0]));
         }
         // 最小解が `Lin` なのは、下に定数の `Lin` があるときである。止まる成分を通って届くときも、その宣言自身の変数は
         // スキームで `Lin` に畳まれるので、規則の値は同じ `Lin` になる。最小解が `Unr` なら下に定数の `Lin` はなく、
         // たどって求めるのは届く宣言自身の変数の集合だけでよい
         if self.solution.values[merged] == Linearity::Lin {
-            return Lin::Lin;
+            return Value::One(Lin::Lin);
         }
         match self.reach(component) {
-            Below::Lin => Lin::Lin,
-            Below::Vars(vars) => self.number(vars),
+            Below::Lin => Value::One(Lin::Lin),
+            Below::Vars(vars) => match *vars {
+                [] => Value::One(Lin::Unr),
+                [var] => Value::One(Lin::Var(var)),
+                _ => Value::Join(vars),
+            },
         }
     }
 
@@ -118,19 +155,13 @@ impl<'s> BodyKinds<'s> {
     }
 
     fn number(&mut self, vars: Rc<[u32]>) -> Lin {
-        match *vars {
-            [] => Lin::Unr,
-            [var] => Lin::Var(var),
-            _ => {
-                let next = (self.lin_vars + self.joins.len()) as u32;
-                let joins = &mut self.joins;
-                let number = *self.numbers.entry(vars).or_insert_with_key(|vars| {
-                    joins.push(vars.to_vec());
-                    next
-                });
-                Lin::Var(number)
-            }
-        }
+        let next = (self.lin_vars + self.joins.len()) as u32;
+        let joins = &mut self.joins;
+        let number = *self.numbers.entry(vars).or_insert_with_key(|vars| {
+            joins.push(vars.to_vec());
+            next
+        });
+        Lin::Var(number)
     }
 
     /// `start` の成分から下に届くもの。成分の DAG を明示的なスタックで後順にたどり、各成分を1回だけ計算する。長い鎖でも
@@ -207,5 +238,57 @@ fn constant(value: Linearity) -> Lin {
     match value {
         Linearity::Unr => Lin::Unr,
         Linearity::Lin => Lin::Lin,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eml_hir::{FunctionId, ModuleId, ValueItem};
+    use la_arena::{Idx, RawIdx};
+    use rustc_hash::FxHashMap;
+
+    use super::*;
+    use crate::kind::problem::KindProblem;
+    use crate::kind::solve::solve_scc;
+    use crate::kind::{Bound, Provenance};
+
+    /// 矢印の線形性は、両向きの制約で結んだか、どちらも同じ定数に決まったときだけ等しい。宣言自身の変数は、値が同じ
+    /// `Unr`でも、別の変数なら等しくない。
+    #[test]
+    fn arrows_are_the_same_only_where_the_constraints_make_them_equal() {
+        let mut problem = KindProblem::default();
+        let [a, b, joined, linear, free] = [(); 5].map(|()| problem.lin.fresh());
+        let (var, lin) = (Bound::Var, Bound::Const(Linearity::Lin));
+        for (lower, upper) in [
+            (var(a), var(joined)),
+            (var(joined), var(a)),
+            (lin, var(linear)),
+        ] {
+            let origin = Provenance::Declaration;
+            problem.lin.require(lower, upper, origin);
+        }
+        problem.own.lin = vec![a, b];
+        let id = FunctionId::new(
+            ModuleId::from_raw(RawIdx::from(0)),
+            Idx::from_raw(RawIdx::from(0)),
+        );
+        let id = ValueItem::Function(id);
+        let solution = solve_scc(&[(id, &problem)], &FxHashMap::default());
+        let mut kinds = BodyKinds::new(&solution.lin, 0, &solution.schemes[0], 2);
+        let known = ArrowLin::Known;
+        let var = ArrowLin::Var;
+        for (x, y, same) in [
+            (var(a), var(joined), true),
+            (var(a), var(b), false),
+            (var(joined), var(b), false),
+            (var(a), var(free), false),
+            (var(free), known(Linearity::Unr), true),
+            (var(linear), known(Linearity::Lin), true),
+            (var(linear), var(free), false),
+        ] {
+            assert_eq!(kinds.same_arrows(x, y), same);
+            assert_eq!(kinds.same_arrows(y, x), same);
+        }
+        assert!(kinds.into_joins().is_empty());
     }
 }

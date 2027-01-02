@@ -48,6 +48,9 @@ impl Pass {
 
 /// `last` の直後の Core IR で止める。止めたパスまでの検査は、debug ビルドでかける。
 pub fn core_until(input: Input, last: Pass) -> Program {
+    if cfg!(debug_assertions) {
+        input.typed.types.check_regions(input.hir);
+    }
     let mut program = translate::translate(input.hir, input.typed, input.entry, input.files);
     check(&program, Pass::Translate);
     if last == Pass::Translate {

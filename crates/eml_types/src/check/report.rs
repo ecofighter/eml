@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use eml_diagnostics::{
     Diagnostic, FileId, LISTED_NAMES, Label, SourceFiles, TextEdit, TextRange, TextSize, count,
     list_names,
@@ -14,7 +16,7 @@ use crate::kind::{
     OperationSide, Span, UntakenPath, UnusedPath, VarMisuse,
 };
 use crate::store::TypeStore;
-use crate::table::{Exporter, Label as RowLabel, Row, Ty, TyShape, UnifyError};
+use crate::table::{Exporter, Label as RowLabel, Row, Ty, TyShape, UnifyError, VarNames};
 use eml_extern::ExternType;
 
 use super::body::{AmbientId, BodyCheck};
@@ -111,6 +113,8 @@ pub(super) enum AmbientSource {
 /// 報告を待つ、今のrowに足りないエフェクト。
 pub(super) struct MissingEffects {
     effects: EffectSet,
+    /// `effects`のうち、集合のラベル。
+    sets: Vec<RowLabel>,
     ambient: AmbientId,
     source: AmbientSource,
     range: TextRange,
@@ -119,27 +123,28 @@ pub(super) struct MissingEffects {
 
 /// 今のrowに足りないもの。診断は並べる分の名前だけを綴るので、エフェクトはIDで持つ。
 enum Missing {
-    Effects(EffectSet),
+    /// 2つ目は、`effects`のうち集合のラベルを、型引数も綴ったもの。
+    Effects(EffectSet, Vec<(EffectId, String)>),
     RowVar(String),
 }
 
 impl Missing {
     fn effects(&self) -> EffectSet {
         match self {
-            Missing::Effects(effects) => effects.clone(),
+            Missing::Effects(effects, _) => effects.clone(),
             Missing::RowVar(_) => EffectSet::default(),
         }
     }
 
     fn is_empty(&self) -> bool {
-        matches!(self, Missing::Effects(effects) if effects.is_empty())
+        matches!(self, Missing::Effects(effects, _) if effects.is_empty())
     }
 
     fn without(self, table: &crate::table::Table<'_>, effect: EffectId) -> Missing {
         match self {
-            Missing::Effects(effects) => {
+            Missing::Effects(effects, sets) => {
                 let removed = table.context.collect([effect]);
-                Missing::Effects(table.context.without(&effects, &removed))
+                Missing::Effects(table.context.without(&effects, &removed), sets)
             }
             Missing::RowVar(_) => self,
         }
@@ -147,10 +152,10 @@ impl Missing {
 
     fn quoted(&self, names: NamesView<'_>) -> String {
         match self {
-            Missing::Effects(effects) => list_names(
+            Missing::Effects(effects, sets) => list_names(
                 effects
                     .iter()
-                    .map(|effect| format!("`{}`", names.effect(effect))),
+                    .map(|effect| format!("`{}`", spell(effect, sets, names, "`, `"))),
                 ", ",
             ),
             Missing::RowVar(var) => format!("`{var}`"),
@@ -160,12 +165,34 @@ impl Missing {
     /// rowに書く形。
     fn labels(&self, names: NamesView<'_>) -> String {
         match self {
-            Missing::Effects(effects) => {
-                let labels: Vec<_> = effects.iter().map(|effect| names.effect(effect)).collect();
+            Missing::Effects(effects, sets) => {
+                let labels: Vec<_> = effects
+                    .iter()
+                    .map(|effect| spell(effect, sets, names, ", "))
+                    .collect();
                 labels.join(", ")
             }
             Missing::RowVar(var) => var.clone(),
         }
+    }
+}
+
+/// 足りないエフェクトの綴り。集合のラベルは、足りないものをすべて`separator`でつなぐ。
+fn spell<'n>(
+    effect: EffectId,
+    sets: &'n [(EffectId, String)],
+    names: NamesView<'n>,
+    separator: &str,
+) -> Cow<'n, str> {
+    let labels: Vec<&str> = sets
+        .iter()
+        .filter(|(own, _)| *own == effect)
+        .map(|(_, label)| label.as_str())
+        .collect();
+    if labels.is_empty() {
+        names.effect(effect)
+    } else {
+        labels.join(separator).into()
     }
 }
 
@@ -179,7 +206,14 @@ impl BodyCheck<'_, '_> {
         self.types.display(id, &names).to_string()
     }
 
-    fn show_label(&mut self, label: &RowLabel) -> String {
+    /// `vars`が名前を付けた変数を、その名前で書く型。
+    pub(super) fn show_named(&mut self, ty: Ty, vars: &VarNames) -> String {
+        let names = self.program.names.view(Some(self.function_id.module));
+        let id = Exporter::named(self.table, self.types, vars).export(ty);
+        self.types.display(id, &names).to_string()
+    }
+
+    pub(super) fn show_label(&mut self, label: &RowLabel) -> String {
         let names = self.program.names.view(Some(self.function_id.module));
         let label = Exporter::for_text(self.table, self.types, &names).label(label);
         label.display(self.types, &names).to_string()
@@ -260,85 +294,97 @@ impl BodyCheck<'_, '_> {
         )
     }
 
-    /// 呼び出し先の row が今の row に含まれることを確かめる (docs/spec/types.md の「推論」)。含まれなければ
-    /// `false` を返す。`report` が偽なら診断を出さない。
+    /// 呼び出し先のrowを今のrowに含める (docs/spec/types.mdの「推論」)。含められなければ、呼び出し`call`に1度だけ報告す
+    /// る。`again`は、本体の後でもう一度見る呼び出しの番号である。
     pub(super) fn include_call_row(
         &mut self,
-        row: Row,
-        key: (ExprId, usize),
-        range: TextRange,
+        row: &Row,
+        call: ExprId,
+        again: Option<u32>,
         name: &str,
-        report: bool,
-    ) -> bool {
+    ) {
+        let range = self.body.exprs[call].range;
         // ラベルの型引数の単一化は矢印の線形性の制約を作る。由来がないと、違反しても `solve_scc` が捨ててしまう
         // (docs/implementation/architecture.md)
-        let included =
-            self.with_kind_origin(range, KindReason::Unified, |this| this.include_callee(&row));
-        let missing = match included {
-            Ok(mask) => {
-                if let Some(mask) = mask {
-                    self.typing.masks.insert(key, mask);
-                }
-                return true;
+        let included = self.with_kind_origin(range, KindReason::Unified, |this| {
+            let ambient = &this.ambients[this.ambient.0 as usize];
+            this.table.include(row, ambient, again)
+        });
+        if let Err(error) = included
+            && self.failed_calls.insert(call)
+        {
+            self.report_call_row(error, row, range, name);
+        }
+    }
+
+    /// 呼び出し先のrow `row`が今のrowに含まれないことを、誤り`error`から報告する。
+    pub(super) fn report_call_row(
+        &mut self,
+        error: UnifyError,
+        row: &Row,
+        range: TextRange,
+        name: &str,
+    ) {
+        let diagnostic = match error {
+            UnifyError::MissingEffects(effects) => {
+                // 領域の決まっていないラベルは、足りないかがまだ分からない。領域が決まってから確かめる
+                let sets = self.table.absent_set_labels(row, self.ambient_row());
+                self.missing_effects.push(MissingEffects {
+                    effects,
+                    sets,
+                    ambient: self.ambient,
+                    source: self.ambient_source.clone(),
+                    range,
+                    name: name.to_string(),
+                });
+                return;
             }
-            Err(UnifyError::MissingEffects(effects)) => {
-                if report {
-                    self.missing_effects.push(MissingEffects {
-                        effects,
-                        ambient: self.ambient,
-                        source: self.ambient_source.clone(),
-                        range,
-                        name: name.to_string(),
-                    });
-                }
-                return false;
+            UnifyError::MissingRowVar(var) => {
+                self.missing_from_row(Missing::RowVar(var), range, name)
             }
-            Err(UnifyError::MissingRowVar(var)) => Missing::RowVar(var),
-            Err(UnifyError::EffectArgs { left, right }) => {
-                // 呼び出し先のrowが左辺である(`Table::include_callee`)
-                if report {
-                    self.mismatched_effects.push(left.effect);
-                    let found = self.show_label(&left);
-                    let allowed = self.show_label(&right);
-                    let diagnostic = Diagnostic::error(
-                        codes::TYPE_MISMATCH,
-                        format!("{name} performs `{found}`, but the row allows `{allowed}`"),
-                        Label::new(self.file(), range, format!("this call performs `{found}`")),
-                    )
-                    .with_note("the type arguments of an effect must match those in the row");
-                    let diagnostic = self.region_labels(diagnostic, &[], &[&left, &right]);
-                    self.diagnostics.push(diagnostic);
-                }
-                return false;
+            UnifyError::EffectArgs { left, right } => {
+                // 呼び出し先のrowが左辺である(`Table::include`)
+                self.mismatched_effects.push(left.effect);
+                let found = self.show_label(&left);
+                let allowed = self.show_label(&right);
+                let diagnostic = Diagnostic::error(
+                    codes::TYPE_MISMATCH,
+                    format!("{name} performs `{found}`, but the row allows `{allowed}`"),
+                    Label::new(self.file(), range, format!("this call performs `{found}`")),
+                )
+                .with_note("the type arguments of an effect must match those in the row");
+                self.region_labels(diagnostic, &[], &[&left, &right])
             }
             // ラベルの型引数を通して、row 変数や型変数が自分自身の中に現れる
-            Err(UnifyError::Occurs) => {
-                if report {
-                    self.diagnostics.push(Diagnostic::error(
-                        codes::INFINITE_TYPE,
-                        "this expression would have an infinite type",
-                        Label::new(self.file(), range, "infinite type"),
-                    ));
-                }
-                return false;
+            UnifyError::Occurs => Diagnostic::error(
+                codes::INFINITE_TYPE,
+                "this expression would have an infinite type",
+                Label::new(self.file(), range, "infinite type"),
+            ),
+            UnifyError::Grows(effects) => {
+                let names = self.names();
+                let added = list_names(
+                    (effects.iter()).map(|effect| format!("`{}`", names.effect(effect))),
+                    ", ",
+                );
+                Diagnostic::error(
+                    codes::INFINITE_TYPE,
+                    format!("the row grows without end: every call adds {added}"),
+                    Label::new(self.file(), range, format!("this call adds {added}")),
+                )
             }
-            // `include_callee`はrigidなrow変数を束縛しない。型引数の単一化の失敗は`EffectArgs`か`Occurs`になるので、
+            // `include`はrigidなrow変数を束縛しない。型引数の単一化の失敗は`EffectArgs`か`Occurs`になるので、
             // `Mismatch`は起きない
-            Err(UnifyError::Mismatch) => unreachable!(
-                "including a row reports only missing effects, a missing row variable, effect arguments or an infinite type"
+            UnifyError::Mismatch => unreachable!(
+                "including a row reports only missing effects, a missing row variable, effect arguments, an infinite type or a row that grows"
             ),
         };
-        if !report {
-            return false;
-        }
-        let diagnostic = self.missing_from_row(missing, range, name);
         self.diagnostics.push(diagnostic);
-        false
     }
 
     /// 足りないエフェクトを報告する。型引数の不一致を報告したエフェクトは、本体のどこで足りなくても除く
     /// (docs/spec/diagnostics.mdの「連鎖する診断の抑止」)。同じエフェクトのラベルが足りないことは、名前を1回書けば
-    /// 伝わる。有限の解のない呼び出しの輪では、固定点が上限まで足したラベルが並ぶので、名前を重ねると読みにくい
+    /// 伝わる。有限の解のない呼び出しの輪では、上限まで足したラベルが並ぶので、名前を重ねると読みにくい
     /// (docs/spec/types.mdの「呼び出しの包含を解く」)。
     pub(super) fn report_missing_effects(&mut self) {
         let mismatched = self
@@ -350,8 +396,13 @@ impl BodyCheck<'_, '_> {
             if missing.effects.is_empty() {
                 continue;
             }
+            let spelled = missing
+                .sets
+                .iter()
+                .map(|label| (label.effect, self.show_label(label)))
+                .collect();
             let diagnostic = self.with_ambient(missing.ambient, missing.source, |this| {
-                let effects = Missing::Effects(missing.effects);
+                let effects = Missing::Effects(missing.effects, spelled);
                 this.missing_from_row(effects, missing.range, &missing.name)
             });
             self.diagnostics.push(diagnostic);
@@ -1436,7 +1487,7 @@ fn allowing_arrow(
             RowRef::Open { .. } => true,
             // 書いた並びを走査しない。診断はラベルごとに出るので、並びの長さに比例する仕事を繰り返すことになる
             RowRef::Closed { labels, .. } => match missing {
-                Missing::Effects(missing) => context
+                Missing::Effects(missing, _) => context
                     .without(missing, &context.written(&labels.effects).effects)
                     .is_empty(),
                 Missing::RowVar(_) => false,

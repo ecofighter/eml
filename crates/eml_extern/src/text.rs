@@ -178,8 +178,15 @@ pub fn rows() -> String {
         );
     }
     for &item in ExternEffect::ALL {
-        let EffectRow { name, multiplicity } = item.row();
-        let _ = writeln!(out, "extern effect {name} multiplicity={multiplicity:?}");
+        let EffectRow {
+            name,
+            params,
+            multiplicity,
+        } = item.row();
+        let _ = writeln!(
+            out,
+            "extern effect {name} params={params} multiplicity={multiplicity:?}"
+        );
     }
     for &item in RuntimeEntry::ALL {
         let _ = writeln!(

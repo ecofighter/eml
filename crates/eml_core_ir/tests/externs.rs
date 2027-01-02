@@ -258,6 +258,7 @@ fn head_type(checked: &Checked, head: TypeDefId) -> TypeId {
             TypeKind::Rigid(_)
             | TypeKind::OpVar(_, _)
             | TypeKind::Flexible(_)
+            | TypeKind::EmptyRegion
             | TypeKind::Error => {}
         }
     }
@@ -1100,6 +1101,7 @@ fn mentions(types: &TypeStore, ty: TypeId, head: TypeDefId) -> bool {
             TypeKind::Rigid(_)
             | TypeKind::OpVar(_, _)
             | TypeKind::Flexible(_)
+            | TypeKind::EmptyRegion
             | TypeKind::Error => {}
         }
     }

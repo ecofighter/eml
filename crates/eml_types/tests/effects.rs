@@ -817,8 +817,8 @@ fn a_clause_cannot_resume_with_a_closure_over_a_tuple_holding_a_file() {
       $r@7:3 : Unit
       g@8:8 : Unit -> <IO> Unit
       k@9:17 : once (once Unit -> <IO> Unit, Int) -> <IO> Unit
-      f@10:13 : Unit -> <IO | _> Unit
-      t@11:13 : (FileIn, Unit -> <IO | _> Unit)
+      f@10:13 : Unit -> <IO> Unit
+      t@11:13 : (FileIn, Unit -> <IO> Unit)
       h@13:14 : FileIn
     ---
     E3001 9:5 a linear value is used where the type of `mk` requires a value that may be used any number of times
@@ -949,7 +949,7 @@ fn a_stateful_fn_clause_body_mismatch_names_the_pair() {
     ");
 }
 
-/// 組の中の関数が起こすエフェクトは、固定点で、その関数を呼ぶ組のどの関数の row にも入る (docs/spec/types.md の
+/// 組の中の関数が起こすエフェクトは、その関数を呼ぶ組のどの関数の row にも入る (docs/spec/types.md の
 /// 「呼び出しの包含を解く」)。
 #[test]
 fn a_group_effect_reaches_every_member() {
@@ -985,7 +985,7 @@ fn a_handler_inside_a_group_keeps_its_effect_inside() {
     ");
 }
 
-/// `h` の `Ask` は、`g` に届いてから `f` に届く。固定点は呼び出しを2回以上たどる。
+/// `h` の `Ask` は、`g` に届いてから `f` に届く。`g`のrowが伸びた後に、`f`の中の呼び出しをもう一度見る。
 #[test]
 fn a_three_member_fixpoint() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nrun : Int -> <Ask, Panic> Int\nrun n =\n  let f x = if x == 0 then 0 else g (x - 1)\n  and g x = h x\n  and h x = ask () + f x\n  f n";
@@ -1030,8 +1030,8 @@ fn a_nested_group_calls_the_enclosing_recursive_function() {
     ");
 }
 
-/// `run_ask g` で `g` の row が `<Ask | ρ>` (`ρ` は `f` の row) になる。`f` の中の `g ()` の位置で足りない `Ask` を `f` の
-/// row に足すと、`g` の row も伸びる。有限の row の解はないので、固定点は足すのをやめ、包含が E2002 を報告する。
+/// `run_ask g`で`g`のrowは`<Ask | ρ>`になり、`ρ`は`f`のrowに含まれる。`f`は`g`を直にも呼ぶので、`f`のrowに`Ask`が入
+/// り、`f`を呼ぶ`run`で足りなくなる。
 #[test]
 fn a_group_member_sharing_its_tail_with_the_caller_stops_the_fixpoint() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nrun_ask : (Unit -> <Ask | e> Int) -> <e> Int\nrun_ask action = handle action () with\n  | fn ask () -> 1\n\nrun : Unit -> <Panic> Int\nrun () =\n  let f n = run_ask g + g ()\n  and g () = ask () + f 0\n  f 1";
@@ -1043,14 +1043,14 @@ fn a_group_member_sharing_its_tail_with_the_caller_stops_the_fixpoint() {
     ");
 }
 
-/// `wrap` の外に出る `Ask` が、`g` を通って `f` に戻るたびに1つずつ増える。足すラベルの数は始めたときの数で抑えるので、
-/// 固定点は止まり、包含が E2002 を報告する。
+/// `wrap` の外に出る `Ask` が、`g` を通って `f` に戻るたびに1つずつ増える。足した後のラベルの数が、書いた
+/// ラベルの数を超えた所で、限りなく育つrowとしてE2005を報告する (docs/spec/types.mdの「呼び出しの包含を解く」)。
 #[test]
 fn a_growing_cycle_of_calls_stops_the_fixpoint() {
     let text = "effect Ask where\n  ask : Unit -> Int\n\nwrap : (Unit -> <e> Int) -> <Ask, Panic | e> Int\nwrap action = ask () + action ()\n\nrun : Int -> <Ask, Panic> Int\nrun m =\n  let f n = wrap (fn () -> g n)\n  and g n = f n\n  f m";
     insta::assert_snapshot!(check_full(text), @"
-    E2002 9:13 `wrap` performs `Ask`, which this lambda does not allow
-      9:13 this call performs `Ask`
+    E2005 9:13 the row grows without end: every call adds `Ask`
+      9:13 this call adds `Ask`
     E2002 11:3 `f` performs `Ask`, which the signature of `run` does not allow
       11:3 this call performs `Ask`
       7:7 the row of this signature does not include it

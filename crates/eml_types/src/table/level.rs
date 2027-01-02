@@ -2,7 +2,7 @@
 //! 型変数とrow変数は、どれもその範囲の中の深さを持つ。推論の変数を束縛するとき、束縛する型かrowをoccursの検査と
 //! 一緒にたどる。変数より深い束縛のない変数は変数の深さまで下げ、変数より深い定数は脱出として記録する。束縛は
 //! `bind_var`と`bind_row`の2つだけなので、範囲の外から見える型はどれも、この走査を通って範囲の中の定数を受け取る。
-//! rowとラベルも同じ走査で束縛する。`add_labels`、`match_tails`、`extend_to_rigid`は`bind_row`を通る。
+//! rowとラベルも同じ走査で束縛する。`extend`、`match_tails`、`close_row`は`bind_row`を通る。
 //!
 //! 走査は、複合の型の節点ごとに覚え書きのcap(`Table::caps`)を持ち、下の深さの上限を覚える。重みは次のとおりである。
 //! 深さlの未束縛の変数は`2l + 1`、深さlの範囲を持つ定数(rigidな型変数、rigidなrow変数、`var`の地点のエフェクト)は
@@ -295,6 +295,11 @@ impl<'t> LevelWalk<'t, '_, '_> {
                 Tail::Var(tail) => {
                     let info = &table.row_vars[tail.0 as usize];
                     if let Some(bound) = &info.binding {
+                        // 束縛した変数も許しを持ち、後で受け取るので、束縛のない変数と同じく下げて重みを数える
+                        // (`permit.rs`)
+                        let seen = info.seen.get().min(self.level);
+                        info.seen.set(seen);
+                        frame.max = frame.max.max(var_weight(seen.min(info.level.get())));
                         *cursor = RowCursor::new(bound);
                         continue;
                     }

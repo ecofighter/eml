@@ -44,6 +44,7 @@ mod input;
 mod query;
 mod report;
 mod scope;
+mod undecided;
 mod var;
 
 use body::BodyCheck;
@@ -151,6 +152,13 @@ pub(crate) struct PendingBody<'c> {
 }
 
 impl PendingBody<'_> {
+    /// 後に回したrowの関係で等しくなければならない矢印の線形性が、Kindの制約を解いた後で等しいか。等しくする制約は型の
+    /// 単一化が足すので、関係を1つ失えば制約も失い、線形な関数を何度も使うプログラムを受け入れうる
+    /// (docs/spec/types.mdの「呼び出しの包含を解く」)。
+    fn arrows_agree(&self, kinds: &mut BodyKinds<'_>) -> bool {
+        (self.table.arrows.iter()).all(|&(a, b)| kinds.same_arrows(a, b))
+    }
+
     /// Kind の制約を取り出す。表の形は書き出しで使うので残す。
     pub fn take_problem(&mut self) -> KindProblem {
         self.table.take_problem(
@@ -198,6 +206,7 @@ pub(crate) fn check_module(
     let mut violated = Vec::new();
     let mut inputs = ItemMap::default();
     let mut query = None;
+    let mut verified = true;
     for component in &scc::components(program) {
         let mut pending: Vec<(FunctionId, PendingBody<'_>)> = Vec::new();
         let mut input_rows = FxHashMap::default();
@@ -258,7 +267,8 @@ pub(crate) fn check_module(
                 .functions
                 .get(id)
                 .map_or(0, |shape| shape.lin_vars);
-            let kinds = BodyKinds::new(&lin, member, scheme, lin_vars);
+            let mut kinds = BodyKinds::new(&lin, member, scheme, lin_vars);
+            verified &= !body.table.unverified && body.arrows_agree(&mut kinds);
             if let Some(shown) = body.query.take() {
                 query = Some(shown);
             }
@@ -317,6 +327,7 @@ pub(crate) fn check_module(
     diagnostics.extend(found);
     // 網羅性は型推論と使用回数のパスの後に、書き出した型の上で調べる (docs/spec/exhaustiveness.md の「検査パス」)
     diagnostics.extend(exhaustive::check(program, &typed));
+    typed.verified = verified;
     (typed, diagnostics)
 }
 
@@ -628,6 +639,9 @@ pub(crate) fn check_body<'c>(
     checker.settle();
     checker.solve_constraints(Defaulting::None);
     checker.settle();
+    if !checker.check_uses() {
+        checker.table.unverified = true;
+    }
     let (typing, instances) = (checker.typing, checker.instances);
     // 頭が線形な instance (E2010) のメソッドは、頭の値を `Unr` とみなして書いた本体なので、線形性の診断を重ねない
     // (docs/spec/types.md の「`Unr` のクラス」)
@@ -715,9 +729,16 @@ fn finish_body<'c>(
         &typing,
         &mut diagnostics,
     );
-    if cfg!(debug_assertions) && !body.has_errors && !eml_diagnostics::has_errors(&diagnostics) {
-        scope::check_contained(body, &table, &typing);
-    }
+    let has_errors = eml_diagnostics::has_errors(&diagnostics);
+    // 失敗を捨てると、合わない型を持つ本体や、失敗した呼び出しの許しの関係を捨てた本体を受理する
+    // (`Table::settle_permits`)
+    assert!(
+        has_errors || !table.failed,
+        "a failed unification is never silent"
+    );
+    // 誤りのある本体は確かめられない。誤りの診断があることは`Session`が確かめる
+    table.unverified |=
+        body.has_errors || has_errors || scope::escaping(body, &table, &typing).is_some();
     let reliable = usage::reliable(body, diagnostics.is_empty()) && !linear_head;
     let implicit_drops = usage::constrain(
         program,
@@ -1315,6 +1336,7 @@ fn typed_program(
         inputs,
         query,
         c_shapes: FxHashMap::default(),
+        verified: true,
     }
 }
 

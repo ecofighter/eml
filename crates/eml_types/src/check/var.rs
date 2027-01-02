@@ -233,11 +233,11 @@ impl BodyCheck<'_, '_> {
     }
 
     fn include_use(&mut self, id: ExprId, row: Row, name: &str) {
-        let range = self.body.exprs[id].range;
-        let report = !self.failed_calls.contains(&id);
-        if !self.include_call_row(row, (id, 0), range, name, report) {
-            self.failed_calls.insert(id);
-        }
+        self.uses.push(crate::table::Use::Call(
+            row.clone(),
+            self.ambient_row().clone(),
+        ));
+        self.include_call_row(&row, id, None, name);
     }
 }
 

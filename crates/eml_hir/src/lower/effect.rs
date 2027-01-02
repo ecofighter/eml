@@ -40,6 +40,7 @@ impl ItemLowering<'_> {
                 effects.alloc(EffectDef {
                     name: item.name.clone(),
                     generics,
+                    region_params: Vec::new(),
                     operations: Vec::new(),
                     abstract_ops: item.public
                         && item.abstract_ops

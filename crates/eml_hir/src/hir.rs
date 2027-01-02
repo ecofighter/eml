@@ -28,6 +28,8 @@ pub struct TypeDef {
     /// 型引数の種類を宣言の順に並べたもの。種類ごとに分けた `generics` を、書いた順に戻すのに使う
     /// (docs/spec/types.md の「row の型引数」)。
     pub params: Vec<ParamSort>,
+    /// 型の型引数ごとに、領域か (docs/spec/types.mdの「許しのラベルを決める」)。空なら、領域の型引数はない。
+    pub region_params: Vec<bool>,
     /// フィールドの型の注釈。`Constructor::fields` が指す。
     pub types: Arena<TypeRef>,
     pub kind: TypeDefKind,
@@ -146,6 +148,8 @@ pub struct EffectDef {
     pub name: String,
     /// 宣言の型引数。エフェクトの引数は型だけで、row 変数は持たない (docs/spec/declarations.md の「`effect`」)。
     pub generics: Generics,
+    /// 型引数ごとに、領域か (docs/spec/types.mdの「許しのラベルを決める」)。空なら、領域の型引数はない。
+    pub region_params: Vec<bool>,
     /// 宣言した順の操作。番号の昇順でもある。externのエフェクトは、Preludeの`IO`の`io_failed`のように操作を持てる。
     pub operations: Vec<OperationId>,
     pub kind: EffectKind,

@@ -728,13 +728,54 @@ fn a_user_extern_adds_no_type_error() {
 
 #[test]
 fn an_extern_effect_with_a_parameter_is_only_reported() {
-    // externのラベルは型引数を持たないものとして1つにまとめる。型引数を書いた宣言があっても、検査は止まらない
+    // ユーザーのモジュールのexternは、型引数があればふつうのエフェクトとして扱うので、違う型引数の2つを並べてよい
     let text = "extern effect Foo a where\n  foo : a -> Unit\n\nf : Unit -> <Foo Int, Foo Bool> Unit\nf () = ()\n\ng : Unit -> <Foo Int, Foo Bool> Unit\ng () = f ()";
     let codes: Vec<String> = check_short(text)
         .iter()
         .map(|line| line.split(' ').next().unwrap().to_string())
         .collect();
-    assert_eq!(codes, ["E1033", "E0011"]);
+    assert_eq!(codes, ["E1033"]);
+}
+
+/// ラベルは領域の集合にならず、ふつうのエフェクトの対になるので、領域の診断は出ない。
+#[test]
+fn a_user_extern_effect_with_a_parameter_is_matched_like_an_ordinary_one() {
+    let only_a_label_names_it = "extern effect S a
+
+one : (Unit -> <S x> Int) -> Int
+one f = 1
+
+g : (Unit -> <S Int> Int) -> Int
+g f = one f";
+    assert_eq!(codes(only_a_label_names_it), ["E1033"]);
+    let no_value_decides_it = "extern effect S a
+
+one : Option x -> (Unit -> <S x> Int) -> Int
+one o f = 1
+
+g : (Unit -> <S Int> Int) -> Int
+g f = one None f";
+    assert_eq!(codes(no_value_decides_it), ["E1033"]);
+    let types_in_labels = "extern effect S a
+
+one : (Unit -> <S (Option x)> Int) -> x -> Int
+one f x = 1
+
+g : (Unit -> <S (Option Int)> Int) -> Int
+g f = one f 1
+
+h : (Unit -> <S (Option Int)> Int) -> Int
+h f = one f \"a\"
+
+k : (Unit -> <S Int> Int) -> (Unit -> <S String> Int) -> List (Unit -> <S String> Int)
+k f g = [f, g]";
+    insta::assert_debug_snapshot!(check_short(types_in_labels), @r#"
+    [
+        "E1033 1:1 `extern` is only allowed in the standard library",
+        "E2001 10:13 mismatched types",
+        "E2001 13:10 mismatched types",
+    ]
+    "#);
 }
 
 fn codes(text: &str) -> Vec<String> {
@@ -918,8 +959,8 @@ fn a_one_way_and_group_types_like_sequential_lets() {
     assert_eq!(types_by_name(group), types_by_name(sequential));
 }
 
-/// `wrap` の外に出る `Ask` で、`g` の row は `f` の row よりラベルが1つ多い。`h` の row が `g` の row に届くまで固定点を
-/// 回しても止まり、順に書いた `let` と同じ型になる。
+/// `wrap` の外に出る `Ask` で、`g` の row は `f` の row よりラベルが1つ多い。`h` の row が `g` の row に届くまで
+/// 見直しても止まり、順に書いた `let` と同じ型になる。
 #[test]
 fn a_group_through_a_higher_order_function_types_like_sequential_lets() {
     let prelude = "effect Ask where\n  ask : Unit -> Int\n\nwrap : (Unit -> <e> Int) -> <Ask, Panic | e> Int\nwrap action = ask () + action ()\n\nrun : Int -> <Ask, Panic> Int\nrun m =\n";
@@ -959,14 +1000,17 @@ fn a_lambda_called_before_it_is_passed_as_a_pure_function() {
 }
 
 #[test]
-fn projecting_the_result_of_a_higher_order_local_function_needs_an_annotation() {
-    // 制限の固定。`run` の row に `State` が入るのは本体の検査の後なので、射影の時点では `get` の結果の型が決まらない
+fn projecting_the_result_of_a_higher_order_local_function_needs_no_annotation() {
+    // `run get`の`State s`は、`run`のrowに入ると、その場で今のrowの`State Person`と対になる。射影の時点で`get`の結果の
+    // 型はもう決まっている
     let head = "effect State s where\n  get : Unit -> s\n\ndata Person = | Person { name : String }\n\nprojected : Unit -> <State Person> String\nprojected () =\n  let run h = h ()\n";
-    let codes: Vec<String> = check_short(&format!("{head}  (run get).name"))
-        .iter()
-        .map(|d| d[..5].to_string())
-        .collect();
-    assert_eq!(codes, ["E2013"]);
+    insta::assert_snapshot!(check_text(&format!("{head}  (run get).name")), @"
+    -- Main
+    get : Unit -> <State s> s
+    projected : Unit -> <State Person> String
+      run@8:7 : (Unit -> <State Person> Person) -> <State Person> Person
+      h@8:11 : Unit -> <State Person> Person
+    ");
     assert_eq!(
         check_short(&format!("{head}  (run get : Person).name")),
         Vec::<String>::new()
@@ -1067,4 +1111,32 @@ fn many_missing_effects_are_listed_without_an_example_or_a_fix() {
         checked.diagnostics[0].fix.is_some()
     };
     assert_eq!((fixed(10), fixed(11)), (true, false));
+}
+
+/// 呼び出しの包含を解いて初めて対になるラベルの型引数でも、矢印の線形性は等しくなる
+/// (docs/spec/types.mdの「呼び出しの包含を解く」)。等しくならないと、線形な関数を2回呼ぶプログラムを受け入れる。
+#[test]
+fn a_linear_function_in_a_label_stays_linear_through_a_local_function() {
+    let text = "\
+effect Put a where
+  put : a -> Int
+
+make : Unit -> <> once Unit -> Int
+make () = fn () -> 1
+
+callTwice : (Unit -> <Put (Unit -> Int) | e> Int) -> <Panic | e> Int
+callTwice g = handle g () with
+  | fn put f -> f () + f ()
+
+top : Unit -> <Panic> Int
+top () =
+  let b () =
+    let c = make ()
+    put (fn () -> c ())
+  callTwice (fn () -> b ())";
+    let codes: Vec<String> = check_short(text)
+        .iter()
+        .map(|d| d[..5].to_string())
+        .collect();
+    assert_eq!(codes, ["E3001"]);
 }

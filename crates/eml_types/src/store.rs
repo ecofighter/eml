@@ -130,6 +130,8 @@ pub enum TypeKind {
     OpVar(String, Lin),
     /// 推論で解けなかった変数。`_` と表示する。
     Flexible(Lin),
+    /// 空の領域。この領域を持つ値はない。ソースには書けない (docs/spec/types.mdの「許しのラベルを決める」)。
+    EmptyRegion,
     Error,
 }
 
@@ -171,6 +173,7 @@ impl TypeKind {
             TypeKind::Rigid(_)
             | TypeKind::OpVar(_, _)
             | TypeKind::Flexible(_)
+            | TypeKind::EmptyRegion
             | TypeKind::Error => {}
         }
     }
@@ -248,6 +251,8 @@ struct Info {
     vars: bool,
     /// 型が宣言の Kind 変数 (`Fn` の `Var` か `Flexible(Var(_))`) を含むか。
     kind_vars: bool,
+    /// 型が空の領域を含むか。
+    empty_region: bool,
     /// 型の値が `Rigid` か `Var` に依存するか。依存する型は宣言に対して相対的で、`linearity`は`Poly`以上の値になり、
     /// 型を比べる`walk_lin_pairs`だけがそれを読む。
     relative: bool,
@@ -334,8 +339,10 @@ impl TypeStore {
                 ..
             } | TypeKind::Flexible(Lin::Var(_))
         );
+        let mut empty_region = kind == TypeKind::EmptyRegion;
         kind.for_each_child(|child| {
             let info = &self.info[child.index()];
+            empty_region |= info.empty_region;
             error |= info.error;
             var |= info.vars;
             kind_vars |= info.kind_vars;
@@ -354,6 +361,7 @@ impl TypeStore {
             error,
             vars: var,
             kind_vars,
+            empty_region,
             relative,
             linearity,
             resource,
@@ -400,7 +408,44 @@ impl TypeStore {
             TypeKind::Fn { lin, .. } | TypeKind::Flexible(lin) | TypeKind::OpVar(_, lin) => {
                 (*lin, false)
             }
-            TypeKind::Error => (Lin::Unr, false),
+            TypeKind::EmptyRegion | TypeKind::Error => (Lin::Unr, false),
+        }
+    }
+
+    /// 誤りのないプログラムの型では、領域の位置に型変数か、`Unit`に消した領域の定数だけがあることを確かめる
+    /// (docs/spec/types.mdの「許しのラベルを決める」)。
+    pub fn check_regions(&self, program: &Program) {
+        let check = |regions: &[bool], args: &[TypeId], within: TypeId| {
+            for (&region, &arg) in regions.iter().zip(args) {
+                assert!(
+                    !region
+                        || arg == self.unit
+                        || *self.kind(arg) == TypeKind::EmptyRegion
+                        || matches!(
+                            self.kind(arg),
+                            TypeKind::Rigid(_) | TypeKind::OpVar(..) | TypeKind::Flexible(_)
+                        ),
+                    "a region is neither a variable nor a constant: {:?} in {:?}",
+                    self.kind(arg),
+                    self.kind(within)
+                );
+            }
+        };
+        for (index, kind) in self.kinds.iter().enumerate() {
+            let within = TypeId(index as u32);
+            let rows = match kind {
+                TypeKind::Con { id, args, rows } => {
+                    check(&program[*id].region_params, args, within);
+                    &rows[..]
+                }
+                TypeKind::Fn { row, .. } => std::slice::from_ref(row),
+                _ => continue,
+            };
+            for row in rows {
+                for (effect, args) in row.labels() {
+                    check(&program[effect].region_params, args, within);
+                }
+            }
         }
     }
 
@@ -460,7 +505,7 @@ impl TypeStore {
             | TypeKind::Flexible(Lin::Var(_))
             | TypeKind::Rigid(_) => Lin::Poly,
             TypeKind::Fn { lin, .. } | TypeKind::Flexible(lin) | TypeKind::OpVar(_, lin) => *lin,
-            TypeKind::Error => Lin::Unr,
+            TypeKind::EmptyRegion | TypeKind::Error => Lin::Unr,
         }
     }
 
@@ -617,10 +662,11 @@ impl TypeStore {
         true
     }
 
-    /// `ty` の `Rigid` を `subst` の型に置き換え、`OpVar` を `Flexible` に置き換えた型。`subst` にない名前の `Rigid`
-    /// は残す。row の末尾は変えない。単相化が instance の型を作るのに使う (docs/spec/core-ir.md の「変換の規則」)。
+    /// `ty` の `Rigid` を `subst` の型に置き換え、`OpVar` を `Flexible` に置き換えた型。`subst` にない名前の `Rigid`は
+    /// 残す。空の領域は、ほかの領域と同じく`Unit`にし、1つのinstanceを使わせる。rowの末尾は変えない。単相化がinstanceの
+    /// 型を作るのに使う (docs/spec/core-ir.mdの「変換の規則」)。
     pub fn substitute(&mut self, root: TypeId, subst: &mut Substitution) -> TypeId {
-        if !self.has_vars(root) {
+        if !self.is_rewritten(root) {
             return root;
         }
         if let Some(&done) = subst.done.get(&root) {
@@ -631,7 +677,7 @@ impl TypeStore {
         while let Some(step) = walk.next() {
             match step {
                 Step::Enter(ty) => {
-                    if !self.has_vars(ty) || subst.done.contains_key(&ty) {
+                    if !self.is_rewritten(ty) || subst.done.contains_key(&ty) {
                         continue;
                     }
                     let lin = match self.kind(ty) {
@@ -649,6 +695,10 @@ impl TypeStore {
                             walk.expand(ty, children.drain(..));
                             continue;
                         }
+                        TypeKind::EmptyRegion => {
+                            subst.done.insert(ty, self.unit);
+                            continue;
+                        }
                         TypeKind::Error => {
                             unreachable!("a type without variables is returned on entry")
                         }
@@ -658,7 +708,7 @@ impl TypeStore {
                 }
                 Step::Leave(ty) => {
                     let substituted = |child: TypeId| {
-                        if self.has_vars(child) {
+                        if self.is_rewritten(child) {
                             subst.done[&child]
                         } else {
                             child
@@ -691,6 +741,7 @@ impl TypeStore {
                         TypeKind::Rigid(_)
                         | TypeKind::OpVar(_, _)
                         | TypeKind::Flexible(_)
+                        | TypeKind::EmptyRegion
                         | TypeKind::Error => unreachable!("a leaf is substituted on entry"),
                     };
                     let substituted = self.intern(kind);
@@ -701,9 +752,10 @@ impl TypeStore {
         subst.done[&root]
     }
 
-    /// 代入が書き換えうる型か。型変数もKind変数も含まない型は、そのまま使う。
-    fn has_vars(&self, ty: TypeId) -> bool {
-        self.info[ty.index()].vars || self.info[ty.index()].kind_vars
+    /// 代入が書き換えうる型か。型変数もKind変数も空の領域も含まない型は、そのまま使う。
+    fn is_rewritten(&self, ty: TypeId) -> bool {
+        let info = &self.info[ty.index()];
+        info.vars || info.kind_vars || info.empty_region
     }
 
     /// 表示が`limit`文字以下ならその文字列、超えたら`None`。
@@ -882,7 +934,8 @@ impl TypeStore {
                 text.push(&kind_mark(*kind))
             }
             TypeKind::Rigid(name) | TypeKind::OpVar(name, _) => text.push(name),
-            TypeKind::Flexible(_) => text.push("_"),
+            // 空の領域は、決まらなかった領域が受け取るものなので、書ける名前がない
+            TypeKind::Flexible(_) | TypeKind::EmptyRegion => text.push("_"),
             TypeKind::Error => text.push(ERROR_TEXT),
         }
     }

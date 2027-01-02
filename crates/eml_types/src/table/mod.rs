@@ -13,18 +13,25 @@ use std::cell::{Cell, RefCell};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
+mod agree;
 mod ambient;
 mod export;
+mod flow;
 mod kinds;
 mod level;
+mod permit;
+mod regions;
 mod row;
 #[cfg(test)]
 mod tests;
 mod unify;
 mod yields;
 
+pub(crate) use agree::Use;
 pub(crate) use ambient::MaskTable;
 pub(crate) use export::{ExportMemo, Exporter, VarNames};
+use flow::Inclusions;
+pub(crate) use flow::LateFailure;
 use level::EffectLevel;
 #[cfg(test)]
 use level::Member;
@@ -32,6 +39,9 @@ use level::Member;
 use level::OPEN;
 use level::Suspect;
 pub(crate) use level::{Binding, Escape};
+use permit::Permits;
+pub(crate) use permit::Refusal;
+use regions::Regions;
 pub(crate) use row::Token;
 use unify::Classes;
 
@@ -215,6 +225,8 @@ impl TyShape {
 pub(crate) enum UnifyError {
     Mismatch,
     Occurs,
+    /// 呼び出しのrowが限りなく育つ。育つたびに足すエフェクトを持つ。
+    Grows(EffectSet),
     /// 閉じた row に含まれないエフェクト。
     MissingEffects(EffectSet),
     /// 呼び出し先の row の末尾にある、シグネチャの row 変数が、今の row に含まれない。
@@ -244,8 +256,16 @@ struct RowVarInfo {
     binding: Option<Row>,
     /// 束縛を、前に読んだときに届いた末尾まで解決したrow。`TyVarInfo::skip`と同じく、`binding`は書き換えない。
     end: RefCell<Option<Row>>,
+    /// この変数で終わる書いたrowが、書いたもののほかに持つ許し (`permit.rs`)。束縛とは別で、束縛した変数も持つ。
+    permits: Labels,
+    /// この変数の許しが流れる関係の向き。
+    flows: Vec<u32>,
+    /// 呼び出し先の末尾がこの変数で、束縛を待つ包含 (`flow.rs`)。
+    waiting: Vec<u32>,
     /// `TyVarInfo::level`と同じ。rigidな変数では、節の操作のrow変数なら節の中の深さで、変わらない。
     level: Cell<u32>,
+    /// 束縛した後にこの変数を見た、一番浅い範囲の深さ。許しは束縛の後にも入る (`permit.rs`)。
+    seen: Cell<u32>,
     /// row 変数の Kind `Row<σ>` の `σ`。
     multiplicity: KindVar,
     /// シグネチャの row 変数なら、その名前。本体の中では束縛できない (docs/spec/types.md の「推論」)。
@@ -324,6 +344,8 @@ pub(crate) struct Table<'c> {
     escapes: Vec<Escape>,
     /// `escapes`を報告のために取り出したか。後は何も束縛できない。
     escapes_taken: bool,
+    /// 公開の呼び出しがどれか失敗したか。失敗には必ず診断が続く (`finish_body`)。
+    pub failed: bool,
     /// 下に外へ出る定数があり、その脱出をもう記録した複合の節点。脱出のない本体では空である。鍵で引くだけで、回して
     /// 読まない(`level.rs`)。
     escaping: FxHashSet<Ty>,
@@ -348,6 +370,20 @@ pub(crate) struct Table<'c> {
     /// 最後のモードの書き出しが閉路に出会ったか。閉路のパスの後には起きないはずの備えで、`finish_body`と`export_body`が
     /// 読む(`export.rs`)。
     cycle_seen: Cell<bool>,
+    /// 具体化が作った領域の変数 (`regions.rs`)。
+    regions: Regions,
+    /// 呼び出しの包含と、もう一度見るものの列 (`flow.rs`)。
+    inclusions: Inclusions,
+    /// 許しの関係 (`permit.rs`)。
+    permits: Permits,
+    /// 等しくなければならない矢印の線形性の組。Kindの制約を解いた後で比べる (`agree.rs`)。
+    pub arrows: Vec<(ArrowLin, ArrowLin)>,
+    /// 本体の読みが使った所に、成り立つと確かめられなかったものがあるか。
+    pub unverified: bool,
+    /// 型かrowを合わせる公開の呼び出しの数。本体の読みが持つ一覧と比べる (`start_solving`)。
+    pub asked: usize,
+    /// 空の領域。使うまで作らない (`regions.rs`)。
+    empty_region: Option<Ty>,
 }
 
 impl<'c> Table<'c> {
@@ -427,6 +463,7 @@ impl<'c> Table<'c> {
             caps: Vec::new(),
             escapes: Vec::new(),
             escapes_taken: false,
+            failed: false,
             escaping: FxHashSet::default(),
             classes: Classes::default(),
             settled: FxHashSet::default(),
@@ -437,6 +474,13 @@ impl<'c> Table<'c> {
             window: Vec::new(),
             binds: 0,
             cycle_seen: Cell::new(false),
+            regions: Regions::default(),
+            inclusions: Inclusions::default(),
+            permits: Permits::default(),
+            arrows: Vec::new(),
+            unverified: false,
+            asked: 0,
+            empty_region: None,
         };
         table.int = table.alloc(TyShape::Con(
             table.extern_type(ExternType::Int),
@@ -475,6 +519,11 @@ impl<'c> Table<'c> {
     }
 
     pub fn alloc(&mut self, kind: TyShape) -> Ty {
+        match &kind {
+            TyShape::Fn { row, .. } => self.count_labels(row),
+            TyShape::Con(_, _, rows) => rows.iter().for_each(|row| self.count_labels(row)),
+            _ => {}
+        }
         self.shapes.push(kind);
         Ty(self.shapes.len() as u32 - 1)
     }
@@ -543,7 +592,11 @@ impl<'c> Table<'c> {
         self.row_vars.push(RowVarInfo {
             binding: None,
             end: RefCell::default(),
+            permits: Row::pure().with_tail(()),
+            flows: Vec::new(),
+            waiting: Vec::new(),
             level: Cell::new(self.level),
+            seen: Cell::new(u32::MAX),
             multiplicity,
             rigid: None,
         });

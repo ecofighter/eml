@@ -59,9 +59,8 @@ impl BodyCheck<'_, '_> {
         self.table.level = outer;
         let (value, range) = value?;
         let out = self.table.fresh_var();
-        let unified = self.with_kind_origin(range, KindReason::Unified, |this| {
-            this.table.unify(out, value)
-        });
+        let unified =
+            self.with_kind_origin(range, KindReason::Unified, |this| this.equate(out, value));
         debug_assert!(
             unified.is_ok(),
             "a fresh variable takes the value of its scope"
@@ -81,6 +80,11 @@ impl BodyCheck<'_, '_> {
     pub(super) fn start_solving(&mut self) {
         self.settle();
         assert_eq!(self.table.level, 0, "every scope is left before solving");
+        debug_assert_eq!(
+            self.uses.len(),
+            self.table.asked,
+            "the reading lists every use that it asks the table to solve"
+        );
         self.table.level = u32::MAX;
     }
 }
@@ -483,7 +487,11 @@ impl Render<'_, '_> {
 ///
 /// 見張る定数をまとめて、型付けの項目を1回だけ歩く。定数ごとに歩くと、費用が範囲の数と項目の数と型の大きさの積になり、
 /// `var`を上限まで並べた本体で数秒かかるためである。
-pub(super) fn check_contained(body: &Body, table: &Table<'_>, typing: &BodyTyping) {
+pub(super) fn escaping(
+    body: &Body,
+    table: &Table<'_>,
+    typing: &BodyTyping,
+) -> Option<(Token, TextRange)> {
     let mut watched = Vec::new();
     for scope in &typing.scopes {
         // `run_heap`の頭の式は、具体化した型に地点の定数を持つ
@@ -504,6 +512,9 @@ pub(super) fn check_contained(body: &Body, table: &Table<'_>, typing: &BodyTypin
             node,
         }));
     }
+    if watched.is_empty() {
+        return None;
+    }
     let mut below = Below::new(table, &watched);
     let found = first_outside(
         &mut below,
@@ -514,7 +525,7 @@ pub(super) fn check_contained(body: &Body, table: &Table<'_>, typing: &BodyTypin
     // 範囲の順、定数の順に見るので、複数が漏れていても、最初に報告するものは項目の歩きの順に依らない
     for (index, (entry, found)) in watched.iter().zip(found).enumerate() {
         if let Some(range) = found {
-            escaped(entry.token, range);
+            return Some((entry.token, range));
         }
         // `var`のノードは範囲と同じ所にあるので、ノードの型と外のrowは項目の歩きの外で確かめる
         if let Some(node) = entry.node {
@@ -526,14 +537,22 @@ pub(super) fn check_contained(body: &Body, table: &Table<'_>, typing: &BodyTypin
                 Some(CallRows::Handle { outer, .. }) => holds(&below.row(outer), index),
                 _ => false,
             };
-            assert!(
-                !held_by_type && !held_by_row,
-                "a var scope's own type or outer row holds its effect"
-            );
+            if held_by_type || held_by_row {
+                return Some((entry.token, body.exprs[node].range));
+            }
         }
+    }
+    None
+}
+
+#[cfg(test)]
+fn check_contained(body: &Body, table: &Table<'_>, typing: &BodyTyping) {
+    if let Some((token, range)) = escaping(body, table, typing) {
+        escaped(token, range);
     }
 }
 
+#[cfg(test)]
 fn escaped(token: Token, range: TextRange) -> ! {
     panic!("the scoped constant {token:?} escaped past its check at {range:?}");
 }
@@ -1114,7 +1133,11 @@ mod tests {
             inside: body.exprs[node].range,
             value: None,
         };
-        let message = "a var scope's own type or outer row holds its effect";
+        let message = format!(
+            "the scoped constant {:?} escaped past its check at {:?}",
+            Token::Effect(effect),
+            body.exprs[node].range
+        );
 
         let mut typing = BodyTyping::default();
         typing.scopes.push(scope.clone());

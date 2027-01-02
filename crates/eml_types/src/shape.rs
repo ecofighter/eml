@@ -91,6 +91,8 @@ pub(crate) struct Shape {
     root: ShapeId,
     /// rigid な型変数。`Generics` の並びの順に、名前と Kind 変数 `μ` の番号を持つ。
     pub rigids: Vec<(String, KindVar)>,
+    /// 領域の型変数の、`rigids`の番号。具体化した変数を、決まらなければ空の領域に決めるのに使う。
+    regions: Vec<usize>,
     /// rigid な row 変数。`Generics` の並びの順に、名前と Kind 変数 `σ` の番号を持つ。
     pub rows: Vec<(String, KindVar)>,
     /// 線形性の Kind 変数 (`μ` と矢印の `m`) の数。
@@ -123,6 +125,8 @@ pub(crate) enum ShapeNode {
     },
     /// `Shape::rigids` の番号。
     Rigid(usize),
+    /// 空の領域。REPLの入力の型にだけ現れる。
+    EmptyRegion,
     Error,
 }
 
@@ -147,7 +151,7 @@ impl ShapeNode {
                 row.args().iter().copied().for_each(&mut f);
                 f(*ret);
             }
-            ShapeNode::Rigid(_) | ShapeNode::Error => {}
+            ShapeNode::Rigid(_) | ShapeNode::EmptyRegion | ShapeNode::Error => {}
         }
     }
 }
@@ -248,6 +252,7 @@ pub(crate) fn closed_shape(types: &TypeStore, root: TypeId) -> Shape {
                     }
                     // 決まらない型変数は、誤り(`let`)か`Unit`(式)にしてある。誤りの跡は`Error`として扱う
                     TypeKind::Flexible(_) | TypeKind::Error => Some(ShapeNode::Error),
+                    TypeKind::EmptyRegion => Some(ShapeNode::EmptyRegion),
                     TypeKind::Rigid(_) | TypeKind::OpVar(_, _) => {
                         unreachable!(
                             "an input's type has no type variables of a signature or a clause"
@@ -290,6 +295,7 @@ pub(crate) fn closed_shape(types: &TypeStore, root: TypeId) -> Shape {
                         ret: closed(ret),
                     },
                     TypeKind::Flexible(_)
+                    | TypeKind::EmptyRegion
                     | TypeKind::Error
                     | TypeKind::Rigid(_)
                     | TypeKind::OpVar(_, _) => unreachable!("a leaf is closed on entry"),
@@ -304,6 +310,7 @@ pub(crate) fn closed_shape(types: &TypeStore, root: TypeId) -> Shape {
         nodes,
         root,
         rigids: Vec::new(),
+        regions: Vec::new(),
         rows: Vec::new(),
         lin_vars: 0,
         mult_vars: 0,
@@ -356,7 +363,7 @@ fn close(table: &Table<'_>, ty: Ty, rigids: &Rigids) -> Shape {
         done: FxHashMap::default(),
     };
     let root = closer.close(ty);
-    let rigid_list = rigids
+    let rigid_list: Vec<_> = rigids
         .vars()
         .iter()
         .map(|&rigid| {
@@ -373,6 +380,7 @@ fn close(table: &Table<'_>, ty: Ty, rigids: &Rigids) -> Shape {
         })
         .collect();
     Shape {
+        regions: regions(table.context, &closer.nodes, rigid_list.len()),
         nodes: closer.nodes,
         root,
         rigids: rigid_list,
@@ -380,6 +388,38 @@ fn close(table: &Table<'_>, ty: Ty, rigids: &Rigids) -> Shape {
         lin_vars: closer.lin.len(),
         mult_vars: closer.mult.len(),
     }
+}
+
+/// `rigids`個のrigidな型変数のうち、領域の位置に現れるものの番号。
+fn regions(context: &Context, nodes: &[ShapeNode], rigids: usize) -> Vec<usize> {
+    let mut found = Vec::new();
+    if rigids == 0 {
+        return found;
+    }
+    let mut collect = |regions: &[bool], args: &[ShapeId]| {
+        for (&region, arg) in regions.iter().zip(args) {
+            if let ShapeNode::Rigid(index) = nodes[arg.index()]
+                && region
+                && !found.contains(&index)
+            {
+                found.push(index);
+            }
+        }
+    };
+    for node in nodes {
+        let rows = match node {
+            ShapeNode::Con(id, args, rows) => {
+                collect(&context.type_regions[*id], args);
+                &rows[..]
+            }
+            ShapeNode::Fn { row, .. } => std::slice::from_ref(row),
+            _ => continue,
+        };
+        for (effect, args) in rows.iter().flat_map(EffectRow::parametric) {
+            collect(&context.effect_regions[effect], args);
+        }
+    }
+    found
 }
 
 struct Closer<'t, 'c> {
@@ -765,6 +805,7 @@ impl Shape {
                 ret: child(*ret),
             },
             ShapeNode::Rigid(index) => TypeKind::Rigid(self.rigids[*index].0.clone()),
+            ShapeNode::EmptyRegion => TypeKind::EmptyRegion,
             ShapeNode::Error => TypeKind::Error,
         };
         types.intern(kind)
@@ -805,6 +846,7 @@ impl Shape {
                 }
                 | ShapeNode::Con(_, _, _)
                 | ShapeNode::Tuple(_)
+                | ShapeNode::EmptyRegion
                 | ShapeNode::Error => {}
             }
             node.for_each_child(|child| stack.push(child));
@@ -847,6 +889,10 @@ impl Shape {
     /// 閉じた形を表に組み立てる。`tys`と`rows`はrigidな変数の置き換え先、`lin`は線形性のKind変数の置き換え先で
     /// ある。共有された節点は1度だけ組み立てる。
     fn build(&self, table: &mut Table<'_>, tys: &[Ty], rows: &[Tail], lin: &[KindVar]) -> Ty {
+        // 領域を名指す型は、ここでだけ表に入る。決まらなければ空の領域にする変数を、ここで覚える
+        for &index in &self.regions {
+            table.wait_region(tys[index]);
+        }
         let mut built: Vec<Ty> = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
             let ty = build_node(
@@ -914,6 +960,7 @@ fn build_node(
             table.function_with(child(*param), arrow, arrow_row, child(*ret))
         }
         ShapeNode::Rigid(index) => ty(table, *index),
+        ShapeNode::EmptyRegion => table.empty_region(),
         ShapeNode::Error => table.error,
     }
 }

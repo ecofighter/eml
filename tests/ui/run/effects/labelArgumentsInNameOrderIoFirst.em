@@ -1,3 +1,5 @@
+-- `Aa`の型引数の`<IO | e>`と`<IO>`は`e`を決めないので、`Zz`の型引数を先に見ても後に見ても通る
+-- (docs/spec/types.mdの「許しのラベルを決める」)
 effect Aa a where
   aa : a -> Unit
 

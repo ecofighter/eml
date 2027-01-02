@@ -89,7 +89,7 @@ fn undecided_operands_are_reported_and_errors_are_not() {
     insta::assert_snapshot!(check_text(text), @"
     -- Main
     undecided : Unit -> Bool
-      same@3:7 : _ -> <_> _ -> <_> Bool
+      same@3:7 : _ -> _ -> Bool
       x@3:17 : _
       y@3:25 : _
     broken : Int -> Bool
@@ -110,7 +110,7 @@ fn an_undecided_operand_is_not_reported_when_the_body_has_another_error() {
     insta::assert_snapshot!(check_text(text), @"
     -- Main
     broken : Unit -> <Panic> Int
-      g@3:7 : _ -> <_> Bool
+      g@3:7 : _ -> Bool
       x@3:14 : _
     ---
     E2001 4:7 mismatched types
@@ -126,10 +126,10 @@ fn two_undecided_equalities_in_one_body_are_both_reported() {
     insta::assert_snapshot!(check_text(text), @"
     -- Main
     both : Unit -> Bool
-      same@3:7 : _ -> <_> _ -> <_> Bool
+      same@3:7 : _ -> _ -> Bool
       x@3:17 : _
       y@3:25 : _
-      differ@4:7 : _ -> <_> _ -> <_> Bool
+      differ@4:7 : _ -> _ -> Bool
       x@4:19 : _
       y@4:27 : _
     ---
@@ -151,7 +151,7 @@ fn an_undecided_instance_suppresses_the_linearity_diagnostics() {
     -- Main
     leak : FileIn -> Bool
       f@3:6 : FileIn
-      same@4:7 : _ -> <_> _ -> <_> Bool
+      same@4:7 : _ -> _ -> Bool
       x@4:17 : _
       y@4:25 : _
     ---

@@ -512,20 +512,19 @@ fn c_drop(p: &mut Parser, abi: bool) {
     m.complete(p, C_DROP);
 }
 
-/// `extern effect`は名前の後に`where`と操作を書ける。型引数と`=`は書けない (docs/spec/internal.mdの
-/// 「`extern`」)。誤って書いた型引数も名前として読む。
+/// `extern effect`は名前と型引数の後に`where`と操作を書ける。`=`は書けない (docs/spec/internal.mdの「`extern`」)。
 fn extern_effect(p: &mut Parser, m: Marker) {
     p.bump(EFFECT_KW);
     expect_name(p, UIDENT);
-    if p.at(LIDENT) || p.at(EQ) || p.at(PIPE) {
+    while p.at(LIDENT) {
+        name(p);
+    }
+    if p.at(EQ) || p.at(PIPE) {
         p.error(
             codes::SYNTAX_ERROR,
-            "`extern effect` cannot have parameters or `=`".to_string(),
-            "an extern effect is the name and its operations",
+            "`extern effect` cannot have `=`".to_string(),
+            "an extern effect is the name, its type parameters and its operations",
         );
-        while p.at(LIDENT) {
-            name(p);
-        }
         skip_to_sep(p, false);
     } else if p.eat(WHERE_KW) {
         if p.at(LAYOUT_OPEN) {

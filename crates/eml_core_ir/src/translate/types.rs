@@ -63,7 +63,7 @@ pub fn boxed_repr(types: &TypeStore, ty: TypeId, hir: &HirProgram) -> Repr {
         // 要素のないタプルは `Unit` で、値は `()` である。要素のあるタプルはヒープの物体にする
         TypeKind::Tuple(elements) if elements.is_empty() => Repr::Unit,
         TypeKind::Tuple(_) => Repr::Obj,
-        TypeKind::Error => Repr::Unit,
+        TypeKind::EmptyRegion | TypeKind::Error => Repr::Unit,
     }
 }
 

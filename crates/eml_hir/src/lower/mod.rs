@@ -652,6 +652,7 @@ fn declare_var_effects(
         let local = modules[function.module].items.effects.alloc(EffectDef {
             name: format!("var${sites}${}", data.name),
             generics: Generics::default(),
+            region_params: Vec::new(),
             operations: Vec::new(),
             kind: EffectKind::Var { function, var },
             abstract_ops: false,

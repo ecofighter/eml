@@ -1,0 +1,36 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/rules/queryBesidePanic.repl
+---
+> effect E a where
+.   opE : Unit -> a
+.
+> effect F a where
+.   opF : Unit -> a
+.
+> fE : (Unit -> <e> Int) -> <E (Unit -> <Panic | e> Int)> Int
+. fE k = 0
+.
+> fF : (Unit -> <e> Int) -> <F (Unit -> <e> Int)> Int
+. fF k = 0
+.
+> needE : (Unit -> <E (Unit -> <Panic> Int)> Int) -> Int
+. needE g = 0
+.
+> needF : (Unit -> <F (Unit -> <Panic> Int)> Int) -> Int
+. needF g = 0
+.
+> :type fn k -> let i () = k () + needE (fn () -> c ()) + needF (fn () -> d ()) and c () = fE k and d () = fF k in i ()
+fn k -> let i () = k () + needE (fn () -> c ()) + needF (fn () -> d ()) and c () = fE k and d () = fF k in i () : (Unit -> <Panic> Int) -> <Panic> Int
+> :type fn (k : Unit -> <Panic> Int) -> let i () = k () + needE (fn () -> c ()) + needF (fn () -> d ()) and c () = fE k and d () = fF k in i ()
+fn (k : Unit -> <Panic> Int) -> let i () = k () + needE (fn () -> c ()) + needF (fn () -> d ()) and c () = fE k and d () = fF k in i () : (Unit -> <Panic> Int) -> <Panic> Int
+> :type fn k -> let i () = k () + needF (fn () -> d ()) + needE (fn () -> c ()) and c () = fE k and d () = fF k in i ()
+fn k -> let i () = k () + needF (fn () -> d ()) + needE (fn () -> c ()) and c () = fE k and d () = fF k in i () : (Unit -> <Panic> Int) -> <Panic> Int
+> pure : (Int -> Int) -> Int
+. pure f = f 1
+.
+> :type fn h -> pure (fn x -> h x) + h 1
+fn h -> pure (fn x -> h x) + h 1 : (Int -> Int) -> <Panic> Int
+--- close ---
+no leaks

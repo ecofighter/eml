@@ -71,6 +71,7 @@ impl ItemLowering<'_> {
                 types.alloc(TypeDef {
                     name: item.name.clone(),
                     generics,
+                    region_params: Vec::new(),
                     params,
                     types: Arena::new(),
                     kind,

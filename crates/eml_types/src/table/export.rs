@@ -402,6 +402,9 @@ impl<'t, 'c, 's, 'k> Exporter<'t, 'c, 's, 'k> {
                 self.types.flexible(kind)
             }
             TyShape::Rigid(rigid) => {
+                if table.empty_region == Some(rep) {
+                    return self.types.intern(TypeKind::EmptyRegion);
+                }
                 let info = &table.rigids[rigid.0 as usize];
                 if info.region && self.erase_regions {
                     return self.types.unit();
