@@ -16,7 +16,7 @@ use crate::{IndexTarget, VarClass};
 
 use super::body::{BodyCheck, BodyTyping, CallRows, Expectation};
 use super::report::Origin;
-use super::scope::{Scope, ScopeKind};
+use super::scope::{Leaving, Scope, ScopeKind};
 
 impl BodyCheck<'_, '_> {
     /// `var x = e`と、その範囲。範囲には初期値の検査より前に入る。変数の型は範囲のものだからである。初期値は範囲の
@@ -80,10 +80,10 @@ impl BodyCheck<'_, '_> {
                 }
                 Expectation::None => this.infer_expr(scope),
             });
-            Some((value, exit))
+            Leaving::Inferred(value, exit)
         });
-        self.typing.scopes[index].value = value;
-        value.expect("a var scope has a value")
+        self.typing.scopes[index].value = Some(value);
+        value
     }
 
     /// 変数の名前の参照。

@@ -1,0 +1,106 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/heapRegionNotInRow.em
+---
+error[E2002]: `get` performs `Heap h2`, which the signature of `readOther` does not allow
+ --> check-fail/types/heapRegionNotInRow.em:8:17
+  |
+7 | readOther : Region h1 -> Ref h2 Int -> <Heap h1> Int
+  |                          --------------------------- the row of this signature does not include it
+8 | readOther r x = get x
+  |                 ^^^^^ this call performs `Heap h2`
+  |
+  = help: add `Heap h2` to the row of the signature of `readOther`, as in `-> <Heap h2> ...`
+
+error[E2002]: `finish` performs `Heap h`, which the signature of `go` does not allow
+  --> check-fail/types/heapRegionNotInRow.em:11:43
+   |
+10 | go : Int -> Option (Ref h Int) -> <Panic> Int
+   |             --------------------------------- the row of this signature does not include it
+11 | go n prev = let New own = Arena.new () in finish own (fn a ->
+   |                                           ^^^^^^^^^^^^^^^^^^^ this call performs `Heap h`
+...
+15 |     | None -> go (n - 1) (Some r))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h`
+   |
+   = help: add `Heap h` to the row of the signature of `go`, as in `-> <Heap h> ...`
+
+error[E2002]: `f` performs `Heap h`, which the signature of `call` does not allow
+  --> check-fail/types/heapRegionNotInRow.em:21:12
+   |
+20 | call : Ref h Int -> (Unit -> <Heap h | e> Int) -> <e> Int
+   |                     ------------------------------------- the row of this signature does not include it
+21 | call _ f = f ()
+   |            ^^^^ this call performs `Heap h`
+   |
+   = help: add `Heap h` to the row of the signature of `call`, as in `-> <Heap h> ...`
+
+error[E2002]: `get` performs `Heap h`, which the signature of `Peek Ref.peek` does not allow
+  --> check-fail/types/heapRegionNotInRow.em:27:20
+   |
+27 |   peek r = let _ = get r in 1
+   |   ---- the class `Peek` fixes the row of `peek`
+   |                    ^^^^^ this call performs `Heap h`
+   |
+   = help: the signature of `peek` comes from the class `Peek`; add `Heap h` to its row there, as in `-> <Heap h> ...`
+
+error[E2002]: `get` performs `Heap h1`, which this lambda does not allow
+  --> check-fail/types/heapRegionNotInRow.em:36:18
+   |
+33 |   let New own = Arena.new ()
+   |       ------- `h1` is the region opened here
+...
+36 |     Bx (fn () -> get r))
+   |     -- argument 1 of `Bx` does not allow it
+   |                  ^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `get` performs `Heap h1`, which this lambda does not allow
+  --> check-fail/types/heapRegionNotInRow.em:44:36
+   |
+42 |   println (show (let New own = Arena.new () in finish own (fn a ->
+   |                      ------- `h1` is the region opened here
+43 |     let x = ref a 1
+44 |     let (p, q) = Par.par (fn () -> get x) (fn () -> get (ref a 1))
+   |                  ------- argument 1 of `par` does not allow it
+   |                                    ^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `get` performs `Heap h1`, which this lambda does not allow
+  --> check-fail/types/heapRegionNotInRow.em:44:53
+   |
+42 |   println (show (let New own = Arena.new () in finish own (fn a ->
+   |                      ------- `h1` is the region opened here
+43 |     let x = ref a 1
+44 |     let (p, q) = Par.par (fn () -> get x) (fn () -> get (ref a 1))
+   |                  ------- argument 2 of `par` does not allow it
+   |                                                     ^^^^^^^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `ref` performs `Heap h1`, which this lambda does not allow
+  --> check-fail/types/heapRegionNotInRow.em:44:58
+   |
+42 |   println (show (let New own = Arena.new () in finish own (fn a ->
+   |                      ------- `h1` is the region opened here
+43 |     let x = ref a 1
+44 |     let (p, q) = Par.par (fn () -> get x) (fn () -> get (ref a 1))
+   |                  ------- argument 2 of `par` does not allow it
+   |                                                          ^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `tabulate` performs `Heap h1`, which this lambda does not allow
+  --> check-fail/types/heapRegionNotInRow.em:52:36
+   |
+49 |   println (show (let New own = Arena.new () in finish own (fn a ->
+   |                      ------- `h1` is the region opened here
+...
+52 |     let (p, q) = Par.par (fn () -> Array.tabulate 4 (fn i -> get x)) (fn () -> 0)
+   |                  ------- argument 1 of `par` does not allow it
+   |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed

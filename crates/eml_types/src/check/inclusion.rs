@@ -59,7 +59,7 @@ impl BodyCheck<'_, '_> {
     }
 
     /// 値を読んで、背骨の閉じたrowを手前の`count`本だけ開く。
-    pub(super) fn open(&mut self, ty: Ty, count: usize) -> Ty {
+    pub(super) fn read_open(&mut self, ty: Ty, count: usize) -> Ty {
         let opened = self.table.open_spine_prefix(ty, count);
         self.uses.push(Use::Open(ty, opened));
         opened

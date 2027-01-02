@@ -1,0 +1,28 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/arenaInnerTwice.em
+---
+error[E3003]: `a` must be used exactly once, but it is not used
+  --> check-fail/linearity/arenaInnerTwice.em:7:11
+   |
+ 7 |   let (x, a) = within a (fn r ->
+   |           ^ `a` is bound here
+...
+12 |   x
+   |    - `a` is not used before the end of this scope
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: pass `a` to `drop`
+
+error[E3002]: `a` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/arenaInnerTwice.em:7:26
+   |
+ 7 |   let (x, a) = within a (fn r ->
+   |                       - first used here
+   |                          ^^^^^^^ used again here
+...
+11 |     y)
+   |     ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once

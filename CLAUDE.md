@@ -121,7 +121,7 @@ The crate-to-spec reading map is in `docs/README.md` (「読む順」). Topics t
 | Reprs, marks, the LIR passes, verifiers | docs/spec/lir.md の「値の表現」, docs/spec/lir.md の「Kind の印」, docs/spec/lir.md の「パスの順番」, docs/spec/lir.md の「verifier」 |
 | `std.Async` tasks | docs/spec/stdlib.md の「`std.Async`」, docs/spec/stdlib.md の「取り消し」, docs/spec/stdlib.md の「時間」, docs/spec/stdlib.md の「`compute`」, docs/spec/stdlib.md の「タスクの上限」, docs/spec/tasks.md の「`Async` のタスク」, docs/spec/scheduler.md の「`compute` の仕事」, docs/spec/native.md の「タスクの上限」, docs/spec/tasks.md の「取り消しの届け方」, docs/spec/io.md の「時計と driver」, docs/spec/internal.md の「`extern`」 (held arguments) |
 | `std.Chan` and `std.Atomic` | docs/spec/stdlib.md の「`std.Chan`」, docs/spec/stdlib.md の「`std.Atomic`」, docs/spec/tasks.md の「channel」, docs/spec/object-model.md の「論理的な worker ID」 |
-| Mutable references (`std.Heap`, `run_heap`) | docs/spec/stdlib.md の「`std.Heap`」, docs/spec/types.md の「`run_heap`の適用」, docs/spec/object-model.md の「ページの表」, docs/spec/lir.md の「実行の前提」 |
+| Mutable references (`std.Arena`) and hidden regions | docs/spec/stdlib.md の「`std.Arena`」, docs/spec/types.md の「隠した領域」, docs/spec/effects.md の「組み込みの`Heap`」, docs/spec/object-model.md の「ページの表」, docs/spec/lir.md の「実行の前提」 |
 | `std.Stream` and `std.Exec` | docs/spec/stdlib.md の「`std.Stream`」, docs/spec/stdlib.md の「`std.Exec`」, docs/spec/stdlib.md の「パイプライン」 (`.|`), docs/spec/io.md の「時計と driver」 (pipes, waits, file jobs), docs/spec/object-model.md の「`unsafe` の核」 (lent memory) |
 | `std.Net` and `std.Signal` | docs/spec/stdlib.md の「`std.Net`」, docs/spec/stdlib.md の「`std.Signal`」, docs/spec/scheduler.md の「上限と割り込み」 |
 | `std.Tls` | docs/spec/stdlib.md の「`std.Tls`」, docs/spec/io.md の「時計と driver」 (the test driver's `tls.localhost`) |

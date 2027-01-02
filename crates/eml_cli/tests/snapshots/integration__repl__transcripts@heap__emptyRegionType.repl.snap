@@ -1,0 +1,47 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/heap/emptyRegionType.repl
+---
+> import std.Arena (NewArena (..), Ref, Heap, finish, ref, get)
+> data Act h <e> = Act (Unit -> <Heap h | e> Int)
+> lift : (Unit -> <Heap x | e> Int) -> Act x <e>
+. lift f = Act f
+.
+> go : Act h <e> -> <Heap h | e> Int
+. go (Act f) = f ()
+.
+> one : Option (Ref x Int) -> (Unit -> <Heap x | e> Int) -> <Heap x | e> Int
+. one _ f = f ()
+.
+> :type lift (fn () -> 1)
+lift (fn () -> 1) : Act a <e>
+> :type fn r -> lift (fn () -> get r)
+fn r -> lift (fn () -> get r) : Ref a Int -> Act b <Heap a | e>
+> :type fn r -> go (lift (fn () -> get r))
+fn r -> go (lift (fn () -> get r)) : Ref a Int -> <Heap a> Int
+> :type fn r s -> lift (fn () -> get r + get s)
+fn r s -> lift (fn () -> get r + get s) : Ref a Int -> Ref b Int -> Act c <Heap b, Heap a, Panic | e>
+> :type fn r -> one None (fn () -> get r)
+fn r -> one None (fn () -> get r) : Ref a Int -> <Heap a> Int
+> :type fn () -> one None (fn () -> 1)
+fn () -> one None (fn () -> 1) : Unit -> Int
+> :type Act (fn () -> 1)
+Act (fn () -> 1) : Act a <e>
+> :type fn r -> Act (fn () -> get r)
+fn r -> Act (fn () -> get r) : Ref a Int -> Act b <Heap a | e>
+> let act = lift (fn () -> 1)
+> :type act
+act : Act _ <>
+> go act
+1
+> let later = fn r -> go (lift (fn () -> get r))
+> :type later
+later : Ref _ Int -> Int
+> (let New own = Arena.new () in finish own (fn g -> later (ref g 7)))
+E2001 <input 9> 1:59 mismatched types
+  <input 9> 1:59 expected `Ref _ Int`, found `Ref h1 Int`
+  <input 9> 1:52 argument 1 of `later`
+  <input 9> 1:6 `h1` is the region opened here
+--- close ---
+no leaks

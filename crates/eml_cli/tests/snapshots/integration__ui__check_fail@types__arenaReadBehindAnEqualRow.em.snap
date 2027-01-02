@@ -1,0 +1,10 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaReadBehindAnEqualRow.em
+---
+error[E2001]: mismatched types
+  --> check-fail/types/arenaReadBehindAnEqualRow.em:25:19
+   |
+25 |     | fn put f -> later3 (fn () -> put2 f)
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^ two function types must be equal here, but only one of them performs `Heap g`

@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaStaleBeforeOpen.em
+---
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/arenaStaleBeforeOpen.em:30:28
+   |
+27 |   let c = ref g []
+   |       - `c` is bound outside the scope of this pattern
+28 |   let _ = flip ()
+29 |   let New a = Arena.new ()
+   |       ----- the region `h1` is opened here
+30 |   finish a (body (fn () -> get c) (fn v -> set c v))
+   |                            ^^^^^ here the type of `c` comes to mention `h1`
+   |
+   = note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region

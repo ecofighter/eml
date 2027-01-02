@@ -162,6 +162,7 @@ pub fn rows() -> String {
             linearity,
             params,
             kind_follows_params,
+            region,
             repr,
             address,
         } = item.row();
@@ -174,7 +175,7 @@ pub fn rows() -> String {
         let _ = writeln!(
             out,
             "extern type {name} linearity={linearity:?} params={params} \
-             kind_follows_params={kind_follows_params} repr={repr:?} address={address}"
+             kind_follows_params={kind_follows_params} region={region} repr={repr:?} address={address}"
         );
     }
     for &item in ExternEffect::ALL {

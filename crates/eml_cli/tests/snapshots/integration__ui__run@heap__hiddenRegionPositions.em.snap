@@ -1,0 +1,17 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/heap/hiddenRegionPositions.em
+---
+--- stdout ---
+308
+308
+4
+410
+26
+13
+310
+[102, 203, 304]
+33
+7
+--- stderr ---

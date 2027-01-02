@@ -38,7 +38,7 @@ context     ::= (btype | '(' btype (',' btype)* ')') '=>'
 data_item   ::= 'data' UIDENT tparam* (':' UIDENT)? ('=' alts)? deriving?
 tparam      ::= LIDENT | '<' LIDENT '>'                   -- 後者は row の型引数
 alts        ::= block(alt) | alt+                         -- 最初のaltだけは'|'を省ける
-alt         ::= '|'? alt_body
+alt         ::= '|'? ('forall' LIDENT+ '.')? alt_body     -- forallは隠した領域
 alt_body    ::= UIDENT type_atom*
               | UIDENT '{' list(ftype) '}'                -- 名前付きのフィールド
               | btype CONOP btype                         -- 中置のコンストラクタ
@@ -152,6 +152,7 @@ command     ::= CMD_START (CMD_TEXT | CMD_QUOTE | ESCAPE | '\{' '..'? expr INTER
 - `class` の `where` のブロックには、メソッドのシグネチャと既定のメソッドの等式を並べる。`instance` の `where` のブロックには、メソッドの等式と `extern` の行だけを書ける。メソッドの型はクラスが決めるので、`instance` のブロックのシグネチャは E0011 にする (Haskell 98 と同じ)。CST には組んで回復する。`where` のない `class` と `instance` も書ける
 - instance の頭は `type_atom` として読む。頭の形 (型コンストラクタに互いに異なる型変数を適用したもの) は HIR で検査する。そのため `instance Eq a`、`instance Eq (Int, Int)`、`instance Eq (Option Int)` は、構文の誤りでなく E1039 になる
 - `data`の最初の選択肢の前の`|`は、選択肢をブロックに並べても同じ行に並べても省ける。構文木の節の並びは、`|`があってもなくても同じである。ブロックの2つ目からの選択肢に`|`がなければE0011にし、選択肢としては読む
+- 選択肢の`forall h k.`は、コンストラクタの前に1つだけ書ける。parserは選択肢の始まりの`forall`だけを受け付け、ほかの位置の`forall`はE0011にする。CSTは`HIDDEN_VARS`の節点で組み、typed ASTは`ast::HiddenVars`である。隠した変数が領域かはHIRで検査する ([型とKind](types.md)の「隠した領域」)
 - `deriving`は、`data`の最後の選択肢の後に置く。最後の選択肢と同じ行、選択肢のブロックの項目 (選択肢と同じ列)、最後の選択肢の続きの行 (選択肢より深い字下げ)、ブロックを閉じた後の続きの行 (`data`より深く選択肢より浅い字下げ)のどれに書いてもよい。parserは、最後の選択肢の型を読む途中でも、ブロックの項目の始まりでも、ブロックを閉じた後でも`deriving`を受け付ける。`deriving`の後に選択肢が続いたらE0011にする。選択肢のブロックの`deriving`は選択肢に数えないので、`=`の後のブロックに`deriving`しかなければ、`=`の後に選択肢がない誤り (E0011)にする。そのときは`deriving`がいくつあっても1件だけ報告する。`deriving`の句は1つの`data`に1つだけ書ける。2つ目からの句はE0011にするが、クラスは読み、すべての句のクラスを導出する。使う位置にinstanceがない誤り (E2006)を連鎖させないためである
 
   ```haskell

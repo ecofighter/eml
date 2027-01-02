@@ -1,4 +1,4 @@
-//! `std.Heap`のセルの行の下ろし方の固定 (docs/spec/native.mdの「行の下ろし方」)。速いコードの`get`、`set`、`swap`は
+//! `std.Arena`のセルの行の下ろし方の固定 (docs/spec/native.mdの「行の下ろし方」)。速いコードの`get`、`set`、`swap`は
 //! エントリを呼ばずに、`Ref`の語の指すslotをインラインで読み書きする。`get`のロードから`dup`の終わりまでに呼ぶのは
 //! `dup`の遅い道だけである。検査モードのコードは、ほかの呼ぶ行と同じくエントリを1回呼び、slotに触らない。
 #![cfg(not(miri))]
@@ -7,7 +7,7 @@ use crate::common::native::{clif, clif_checked};
 const GET: &str = "\
 entry f
 fn f(r.0: int) -> tobj {
-  let v.1: tobj = extern std.Heap.get(r.0)
+  let v.1: tobj = extern std.Arena.get(r.0)
   return v.1
 }
 ";
@@ -15,7 +15,7 @@ fn f(r.0: int) -> tobj {
 const SET: &str = "\
 entry f
 fn f(r.0: int, x.1: tobj) -> unit {
-  let u.2: unit = extern std.Heap.set(r.0, x.1)
+  let u.2: unit = extern std.Arena.set(r.0, x.1)
   return u.2
 }
 ";
@@ -23,7 +23,7 @@ fn f(r.0: int, x.1: tobj) -> unit {
 const SWAP: &str = "\
 entry f
 fn f(r.0: int, x.1: tobj) -> tobj {
-  let v.2: tobj = extern std.Heap.swap(r.0, x.1)
+  let v.2: tobj = extern std.Arena.swap(r.0, x.1)
   return v.2
 }
 ";
@@ -33,7 +33,7 @@ fn f(r.0: int, x.1: tobj) -> tobj {
 const GET_VALUE: &str = "\
 entry main$extern0
 fn main$extern0(p.0: int) -> int {
-  let t.1: tobj = extern std.Heap.get(p.0)
+  let t.1: tobj = extern std.Arena.get(p.0)
   let n.2: int = unbox t.1
   decref t.1
   return n.2
@@ -510,7 +510,7 @@ fn checked_calls_the_entries() {
 /// `eml_x_`のエントリを呼ばず、検査モードのCLIFはエントリを呼ぶ (docs/spec/native.mdの「行の下ろし方」)。
 #[test]
 fn a_get_used_as_a_value_calls_no_entry() {
-    let source = "import std.Heap (Heap, Ref, run_heap, new, get)
+    let source = "import std.Arena (Heap, Ref, NewArena (..), finish, ref, get)
 import std.List
 
 data Box a = | Box a
@@ -520,8 +520,9 @@ hide n x = if n <= 0 then Box x else hide (n - 1) x
 
 main : Unit -> <IO, Panic> Unit
 main () =
-  let total = run_heap (fn () ->
-    let refs = [new 1, new 2, new 3]
+  let New own = Arena.new ()
+  let total = finish own (fn rg ->
+    let refs = [ref rg 1, ref rg 2, ref rg 3]
     let Box read = hide 1 get
     let direct = List.fold (fn a b -> a + b) 0 (List.map get refs)
     List.fold (fn a b -> a + b) direct (List.map read refs))
@@ -532,7 +533,7 @@ main () =
     )));
     let getters: Vec<&str> = text
         .split("\n}\n")
-        .filter(|function| function.contains("extern std.Heap.get("))
+        .filter(|function| function.contains("extern std.Arena.get("))
         .filter_map(|function| {
             let header = function.lines().find(|line| line.contains("fn "))?;
             let name = header.split("fn ").nth(1)?.split('(').next()?;

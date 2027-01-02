@@ -1,6 +1,6 @@
 -- 通るテストだけの列。`Test.run`は戻るので、検査モードの終わりの確かめがこのファイルにかかる
 import std.Test
-import std.Heap (run_heap, new, get, set)
+import std.Arena (NewArena (..), finish, ref, get, set)
 
 render : List Int -> String
 render xs = match xs with
@@ -27,9 +27,10 @@ main () =
           let x2 = 2
 
           """ (render [1, 2]))
-    , Test.test "run_heap" (fn () ->
-        let n = run_heap (fn () ->
-          let r = new 1
+    , Test.test "finish" (fn () ->
+        let New own = Arena.new ()
+        let n = finish own (fn rg ->
+          let r = ref rg 1
           set r (get r + 41)
           Test.check "inside" (get r == 42)
           get r)

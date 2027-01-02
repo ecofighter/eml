@@ -10,3 +10,11 @@ error[E1033]: `extern` is only allowed in the standard library
   | ^^^^^^ user modules cannot declare externs
   |
   = help: remove `extern` and define the declaration in eml
+
+error[E1033]: `extern` is only allowed in the standard library
+ --> check-fail/names/extern_outside_std.em:5:1
+  |
+5 | extern effect S a
+  | ^^^^^^ user modules cannot declare externs
+  |
+  = help: remove `extern` and define the declaration in eml

@@ -1,14 +1,16 @@
--- `uf_var.em`と同じunion-findを、`std.Heap`のセルで書く。`parent`と`sizes`は節ごとに1つの`Ref`を持つ配列で、
--- `seed`と`comps`は`run_heap`の中の`var`である。引数N (既定は20000) 個の要素に2N回の併合を乱数で行い、残った成分の数を書く
+-- `uf_var.em`と同じunion-findを、`std.Arena`のセルで書く。`parent`と`sizes`は節ごとに1つの`Ref`を持つ配列で、
+-- `seed`と`comps`は領域の中の`var`である。引数N (既定は20000) 個の要素に2N回の併合を乱数で行い、残った成分の数を書く
 import std.Array
 import std.Env
-import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.Arena (Heap, Ref, NewArena (..), finish, ref, get, set)
 import std.String
 
 uf : Int -> Int -> <Panic> Int
-uf n m = run_heap (fn () ->
-  let parent = Array.tabulate n (fn i -> new i)
-  let sizes = Array.tabulate n (fn _ -> new 1)
+uf n m =
+  let New a = Arena.new ()
+  use rg <- finish a
+  let parent = Array.tabulate n (fn i -> ref rg i)
+  let sizes = Array.tabulate n (fn _ -> ref rg 1)
   var seed = 42
   var comps = n
   let find x =
@@ -33,7 +35,7 @@ uf n m = run_heap (fn () ->
       else
         set parent[b] a
         set sizes[a] (sa + sb))
-  comps)
+  comps
 
 main : Unit -> <IO, Panic> Unit
 main () =

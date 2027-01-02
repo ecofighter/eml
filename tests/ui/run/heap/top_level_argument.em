@@ -1,10 +1,10 @@
--- `h`について多相なトップレベルの関数は引数にできる。使うたびに具体化するので、地点の`h1`は外へ出ない。同じ地点に
+-- `h`について多相なトップレベルの関数は、ラムダの中で名札を渡して呼ぶ。呼ぶたびに具体化するので、地点の`h1`は外へ出ない。同じ地点に
 -- 何度入っても、毎回新しい領域になる
-import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.Arena (Heap, Ref, Region, NewArena (..), finish, ref, get, set)
 
-fill : Int -> Unit -> <Heap h, Panic> Int
-fill n () =
-  let r = new 0
+fill : Int -> Region h -> <Heap h, Panic> Int
+fill n rg =
+  let r = ref rg 0
   step r n
   get r
 
@@ -17,4 +17,4 @@ step r n =
 
 main : Unit -> <IO, Panic> Unit
 main () =
-  for 1 4 (fn i -> println (show (run_heap (fill i))))
+  for 1 4 (fn i -> println (show (let New own = Arena.new () in finish own (fn rg -> fill i rg))))

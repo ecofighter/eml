@@ -1,0 +1,26 @@
+# `:type`で問い合わせた型が名指す領域は、決まった領域と同じである。何も名指さない領域は、足りないrowがあれば断り、なければ
+# 空の領域になる。空の領域はrowに出ない (docs/spec/types.mdの「推論」)
+> import std.Arena (Region, Ref, Heap, get)
+> one : Option (Ref x Int) -> (Unit -> <Heap x | e> Int) -> <Heap x | e> Int
+. one r f = f ()
+.
+> runAndKeep : Region x -> (Unit -> <Heap x | e> Int) -> <Heap x | e> (Unit -> <e> Int)
+. runAndKeep g f =
+.   let n = f ()
+.   fn () -> n
+.
+> :type runAndKeep
+> :type fn g r -> runAndKeep g (fn () -> get r)
+> :type fn g f -> runAndKeep g f
+> :type fn r -> one (Some r) (fn () -> get r)
+> :type fn r s -> one (Some r) (fn () -> if get r == 0 then get s else 1)
+> :type one
+> :type one None
+> :type fn f -> one None f
+> :type fn r -> one None (fn () -> get r)
+> :type fn (r : Ref h Int) -> one None (fn () -> get r)
+> one None (fn () -> 1)
+> both : (Unit -> <Heap x> Int) -> <Heap x> Int
+. both f = f ()
+.
+> :type both

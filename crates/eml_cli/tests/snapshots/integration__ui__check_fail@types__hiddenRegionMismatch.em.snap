@@ -1,0 +1,67 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/hiddenRegionMismatch.em
+---
+error[E2001]: mismatched types
+  --> check-fail/types/hiddenRegionMismatch.em:37:19
+   |
+36 | param : Two -> <Panic> Tok h
+   |         -------------------- expected because of the signature of `param`
+37 | param (Two s _) = s
+   |        ------- `h1` is the region opened here
+   |                   ^ expected `Tok h`, found `Tok h1`
+   |
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2001]: mismatched types
+  --> check-fail/types/hiddenRegionMismatch.em:40:35
+   |
+40 | twice (Two s _) (Two t _) = Two s t
+   |        ------- `h1` is the region opened here
+   |                  ------- `h2` is the region opened here
+   |                             --- argument 2 of `Two`
+   |                                   ^ expected `Tok h1`, found `Tok h2`
+
+error[E2001]: mismatched types
+  --> check-fail/types/hiddenRegionMismatch.em:46:25
+   |
+44 |   let Parsed a s = parse 1
+   |       ---------- `h1` is the region opened here
+45 |   let Parsed b t = parse 2
+   |       ---------- `h2` is the region opened here
+46 |   let (x, a) = redeem t a
+   |                ------ argument 2 of `redeem`
+   |                         ^ expected `Owner h2`, found `Owner h1`
+
+error[E2001]: mismatched types
+  --> check-fail/types/hiddenRegionMismatch.em:47:25
+   |
+44 |   let Parsed a s = parse 1
+   |       ---------- `h1` is the region opened here
+45 |   let Parsed b t = parse 2
+   |       ---------- `h2` is the region opened here
+46 |   let (x, a) = redeem t a
+47 |   let (y, b) = redeem s b
+   |                ------ argument 2 of `redeem`
+   |                         ^ expected `Owner h1`, found `Owner h2`
+
+error[E2001]: mismatched types
+  --> check-fail/types/hiddenRegionMismatch.em:53:25
+   |
+51 | reopened (Parsed a t) =
+   |           ---------- `h1` is the region opened here
+52 |   let Parsed a u = Parsed a t
+   |       ---------- `h2` is the region opened here
+53 |   let (x, a) = redeem t a
+   |                ------ argument 2 of `redeem`
+   |                         ^ expected `Owner h1`, found `Owner h2`
+
+error[E2001]: mismatched types
+  --> check-fail/types/hiddenRegionMismatch.em:58:39
+   |
+58 |   | Two s _ :: Two t _ :: _ -> same s t
+   |     ------- `h1` is the region opened here
+   |                ------- `h2` is the region opened here
+   |                                ---- argument 2 of `same`
+   |                                       ^ expected `Tok h1`, found `Tok h2`

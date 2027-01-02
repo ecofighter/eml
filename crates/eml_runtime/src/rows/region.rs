@@ -1,4 +1,4 @@
-//! `std.Heap`の行のエントリ (docs/spec/stdlib.mdの「`std.Heap`」)。領域とchunkの形はここで決め、`get`、`set`、
+//! `std.Arena`の行のエントリ (docs/spec/stdlib.mdの「`std.Arena`」)。領域とchunkの形はここで決め、`get`、`set`、
 //! `swap`のエントリは番地を確かめてからslotに触る (docs/spec/object-model.mdの「領域とchunk」)。
 #![allow(unsafe_code)]
 
@@ -8,7 +8,7 @@ use eml_heap::layout::{
 use eml_heap::{Heap, HeapError, Kind, Meta, Mode, Word};
 use eml_sched::error::RunFault;
 
-/// chunkのtag。chunkを作るのは`region_alloc`だけで、拡張のscanと組で見分ける。見分けるのは診断のためで、安全の
+/// chunkのtag。chunkを作るのは`ref`だけで、拡張のscanと組で見分ける。見分けるのは診断のためで、安全の
 /// 役目はない (docs/spec/object-model.mdの「領域とchunk」)。
 pub(crate) const CHUNK_TAG: u16 = u16::MAX;
 
@@ -23,6 +23,7 @@ const USED: usize = data_raw_first(1, false);
 const NOT_ALIGNED: &str = "a cell address is not aligned to a slot";
 const NOT_LIVE: &str = "a cell address is not on a live block of this worker";
 const NOT_A_SLOT: &str = "a cell address is not a slot of a region chunk";
+const NOT_A_REGION: &str = "a region address is not on a live region of this worker";
 
 /// `meta`がchunkのものか。
 fn is_chunk(meta: Meta) -> bool {
@@ -45,7 +46,7 @@ unsafe fn slot<M: Mode>(heap: &Heap<M>, a: i64) -> Result<(Word, usize), RunFaul
     // SAFETY: `a`のページがこのヒープの`Control`に登録されていれば、ページの形が`a`に割り当てるブロックは、この
     // `Control`のヒープが切り出したもので、その切り出しはこの呼び出しよりhappens-beforeの辺で先に順序づく。型検査が
     // 守る前提 (docs/spec/lir.mdの「実行の前提」) により、`a`は生きている領域のchunkのslotの番地で、そのchunkは
-    // `region_alloc`が切り出し、番地は切り出した語の受け渡しと同じ辺で届くからである。呼び出しの間、この`Control`の
+    // `ref`が切り出し、番地は切り出した語の受け渡しと同じ辺で届くからである。呼び出しの間、この`Control`の
     // ヒープはどれも落ちず、凍結もされない。runのヒープはrunのスレッドをすべて待ってから落とし
     // (docs/spec/scheduler.mdの「runの手順」)、凍結は最初のエントリの前か読み込みのときにだけ起きる
     // (docs/spec/native.mdの「値と定数」、docs/spec/native.mdの「セッション」)
@@ -75,12 +76,40 @@ unsafe fn slot<M: Mode>(heap: &Heap<M>, a: i64) -> Result<(Word, usize), RunFaul
     Ok((w, p))
 }
 
+/// 名札`r`の領域。名札は領域の物体の語そのものである。検査モードでは、`r`がこのworkerの生きている領域であることを確かめる。
+/// 速いモードは確かめない。`r`が生きている領域であることは、型検査が守る前提である (docs/spec/lir.mdの「実行の前提」)。
+///
+/// # Safety
+/// `slot`と同じ。速いモードでは、`r`は`arenaOpen`が返した、まだ手放していない領域の語である。
+unsafe fn arena<M: Mode>(heap: &Heap<M>, r: Word) -> Result<Word, RunFault> {
+    if !M::CHECKED {
+        return Ok(r);
+    }
+    let refused = RunFault::Internal(NOT_A_REGION);
+    let a = r.bits();
+    if !a.is_multiple_of(8) {
+        return Err(refused);
+    }
+    // SAFETY: `slot`と同じ
+    let (w, p) = unsafe { heap.block_at(a.wrapping_add(slot_byte_offset(NEWEST))) }
+        .map_err(|_| RunFault::Internal(NOT_A_REGION))?;
+    // SAFETY: `block_at`の語は`word_in`を満たす。生きていることと持ち主は検査モードの操作が確かめる
+    unsafe {
+        let meta = heap.meta(w).map_err(|_| RunFault::Internal(NOT_A_REGION))?;
+        let region = p == NEWEST && meta.kind() == Kind::Data && meta.lin();
+        if !region || heap.is_unique(w) != Ok(true) {
+            return Err(refused);
+        }
+    }
+    Ok(w)
+}
+
 rows! {
     pub(crate) export const REGION_ENTRIES;
     type Error = RunFault;
 
     /// 空の領域。chunkの欄は`()`で、使ったslotの数は0である。
-    [plain] fn HeapRegionNew(ctx, _u: unit) -> obj {
+    [plain] fn HeapArenaNew(ctx, _u: unit) -> obj {
         let heap = ctx.heap_mut();
         let rg = heap.alloc_data(0, 1, 1, true);
         heap.set_raw(rg, USED, 0)?;
@@ -90,7 +119,8 @@ rows! {
     /// 領域`rg`に`x`を持つslotを作り、その番地を返す。今のchunkが満ちていれば、新しいchunkを作って古いchunkをつなぐ。
     /// 領域の欄を先に`()`に空けるので、古いchunkの参照は領域から新しいchunkのつなぎへ移り、数は変わらない
     /// (docs/spec/object-model.mdの「領域とchunk」)。
-    [plain] fn HeapRegionAlloc(ctx, rg: obj, x: tobj) -> int {
+    [plain] fn HeapNew(ctx, r: region, x: tobj) -> int {
+        let rg = arena(ctx.heap(), r)?;
         let heap = ctx.heap_mut();
         let c = heap.field(rg, NEWEST)?;
         let used = heap.raw(rg, USED)? as usize;
@@ -111,6 +141,22 @@ rows! {
         heap.set_field(chunk, EXTENDED_FIRST + j, x)?;
         heap.set_raw(rg, USED, j as u64)?;
         Ok((chunk.bits() + slot_byte_offset(EXTENDED_FIRST + j)) as i64)
+    }
+
+    /// 領域を手放す。すべてのchunkと、格納した値を解放する。
+    [plain] fn HeapArenaClose(ctx, rg: obj) -> unit {
+        ctx.heap_mut().decref(rg)?;
+        Ok(())
+    }
+
+    /// 領域をそのまま返す。
+    [plain] fn HeapArenaAfter(_, rg: obj) -> obj { Ok(rg) }
+
+    /// 領域の名札。領域の物体の語をそのまま返す。語はポインタのまま入口を通るので、`ref`は整数からポインタを
+    /// 作らない (docs/spec/native.mdの「エントリのABI」)。
+    [plain] fn HeapArenaOpen(ctx, rg: obj) -> region {
+        let _ = ctx.heap().meta(rg)?;
+        Ok(rg)
     }
 
     /// slotの値を複製して返す。slotは自分の参照を持ったままである。

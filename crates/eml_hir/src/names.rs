@@ -21,6 +21,8 @@ pub struct DisplayNames {
     effects: FxHashMap<EffectId, Shown>,
     constructors: FxHashMap<ConstructorId, Shown>,
     classes: FxHashMap<ClassId, Shown>,
+    /// モジュールが修飾子でだけ引けるエフェクトの、修飾子を付けた綴り (`Arena.Heap`)。ソースに足す名前を示す診断が使う。
+    qualified_effects: FxHashMap<(ModuleId, EffectId), String>,
     /// Preludeの`Unit`。要素のないタプルの表示はこの型の表示名である。
     unit: TypeDefId,
     /// モジュールごとの綴りの材料。添字は`ModuleId`である。
@@ -109,11 +111,33 @@ impl DisplayNames {
                 .iter()
                 .map(|&(id, definer, name)| (id, type_definers.shown(definer, name)))
                 .collect(),
+            qualified_effects: FxHashMap::default(),
             unit,
             modules,
             packages,
             test,
         }
+    }
+
+    pub(crate) fn set_qualified_effects(&mut self, names: FxHashMap<(ModuleId, EffectId), String>) {
+        self.qualified_effects = names;
+    }
+
+    /// `module`のソースに書くエフェクトの綴り。修飾した表示名と`E#1`のほかに綴りがなければ`None`である。importで名前を
+    /// 持ち込んでいないエフェクトも、宣言の名前で答える (docs/implementation/diagnostics.mdのE2002)。
+    pub fn written_effect<'a>(
+        &'a self,
+        module: ModuleId,
+        id: EffectId,
+        declared: &'a str,
+    ) -> Option<&'a str> {
+        let qualified = self.qualified_effects.get(&(module, id));
+        qualified
+            .map(String::as_str)
+            .or_else(|| match &self.effects[&id] {
+                Shown::Plain(text) if text == declared => Some(declared),
+                Shown::Plain(_) | Shown::Qualified { .. } => None,
+            })
     }
 
     /// 場所`at`から見た表示名。`at`は診断の主のラベルを持つモジュールで、`None`はエントリの場所である。主のラベルが

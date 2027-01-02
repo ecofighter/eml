@@ -1,0 +1,15 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaAbortReuse.em
+---
+error[E2002]: `get` performs `Heap h`, which the signature of `go` does not allow
+  --> check-fail/types/arenaAbortReuse.em:10:16
+   |
+ 5 | go : Arena h -> <Panic> Int
+   |      ---------------------- the row of this signature does not include it
+...
+10 |     | Err _ -> get p
+   |                ^^^^^ this call performs `Heap h`
+   |
+   = help: add `Arena.Heap h` to the row of the signature of `go`, as in `-> <Arena.Heap h> ...`

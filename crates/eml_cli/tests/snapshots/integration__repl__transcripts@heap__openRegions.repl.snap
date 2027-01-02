@@ -1,0 +1,50 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/heap/openRegions.repl
+---
+> import std.Arena (Region, Ref, Heap, get)
+> one : Option (Ref x Int) -> (Unit -> <Heap x | e> Int) -> <Heap x | e> Int
+. one r f = f ()
+.
+> runAndKeep : Region x -> (Unit -> <Heap x | e> Int) -> <Heap x | e> (Unit -> <e> Int)
+. runAndKeep g f =
+.   let n = f ()
+.   fn () -> n
+.
+> :type runAndKeep
+runAndKeep : Region a -> (Unit -> <Heap a | e> Int) -> <Heap a | e> Unit -> <e> Int
+> :type fn g r -> runAndKeep g (fn () -> get r)
+fn g r -> runAndKeep g (fn () -> get r) : Region a -> Ref b Int -> <Heap a, Heap b | e> Unit -> <Heap b | e> Int
+> :type fn g f -> runAndKeep g f
+fn g f -> runAndKeep g f : Region a -> (Unit -> <Heap a | e> Int) -> <Heap a | e> Unit -> <e> Int
+> :type fn r -> one (Some r) (fn () -> get r)
+fn r -> one (Some r) (fn () -> get r) : Ref a Int -> <Heap a> Int
+> :type fn r s -> one (Some r) (fn () -> if get r == 0 then get s else 1)
+fn r s -> one (Some r) (fn () -> if get r == 0 then get s else 1) : Ref a Int -> Ref b Int -> <Heap a, Heap b> Int
+> :type one
+one : Option (Ref a Int) -> (Unit -> <Heap a | e> Int) -> <Heap a | e> Int
+> :type one None
+one None : (Unit -> <e> Int) -> <e> Int
+> :type fn f -> one None f
+fn f -> one None f : (Unit -> <e> Int) -> <e> Int
+> :type fn r -> one None (fn () -> get r)
+fn r -> one None (fn () -> get r) : Ref a Int -> <Heap a> Int
+> :type fn (r : Ref h Int) -> one None (fn () -> get r)
+E1002 <input 4> 1:13 cannot find type variable `h`
+  <input 4> 1:13 not found in the signature
+  help: a type in a body can name only the variables of the signature; if `h` stands for a region that a pattern opens, leave the type out, take the part with a pattern, or move this code into a top-level function with the region in its signature
+> one None (fn () -> 1)
+1
+> both : (Unit -> <Heap x> Int) -> <Heap x> Int
+. both f = f ()
+.
+E1070 <input 5> 1:23 only `Heap` entries name the region `x`
+  <input 5> 1:23 a `Heap` entry does not name a region
+  help: write a row variable for these effects, such as `<e>`
+  help: or take a value whose type names the region, such as a `Ref x a` or a `Region x`
+> :type both
+E1001 <input 6> 1:1 cannot find value `both`
+  <input 6> 1:1 not found in this scope
+--- close ---
+no leaks

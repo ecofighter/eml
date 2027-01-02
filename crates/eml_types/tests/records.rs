@@ -488,26 +488,28 @@ fn projections_and_updates_of_one_record_type_constrain_the_fields_they_discard(
 // 「範囲の外へ出る閉包」)
 
 #[test]
-fn a_record_projected_inside_run_heap_and_again_outside_keeps_its_region_inside() {
-    let text = "import std.Heap (run_heap, new, get)\ndata Box a = | Box { v : Option a, w : Int }\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let b = Box { v = None, w = 1 }\n  let n = run_heap (fn () ->\n    let r = new 1\n    let x = b.v\n    let y = match x with\n      | Some q -> get q\n      | None -> 0\n    y + b.w)\n  let z = b.v\n  println (show n)";
+fn a_record_projected_inside_finish_and_again_outside_keeps_its_region_inside() {
+    let text = "import std.Arena (NewArena (..), finish, ref, get)\ndata Box a = | Box { v : Option a, w : Int }\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let b = Box { v = None, w = 1 }\n  let n = (let New own = Arena.new () in finish own (fn rg ->\n    let r = ref rg 1\n    let x = if True then b.v else Some r\n    let y = match x with\n      | Some q -> get q\n      | None -> 0\n    y + b.w))\n  let z = b.v\n  println (show n)";
     insta::assert_snapshot!(diagnostics(text), @"
-    E2024 11:19 a value of the region `h1` can escape its `run_heap`
-      11:19 here the type of `b` comes to mention `h1`
-      6:7 `b` is bound outside `run_heap`
-      7:11 the region `h1` of this `run_heap`
-      note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
+    E2024 9:35 a value of the region `h1` can escape the pattern that opened it
+      9:35 here the type of `b` comes to mention `h1`
+      6:7 `b` is bound outside the scope of this pattern
+      7:16 the region `h1` is opened here
+      note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+      help: return it together with its `Arena`, in a `data` that hides the region
     ");
 }
 
 #[test]
-fn a_record_projected_outside_run_heap_and_updated_inside_keeps_its_region_inside() {
-    let text = "import std.Heap (run_heap, new, get)\ndata Box a = | Box { v : Option a, w : Int }\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let b = Box { v = None, w = 1 }\n  let z = b.w\n  let n = run_heap (fn () ->\n    let r = new 1\n    let y = match b.v with\n      | Some q -> get q\n      | None -> 0\n    let c = { b | v = Some r }\n    y + b.w)\n  let z2 = b.v\n  println (show n)";
+fn a_record_projected_outside_finish_and_updated_inside_keeps_its_region_inside() {
+    let text = "import std.Arena (NewArena (..), finish, ref, get)\ndata Box a = | Box { v : Option a, w : Int }\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let b = Box { v = None, w = 1 }\n  let z = b.w\n  let n = (let New own = Arena.new () in finish own (fn rg ->\n    let r = ref rg 1\n    let y = match b.v with\n      | Some q -> get q\n      | None -> 0\n    let c = { b | v = Some r }\n    y + b.w))\n  let z2 = b.v\n  println (show n)";
     insta::assert_snapshot!(diagnostics(text), @"
-    E2024 11:19 a value of the region `h1` can escape its `run_heap`
-      11:19 here the type of `b` comes to mention `h1`
-      6:7 `b` is bound outside `run_heap`
-      8:11 the region `h1` of this `run_heap`
-      note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
+    E2024 13:23 a value of the region `h1` can escape the pattern that opened it
+      13:23 here the type of `b` comes to mention `h1`
+      6:7 `b` is bound outside the scope of this pattern
+      8:16 the region `h1` is opened here
+      note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+      help: return it together with its `Arena`, in a `data` that hides the region
     ");
 }
 
@@ -537,8 +539,8 @@ fn a_record_updated_in_the_scope_of_a_var_keeps_the_var_inside() {
 }
 
 #[test]
-fn records_projected_on_both_sides_of_run_heap_are_accepted() {
+fn records_projected_on_both_sides_of_finish_are_accepted() {
     // devビルドでは、誤りのない本体のどの式の型も`check_contained`が範囲の外の定数を探す
-    let text = "import std.Heap (run_heap, new, get)\ndata Box a = | Box { v : Option a, w : Int }\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let b = Box { v = Some 1, w = 1 }\n  let n = run_heap (fn () ->\n    let r = new 1\n    let c = Box { v = Some (get r), w = 2 }\n    let d = Box { v = Some r, w = 3 }\n    let t = match d.v with\n      | Some q -> get q + d.w\n      | None -> 0\n    get r + b.w + c.w + t)\n  let c2 = run_heap (fn () ->\n    let r = new 5\n    let c = Box { v = Some (get r), w = 2 }\n    let t = c.w\n    { c | w = t + b.w })\n  let z = match b.v with\n    | Some k -> k\n    | None -> 0\n  let z2 = match c2.v with\n    | Some k -> k + c2.w\n    | None -> 0\n  println (show (n + z + z2))";
+    let text = "import std.Arena (NewArena (..), finish, ref, get)\ndata Box a = | Box { v : Option a, w : Int }\n\nmain : Unit -> <IO, Panic> Unit\nmain () =\n  let b = Box { v = Some 1, w = 1 }\n  let n = (let New own = Arena.new () in finish own (fn rg ->\n    let r = ref rg 1\n    let c = Box { v = Some (get r), w = 2 }\n    let d = Box { v = Some r, w = 3 }\n    let t = match d.v with\n      | Some q -> get q + d.w\n      | None -> 0\n    get r + b.w + c.w + t))\n  let c2 = (let New own = Arena.new () in finish own (fn rg ->\n    let r = ref rg 5\n    let c = Box { v = Some (get r), w = 2 }\n    let t = c.w\n    { c | w = t + b.w }))\n  let z = match b.v with\n    | Some k -> k\n    | None -> 0\n  let z2 = match c2.v with\n    | Some k -> k + c2.w\n    | None -> 0\n  println (show (n + z + z2))";
     assert_eq!(diagnostics(text), "");
 }

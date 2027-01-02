@@ -31,7 +31,7 @@ pub(crate) struct Context {
     /// 求める。
     pub data_kinds: Arc<ItemMap<TypeDef, DataKind>>,
     pub operation_multiplicities: ItemMap<Operation, Multiplicity>,
-    /// 型構成子とエフェクトの型引数ごとの、領域か (docs/spec/types.mdの「許しのラベルを決める」)。
+    /// 型構成子とエフェクトの型引数ごとの、領域か (docs/spec/types.mdの「領域の型引数」)。
     pub type_regions: ItemMap<TypeDef, Vec<bool>>,
     pub effect_regions: ItemMap<EffectDef, Vec<bool>>,
 }

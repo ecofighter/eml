@@ -132,6 +132,10 @@ impl Table<'_> {
 
     /// 呼び出し先のrow`from`を今のrow`to`に含める。後で成り立たないと分かるかもしれない包含は、番号`call`を持つ。
     pub fn include(&mut self, from: &Row, to: &Row, call: Option<u32>) -> Result<(), UnifyError> {
+        debug_assert!(
+            self.permits_settled(),
+            "permissions of the last call still to settle"
+        );
         self.asked += 1;
         // 閉じた小さいrowを持つ呼び出しがほとんどなので、何も決めない包含をここで終える
         if from.tail == Tail::Closed

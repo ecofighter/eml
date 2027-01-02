@@ -1,12 +1,12 @@
--- E2026: `Heap h1`を持つ閉包が操作のrow変数`e`を通って`run_heap`の外へ出る
-import std.Heap (run_heap, new, get)
+-- E2026: `Heap h1`を持つ閉包が操作のrow変数`e`を通って`finish`の外へ出る
+import std.Arena (NewArena (..), finish, ref, get)
 
 effect R where
   xchg : (Unit -> <e> Int) -> Option (Unit -> <e> Int)
 
 site : Int -> <R, Panic> Int
-site n = run_heap (fn () ->
-  let r = new n
+site n = let New own = Arena.new () in finish own (fn rg ->
+  let r = ref rg n
   match xchg (fn () -> get r) with
     | Some old -> old ()
     | None -> 0)

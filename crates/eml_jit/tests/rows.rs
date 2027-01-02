@@ -18,9 +18,9 @@ fn kind_of(repr: Repr) -> Kind {
     }
 }
 
-/// どの行も家を1つだけ持つ。`INLINE`の48の行はインラインに展開し、`ATOMIC`の3つの行 (`std.Atomic`の`add`、`load`、
-/// `store`) はアトミックな命令に下ろし、`GUARDED`の24の行は見張りと速い道に下ろし、`CELL`の3つの行 (`std.Heap`の`get`、
-/// `set`、`swap`) はslotの読み書きに下ろし、`Par`はexternの文にならず、ほかの264の行は呼ぶ。`Par`のほかのどの行も、記述子の種類が行の種類と等しいエントリ`eml_x_<Variant>`をちょうど1つ持ち、
+/// どの行も家を1つだけ持つ。`INLINE`の49の行はインラインに展開し、`ATOMIC`の3つの行 (`std.Atomic`の`add`、`load`、
+/// `store`) はアトミックな命令に下ろし、`GUARDED`の24の行は見張りと速い道に下ろし、`CELL`の3つの行 (`std.Arena`の`get`、
+/// `set`、`swap`) はslotの読み書きに下ろし、`Par`はexternの文にならず、ほかの266の行は呼ぶ。`Par`のほかのどの行も、記述子の種類が行の種類と等しいエントリ`eml_x_<Variant>`をちょうど1つ持ち、
 /// 生成したコードはそのエントリを通ってだけ行の本体に届く。インラインの行、アトミックな行、セルの行のエントリは、生成した速い
 /// コードは呼ばず、ガードした行のエントリは遅い道でだけ呼ぶ (docs/spec/native.mdの「行の下ろし方」)。
 #[test]
@@ -58,13 +58,13 @@ fn the_rows_are_partitioned() {
     }
     assert_eq!(
         (inline, called, par, atomic, guarded, cell),
-        (48, 264, 1, 3, 24, 3)
+        (49, 266, 1, 3, 24, 3)
     );
     let rows = entries
         .iter()
         .filter(|e| e.symbol.starts_with("eml_x_") && !e.symbol.starts_with("eml_x_c_"))
         .count();
-    assert_eq!(rows, 342);
+    assert_eq!(rows, 345);
 }
 
 #[test]
@@ -256,10 +256,20 @@ fn repr_text(repr: Repr) -> &'static str {
     }
 }
 
-/// `INLINE`の行ごとに、その行1つだけを持つ関数`r<i>`を並べたプログラム。行を1回の読み込みにまとめる。
+/// `INLINE`のうち、即値と生の数だけを取って返す行とその番号。領域の物体を取る`arenaAfter`は、`std.Arena`のプログラムの
+/// テストが流す。
+fn word_rows() -> impl Iterator<Item = (usize, Extern)> {
+    INLINE
+        .iter()
+        .map(|&(ext, _)| ext)
+        .enumerate()
+        .filter(|&(_, ext)| ext != Extern::HeapArenaAfter)
+}
+
+/// `word_rows`の行ごとに、その行1つだけを持つ関数`r<i>`を並べたプログラム。行を1回の読み込みにまとめる。
 fn one_row_functions() -> String {
     let mut text = MAIN.to_string();
-    for (i, (ext, _)) in INLINE.iter().enumerate() {
+    for (i, ext) in word_rows() {
         let row = ext.row();
         let params: Vec<String> = row
             .params
@@ -478,7 +488,7 @@ fn entry$main() -> unit {
 }
 
 /// 行の家を、`lowering`の表から作らずに手で書いた行で確かめる。`std.Atomic`の`add`、`load`、`store`はアトミックな命令に
-/// 下ろし、`new`は呼ぶ。`std.Heap`の`get`はslotの読み書きに下ろし、`region_alloc`は呼ぶ。算術の行と、型を変えずに語を返す移し (`std.Chan`と`std.Async`の`cell`の行を含む) はインラインに展開するが、`FloatMod`は呼ぶ。長さ、バイト、文字、配列の要素を読む行、配列の要素を書く行、添字を確かめる行は見張りと速い道に下ろす。タスクの行も呼び、`Par`はexternの文にならない
+/// 下ろし、`new`は呼ぶ。`std.Arena`の`get`はslotの読み書きに下ろし、`ref`は呼ぶ。算術の行と、型を変えずに語を返す移し (`std.Chan`と`std.Async`の`cell`の行を含む) はインラインに展開するが、`FloatMod`は呼ぶ。長さ、バイト、文字、配列の要素を読む行、配列の要素を書く行、添字を確かめる行は見張りと速い道に下ろす。タスクの行も呼び、`Par`はexternの文にならない
 /// (docs/spec/native.mdの「行の下ろし方」)。
 #[test]
 fn inline_and_called_rows_are_supported() {
@@ -493,7 +503,7 @@ fn inline_and_called_rows_are_supported() {
         (Extern::AtomicLoad, Lowering::Atomic(Atomic::Load)),
         (Extern::AtomicStore, Lowering::Atomic(Atomic::Store)),
         (Extern::AtomicNew, Lowering::Called),
-        (Extern::HeapRegionAlloc, Lowering::Called),
+        (Extern::HeapNew, Lowering::Called),
         (Extern::HeapGet, Lowering::Cell(Cell::Get)),
         (
             Extern::StrByteLength,
@@ -572,9 +582,10 @@ fn the_inline_table_is_the_arithmetic_list_and_the_cell_moves() {
         Extern::FloatGe,
         Extern::BoolEq,
         Extern::BoolNe,
+        Extern::HeapArenaAfter,
         Extern::HeapRefEq,
     ];
-    assert_eq!(expected.len(), 48);
+    assert_eq!(expected.len(), 49);
     rows.sort_by_key(|row| *row as usize);
     expected.sort_by_key(|row| *row as usize);
     assert_eq!(rows, expected);
@@ -694,7 +705,7 @@ fn eml_heap_cases(ext: Extern) -> Vec<(Vec<Arg>, Result<Arg, RunFault>)> {
 /// `INLINE`のすべての行の、引数の組と`eml_heap::externs`の答え。
 fn every_eml_heap_case() -> Vec<Case> {
     let mut all = Vec::new();
-    for (i, &(ext, _)) in INLINE.iter().enumerate() {
+    for (i, ext) in word_rows() {
         for (args, expected) in eml_heap_cases(ext) {
             all.push(Case {
                 ext,

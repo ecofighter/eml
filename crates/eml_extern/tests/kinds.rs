@@ -24,11 +24,12 @@ fn the_unr_extern_types_are_the_closed_list() {
             "core.Prelude.String",
             "core.Prelude.UnboxedArray",
             "core.Prelude.Unit",
+            "std.Arena.Ref",
+            "std.Arena.Region",
             "std.Async.Cell",
             "std.Async.Scope",
             "std.Atomic.Counter",
             "std.Chan.Chan",
-            "std.Heap.Ref",
         ]
     );
 }

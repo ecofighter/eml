@@ -11,7 +11,7 @@ use eml_syntax::{AstPtr, Parse, SyntaxKind, SyntaxToken, ast};
 use rustc_hash::FxHashMap;
 
 use crate::codes;
-use crate::hir::ParamSort;
+use crate::hir::{HiddenVar, ParamSort};
 
 /// 1つのファイルのトップレベルの宣言。各並びはソースの順で、モジュールの中の item の局所の番号の順でもある。
 #[derive(Debug)]
@@ -128,6 +128,8 @@ pub struct ConstructorItem {
     pub name: String,
     pub name_range: TextRange,
     pub ptr: AstPtr<ast::Alt>,
+    /// `forall h.`で隠した変数。
+    pub hidden: Vec<HiddenVar>,
     /// 演算子の名前の中置のコンストラクタ (`Int :+ Chain`) か。
     pub infix: bool,
 }
@@ -464,6 +466,15 @@ pub fn item_tree(file: FileId, parse: &Parse) -> (ItemTree, Vec<Diagnostic>) {
                     .flat_map(|deriving| deriving.classes())
                     .map(|class| (AstPtr::new(&class), class.range()))
                     .collect();
+                let params = params(
+                    file,
+                    // 名前のない row の型引数はパーサが報告済み
+                    item.type_params().filter_map(|param| match param {
+                        ast::TypeParam::Type(name) => Some((name, ParamSort::Type)),
+                        ast::TypeParam::Row(row) => Some((row.name()?, ParamSort::Row)),
+                    }),
+                    &mut diagnostics,
+                );
                 let constructors = item
                     .alts()
                     .filter_map(|alt| {
@@ -477,6 +488,7 @@ pub fn item_tree(file: FileId, parse: &Parse) -> (ItemTree, Vec<Diagnostic>) {
                             name: name.text().to_string(),
                             name_range: name.text_range(),
                             ptr: AstPtr::new(&alt),
+                            hidden: hidden_vars(file, &alt, &params, &mut diagnostics),
                             infix,
                         })
                     })
@@ -494,15 +506,7 @@ pub fn item_tree(file: FileId, parse: &Parse) -> (ItemTree, Vec<Diagnostic>) {
                             .is_some_and(|keyword| has_child(&keyword, SyntaxKind::C_DROP)),
                     ),
                     c_drop: c_string(item.c_drop()),
-                    params: params(
-                        file,
-                        // 名前のない row の型引数はパーサが報告済み
-                        item.type_params().filter_map(|param| match param {
-                            ast::TypeParam::Type(name) => Some((name, ParamSort::Type)),
-                            ast::TypeParam::Row(row) => Some((row.name()?, ParamSort::Row)),
-                        }),
-                        &mut diagnostics,
-                    ),
+                    params,
                     has_constructors: item.has_constructors(),
                     kind: item.kind().and_then(|annot| annot.name_ref()).map(|name| {
                         let token = name.token();
@@ -912,6 +916,34 @@ fn params<T>(
         }
     }
     params
+}
+
+/// コンストラクタが`forall h.`で隠した変数。前の変数か宣言の型引数と同じ名前はE1003にして除く。
+fn hidden_vars(
+    file: FileId,
+    alt: &ast::Alt,
+    params: &[(String, TextRange, ParamSort)],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<HiddenVar> {
+    let mut hidden: Vec<HiddenVar> = Vec::new();
+    for name in alt.hidden().into_iter().flat_map(|vars| vars.names()) {
+        let token = name.token();
+        let (text, range) = (token.text(), token.text_range());
+        let first = params
+            .iter()
+            .map(|(name, range, _)| (name, *range))
+            .chain(hidden.iter().map(|var| (&var.name, var.range)))
+            .find(|(name, _)| *name == text)
+            .map(|(_, range)| range);
+        match first {
+            Some(first) => diagnostics.push(duplicate(file, text, first, range)),
+            None => hidden.push(HiddenVar {
+                name: text.to_string(),
+                range,
+            }),
+        }
+    }
+    hidden
 }
 
 /// 同じ名前空間の定義の重複 (docs/spec/modules.md の「名前空間」)。トップレベルの定義と、宣言の中の型引数に使う。

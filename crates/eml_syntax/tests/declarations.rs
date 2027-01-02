@@ -1110,3 +1110,69 @@ fn attributes_without_an_abi_are_e0018() {
     ]
     "#);
 }
+
+/// 領域を隠すコンストラクタの形と、点のない形からの回復 (docs/spec/types.mdの「隠した領域」)。
+#[test]
+fn a_constructor_can_hide_regions() {
+    insta::assert_snapshot!(shape("data N = | A | forall h g. N (T h g)"), @r#"
+    SOURCE_FILE
+      DATA_ITEM
+        DATA_KW "data"
+        NAME
+          UIDENT "N"
+        EQ "="
+        ALT
+          PIPE "|"
+          NAME
+            UIDENT "A"
+        ALT
+          PIPE "|"
+          HIDDEN_VARS
+            FORALL_KW "forall"
+            NAME
+              LIDENT "h"
+            NAME
+              LIDENT "g"
+            DOT "."
+          NAME
+            UIDENT "N"
+          PAREN_TYPE
+            L_PAREN "("
+            APP_TYPE
+              PATH
+                NAME_REF
+                  UIDENT "T"
+              VAR_TYPE
+                LIDENT "h"
+              VAR_TYPE
+                LIDENT "g"
+            R_PAREN ")"
+    "#);
+    insta::assert_snapshot!(shape("data N = | forall h N (T h)"), @r#"
+    SOURCE_FILE
+      DATA_ITEM
+        DATA_KW "data"
+        NAME
+          UIDENT "N"
+        EQ "="
+        ALT
+          PIPE "|"
+          HIDDEN_VARS
+            FORALL_KW "forall"
+            NAME
+              LIDENT "h"
+          NAME
+            UIDENT "N"
+          PAREN_TYPE
+            L_PAREN "("
+            APP_TYPE
+              PATH
+                NAME_REF
+                  UIDENT "T"
+              VAR_TYPE
+                LIDENT "h"
+            R_PAREN ")"
+    ---
+    E0011 1:21 expected `.` after the hidden regions
+    "#);
+}

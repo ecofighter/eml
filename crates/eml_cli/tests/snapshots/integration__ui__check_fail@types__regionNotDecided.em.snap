@@ -1,0 +1,129 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/regionNotDecided.em
+---
+error[E2027]: the region `x` of `one` is not decided here
+  --> check-fail/types/regionNotDecided.em:16:13
+   |
+ 6 | one : Option (Ref x Int) -> (Unit -> <Heap x> Int) -> <Heap x> Int
+   |       ------------------ this argument names `x`
+...
+16 | noneArg r = one None (fn () -> get r)
+   |             ^^^ no value here names the region
+   |                                ----- the function here performs `Heap h`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: write the type of argument 1 of `one`, as in `let x : Option (Ref h Int) = ..`
+
+error[E2027]: the region `x` of `oneTurned` is not decided here
+  --> check-fail/types/regionNotDecided.em:19:14
+   |
+ 9 | oneTurned : (Unit -> <Heap x> Int) -> List (Ref x Int) -> <Heap x> Int
+   |                                       ---------------- this argument names `x`
+...
+19 | laterArg r = oneTurned (fn () -> get r) []
+   |              ^^^^^^^^^ no value here names the region
+   |                                  ----- the function here performs `Heap h`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: write the type of argument 2 of `oneTurned`, as in `let x : List (Ref h Int) = ..`
+
+error[E2027]: the regions `x` and `y` of `two` are not decided here
+  --> check-fail/types/regionNotDecided.em:22:15
+   |
+12 | two : Option (Ref x Int) -> Option (Ref y Int) -> (Unit -> <Heap x, Heap y> Int) -> <Heap x, Heap y> Int
+   |       ------------------ this argument names `x`
+   |                             ------------------ this argument names `y`
+...
+22 | noneTwo r s = two None None (fn () -> if get r == 0 then get s else 1)
+   |               ^^^ no value here names the regions
+   |                                          ----- the function here performs `Heap h`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: write the type of argument 1 of `two`, as in `let x : Option (Ref h Int) = ..`
+   = help: write the type of argument 2 of `two`, as in `let x : Option (Ref k Int) = ..`
+
+error[E2027]: the region `y` of `two` is not decided here
+  --> check-fail/types/regionNotDecided.em:26:19
+   |
+12 | two : Option (Ref x Int) -> Option (Ref y Int) -> (Unit -> <Heap x, Heap y> Int) -> <Heap x, Heap y> Int
+   |                             ------------------ this argument names `y`
+...
+26 | someAndNone r s = two (Some r) None (fn () -> if get r == 0 then get s else 1)
+   |                   ^^^ no value here names the region
+   |                                                                  ----- the function here performs `Heap k`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: write the type of argument 2 of `two`, as in `let x : Option (Ref k Int) = ..`
+
+error[E2027]: the region `h` of `Asking` is not decided here
+  --> check-fail/types/regionNotDecided.em:36:14
+   |
+31 | data Asking h = Asking (Unit -> <Ask (Ref h Int), Heap h> Int)
+   |                         ------------------------------------- this argument names `h`
+...
+36 |   let held = Asking (fn () -> get r)
+   |              ^^^^^^ no value here names the region
+   |                               ----- the function here performs `Heap h`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: write the type where the value is bound, as in `let x : Asking h = Asking ..`, or build it in a function whose signature names the region
+
+error[E2027]: the region `h` of `Job` is not decided here
+  --> check-fail/types/regionNotDecided.em:47:22
+   |
+47 | untypedJob r = match Job (fn () -> get r) with
+   |                      ^^^ no value here names the region
+   |                                    ----- the function here performs `Heap h`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: only the result names `h`: write the type where the value is bound, as in `let x : Job h = Job ..`, or build it in a function whose signature names the region
+
+error[E2027]: the region `h` of `Conf` is not decided here
+  --> check-fail/types/regionNotDecided.em:53:18
+   |
+50 | data Conf h = Conf { trace : Option (Ref h Int), onDone : Unit -> <Heap h> Int }
+   |                              ------------------ this argument names `h`
+...
+53 | untypedConf r = (Conf { trace = None, onDone = fn () -> get r }.onDone) ()
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no value here names the region
+   |                                                         ----- the function here performs `Heap h`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: write the type where the value is bound, as in `let x : Conf h = Conf ..`, or build it in a function whose signature names the region
+
+error[E2027]: the region of a `Heap` entry is not decided here
+  --> check-fail/types/regionNotDecided.em:58:44
+   |
+58 | hiddenByNone r = match Kept None (fn () -> get r) with
+   |                                            ^^^^^ the function here performs `Heap h`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: write the type of the value that names the region where it is bound
+
+error[E2027]: the region `h` of `step` is not decided here
+  --> check-fail/types/regionNotDecided.em:67:20
+   |
+67 |   let f = fn () -> step (fn () -> get r)
+   |                    ^^^^ no value here names the region
+   |                                   ----- the function here performs `Heap h`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: write the type of the local function around this call, with the region in its entry `Steps`
+
+error[E2027]: the region `x` of `one` is not decided here
+  --> check-fail/types/regionNotDecided.em:76:5
+   |
+ 6 | one : Option (Ref x Int) -> (Unit -> <Heap x> Int) -> <Heap x> Int
+   |       ------------------ this argument names `x`
+...
+73 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+...
+76 |     one None (fn () -> get r))
+   |     ^^^ no value here names the region
+   |                        ----- the function here performs `Heap h1`
+   |
+   = note: a `Heap` entry of an effect row never decides a region; a value whose type names the region does
+   = help: the region opened here has no name; move this into a top-level function whose signature names the region, and write the type of argument 1 of `one` there

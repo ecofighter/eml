@@ -1,0 +1,21 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaFieldBelowOpening.em
+---
+error[E2013]: the type of this value must be known to access its field `code`
+  --> check-fail/types/arenaFieldBelowOpening.em:11:46
+   |
+11 |   let count = fn b -> List.length (Arena.get b.code)
+   |                                              ^ the type of this value is not known here
+   |
+   = help: annotate the type of the parameter, as in `fn (b : T) -> …`
+   = help: a region opened by a pattern has no name to write in `T`; if `T` needs one, take the field with a pattern, as in `fn (C { code }) -> …`, or move this code into a top-level function with the region in its signature
+
+error[E2013]: the type of this value must be known to access its field `code`
+  --> check-fail/types/arenaFieldBelowOpening.em:16:46
+   |
+16 |   let count = fn x -> List.length (Arena.get x.code)
+   |                                              ^ the type of this value is not known here
+   |
+   = help: annotate the type of the parameter, as in `fn (x : T) -> …`

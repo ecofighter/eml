@@ -36,6 +36,12 @@ pub(crate) struct Refusal {
 }
 
 impl Table<'_> {
+    /// 前の公開の呼び出しが、変えた集合を残すか戻すかを決め終えているか。公開の呼び出しの始まりで確かめる。失敗を戻す所が、
+    /// 残した集合まで戻さないためである。
+    pub(super) fn permits_settled(&self) -> bool {
+        self.permits.trail.is_empty()
+    }
+
     /// 推論用のrow変数で終わるなら、その変数。
     fn open_var(&self, row: &Row) -> Option<RowVar> {
         match row.tail {

@@ -7,21 +7,21 @@ use super::{NameKind, NameUse, not_found, path_name, unresolved};
 use crate::codes;
 use crate::def_map::{Resolved, Resolver};
 use crate::hir::{
-    CWidth, Generics, ParamSort, RowRef, RowVarDecl, RowVarId, TypeRef, TypeRefId, TypeRefKind,
-    TypeVarDecl, TypeVarId, WrittenLabels,
+    CWidth, Generics, HiddenVar, ParamSort, RowRef, RowVarDecl, RowVarId, TypeRef, TypeRefId,
+    TypeRefKind, TypeVarDecl, TypeVarId, WrittenLabels,
 };
 use crate::program::{TypeDefId, TypeItem};
 
 /// 型変数と row 変数の名前の引き方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Vars {
+pub(super) enum Vars<'a> {
     /// シグネチャ。新しい変数の名前を表に入れる。
     Define,
     /// 本体の注釈。シグネチャの表にある名前だけを使える (docs/spec/types.md の「推論」)。
     Signature,
     /// `data` の宣言のフィールド。宣言の型引数だけを使える。row の末尾には宣言の row の型引数だけを書ける
-    /// (docs/spec/types.md の「row の型引数」)。
-    Data,
+    /// (docs/spec/types.md の「row の型引数」)。`hidden`はこのコンストラクタが隠した領域で、`first`から番号が付く。
+    Data { hidden: &'a [HiddenVar], first: u32 },
 }
 
 pub(super) struct TypeLowering<'a> {
@@ -29,7 +29,7 @@ pub(super) struct TypeLowering<'a> {
     pub types: &'a mut Arena<TypeRef>,
     pub generics: &'a mut Generics,
     pub items: Resolver<'a>,
-    pub vars: Vars,
+    pub vars: Vars<'a>,
     /// `pub` の item の型を変換するときの、その item の名前。型に同じモジュールの `pub` でない型かエフェクトが現れたら
     /// E1032 にする (docs/spec/modules.md の「公開の範囲」)。`pub` でない item と本体の注釈では `None` である。
     pub public_item: Option<&'a str>,
@@ -343,6 +343,9 @@ impl TypeLowering<'_> {
 
     fn type_var(&mut self, name: &SyntaxToken, range: TextRange) -> TypeRefKind {
         let text = name.text();
+        if let Some(index) = self.hidden(text) {
+            return TypeRefKind::Hidden(index);
+        }
         if let Some(id) = self.generics.type_var(text) {
             return TypeRefKind::Var(id);
         }
@@ -352,17 +355,43 @@ impl TypeLowering<'_> {
             });
             return TypeRefKind::Var(id);
         }
-        self.diagnostics.push(Diagnostic::error(
+        let mut diagnostic = Diagnostic::error(
             codes::UNDEFINED_TYPE,
             format!("cannot find type variable `{text}`"),
             Label::new(self.file, range, self.undeclared()),
-        ));
+        );
+        if let Vars::Data { .. } = self.vars {
+            diagnostic = diagnostic.with_help(format!(
+                "to hide a region, write `forall {text}.` before the constructor"
+            ));
+        }
+        // パターンが開いた領域には、本体に書ける名前がない (docs/spec/types.mdの「隠した領域」)
+        if self.vars == Vars::Signature {
+            diagnostic = diagnostic.with_help(format!(
+                "a type in a body can name only the variables of the signature; if `{text}` stands for a region that a pattern opens, leave the type out, take the part with a pattern, or move this code into a top-level function with the region in its signature"
+            ));
+        }
+        self.diagnostics.push(diagnostic);
         TypeRefKind::Error
+    }
+
+    /// このコンストラクタが隠した変数`name`の番号。
+    fn hidden(&self, name: &str) -> Option<u32> {
+        let Vars::Data { hidden, first } = self.vars else {
+            return None;
+        };
+        let index = hidden.iter().position(|var| var.name == name)?;
+        Some(first + index as u32)
     }
 
     fn row_var(&mut self, name: &SyntaxToken) -> Option<RowVarId> {
         let text = name.text();
         let range = name.text_range();
+        if self.hidden(text).is_some() {
+            self.diagnostics
+                .push(not_a_region(self.file, text, range, "used as a row here"));
+            return None;
+        }
         let found = self.generics.row_var(text);
         let define = self.vars == Vars::Define;
         if found.is_none() && !define {
@@ -383,7 +412,7 @@ impl TypeLowering<'_> {
     /// 表にない変数の名前を書いたときのラベル。
     fn undeclared(&self) -> &'static str {
         match self.vars {
-            Vars::Data => "not a parameter of this `data` declaration",
+            Vars::Data { .. } => "not a parameter of this `data` declaration",
             Vars::Define | Vars::Signature => "not found in the signature",
         }
     }
@@ -393,11 +422,26 @@ impl TypeLowering<'_> {
     }
 }
 
+/// 隠した変数`name`が領域でない (E1067)。隠せるのは領域だけである (docs/spec/types.mdの「隠した領域」)。
+pub(super) fn not_a_region(
+    file: FileId,
+    name: &str,
+    range: TextRange,
+    label: &'static str,
+) -> Diagnostic {
+    Diagnostic::error(
+        codes::HIDDEN_NOT_REGION,
+        format!("`{name}` is hidden but is not a region"),
+        Label::new(file, range, label),
+    )
+    .with_note("only a region can be hidden, as `h` in `forall h. New (Arena h)`")
+}
+
 /// 型に現れる型変数を、現れるたびに `visit` に渡す。関数型の row に書いたエフェクトの型引数も、型に現れるものに
 /// 数える (docs/spec/declarations.md の「宣言の検査」)。木の深さは E0013 で抑えられているので再帰でたどる。
 pub fn visit_type_vars(types: &Arena<TypeRef>, id: TypeRefId, visit: &mut impl FnMut(TypeVarId)) {
     match &types[id].kind {
-        TypeRefKind::Error => {}
+        TypeRefKind::Error | TypeRefKind::Hidden(_) => {}
         TypeRefKind::Var(var) => visit(*var),
         TypeRefKind::Con(_, args, rows) => {
             for &arg in args {
@@ -444,7 +488,10 @@ pub(super) fn has_error(types: &Arena<TypeRef>) -> bool {
             row: RowRef::Error, ..
         } => true,
         TypeRefKind::Con(_, _, rows) => rows.contains(&RowRef::Error),
-        TypeRefKind::Var(_) | TypeRefKind::Fn { .. } | TypeRefKind::Tuple(_) => false,
+        TypeRefKind::Var(_)
+        | TypeRefKind::Hidden(_)
+        | TypeRefKind::Fn { .. }
+        | TypeRefKind::Tuple(_) => false,
     })
 }
 

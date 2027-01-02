@@ -282,7 +282,7 @@ struct RigidInfo {
     /// `Unr`、結果の型にだけ現れれば `Poly` である
     /// (docs/spec/types.md の「`Flexible` と `OpVar` の Kind」)。
     operation: Option<Lin>,
-    /// `run_heap`の適用の地点の領域の定数か。書き出しで`Unit`に消す (docs/spec/types.mdの「`run_heap`の適用」)。
+    /// 開いた領域の定数か。書き出しで`Unit`に消す (docs/spec/types.mdの「隠した領域」)。
     region: bool,
 }
 
@@ -621,7 +621,7 @@ impl<'c> Table<'c> {
         (self.alloc(TyShape::Rigid(rigid)), rigid)
     }
 
-    /// `run_heap`の適用の地点の領域の定数を作る。`linearity`は、定数と単一化する具体化の変数のKind変数である。
+    /// 開いた領域の定数を作る。`linearity`は、隠した変数を具体化したときのKind変数である。
     pub fn fresh_region_rigid(&mut self, name: &str, linearity: KindVar) -> (Ty, RigidVar) {
         self.rigids.push(RigidInfo {
             name: name.to_string(),
@@ -632,14 +632,6 @@ impl<'c> Table<'c> {
         });
         let rigid = RigidVar(self.rigids.len() as u32 - 1);
         (self.alloc(TyShape::Rigid(rigid)), rigid)
-    }
-
-    /// 型変数のKind変数。代表が型変数でなければ`None`である。
-    pub fn var_linearity(&self, ty: Ty) -> Option<KindVar> {
-        match self.shapes[self.resolve(ty).0 as usize] {
-            TyShape::Var(var) => Some(self.ty_vars[var.0 as usize].linearity),
-            _ => None,
-        }
     }
 
     /// 節のための具体化で、操作ごとに量化した型変数を作る。推論では `fresh_rigid_with` の変数と同じに扱う。`in_params`
@@ -659,6 +651,16 @@ impl<'c> Table<'c> {
         });
         let rigid = RigidVar(self.rigids.len() as u32 - 1);
         (self.alloc(TyShape::Rigid(rigid)), rigid)
+    }
+
+    /// 型`ty`が開いた領域の定数なら、その見張る印。
+    pub fn opened_region(&self, ty: Ty) -> Option<Token> {
+        match *self.shape(self.resolve(ty)) {
+            TyShape::Rigid(rigid) if self.rigids[rigid.0 as usize].region => {
+                Some(Token::Rigid(rigid))
+            }
+            _ => None,
+        }
     }
 
     pub fn rigid_name(&self, rigid: RigidVar) -> &str {

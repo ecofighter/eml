@@ -737,8 +737,10 @@ fn finish_body<'c>(
         "a failed unification is never silent"
     );
     // 誤りのある本体は確かめられない。誤りの診断があることは`Session`が確かめる
-    table.unverified |=
-        body.has_errors || has_errors || scope::escaping(body, &table, &typing).is_some();
+    table.unverified |= body.has_errors
+        || has_errors
+        || !scope::openings_hold(program, &table, &typing.scopes)
+        || scope::escaping(body, &table, &typing).is_some();
     let reliable = usage::reliable(body, diagnostics.is_empty()) && !linear_head;
     let implicit_drops = usage::constrain(
         program,
@@ -933,14 +935,14 @@ fn declaration_schemes(
                 _ => &[],
             };
             // 番地の型 (`Ref h a`) はハンドルでない。その行は番地の値を読み書きするので、型引数を`Unr`に縛る
-            // (docs/spec/internal.mdの「`extern`」)
-            let handle = |def: eml_hir::TypeDefId| {
-                matches!(program[def].kind, TypeDefKind::Extern(Some(ty))
-                        if ty.row().params > 0
-                            && !ty.row().kind_follows_params
-                            && ty.row().address.is_none())
+            // (docs/spec/internal.mdの「`extern`」)。領域は値を持たないので、どの型の領域の型引数も縛らない
+            // (docs/spec/types.mdの「領域の型引数」)
+            let inert = |def: eml_hir::TypeDefId, index: usize| {
+                program[def].region_params[index]
+                    || matches!(program[def].kind, TypeDefKind::Extern(Some(ty))
+                        if !ty.row().kind_follows_params && ty.row().address.is_none())
             };
-            for var in param_type_vars(signature, arity, held, &handle) {
+            for var in param_type_vars(signature, arity, held, &inert) {
                 table.kind_at_most(own.rigids.ty(var), Bound::Const(Linearity::Unr));
             }
         });
@@ -1045,13 +1047,13 @@ fn declaration_scheme(
 }
 
 /// シグネチャの一番外側の `arity` 個の矢印の引数の型に現れる型変数。row の型引数も含む。関数型の引数については、
-/// 最後の結果にだけ現れる型変数を除く。`held` は表の預かる印で、印の立つ引数の型変数は集めない。`handle` が真の型
-/// (型引数が Kind に効かないハンドル) の中の型変数も集めない。
+/// 最後の結果にだけ現れる型変数を除く。`held` は表の預かる印で、印の立つ引数の型変数は集めない。`inert` が真の型引数
+/// (領域と、Kindに効かないハンドルの型引数) の中の型変数も集めない。
 fn param_type_vars(
     signature: &Signature,
     arity: usize,
     held: &[bool],
-    handle: &dyn Fn(eml_hir::TypeDefId) -> bool,
+    inert: &dyn Fn(eml_hir::TypeDefId, usize) -> bool,
 ) -> Vec<TypeVarId> {
     let mut vars = Vec::new();
     let mut spine = signature.ty;
@@ -1082,27 +1084,28 @@ fn param_type_vars(
                 callback = *ret;
             }
         } else {
-            visit_outside_handles(signature, callback, handle, &mut collect);
+            visit_values(signature, callback, inert, &mut collect);
         }
         spine = *ret;
     }
     vars
 }
 
-/// `visit_type_vars`と同じだが、型引数がKindに効かないハンドルの型(`Chan a`)の中には下りない。処理系はハンドルの
-/// 番号だけを読み、中身の値に触れないためである(docs/spec/internal.mdの「`extern`」)。
-fn visit_outside_handles(
+/// `visit_type_vars`と同じだが、`inert`が真の型引数の中には下りない。ハンドル(`Chan a`)なら、処理系はその番号だけを
+/// 読み、中身の値に触れないためである(docs/spec/internal.mdの「`extern`」)。
+fn visit_values(
     signature: &Signature,
     id: eml_hir::TypeRefId,
-    handle: &dyn Fn(eml_hir::TypeDefId) -> bool,
+    inert: &dyn Fn(eml_hir::TypeDefId, usize) -> bool,
     visit: &mut impl FnMut(TypeVarId),
 ) {
     let types = &signature.types;
     match &types[id].kind {
-        eml_hir::TypeRefKind::Con(def, _, _) if handle(*def) => {}
-        eml_hir::TypeRefKind::Con(_, args, rows) => {
-            for &arg in args {
-                visit_outside_handles(signature, arg, handle, visit);
+        eml_hir::TypeRefKind::Con(def, args, rows) => {
+            for (index, &arg) in args.iter().enumerate() {
+                if !inert(*def, index) {
+                    visit_values(signature, arg, inert, visit);
+                }
             }
             for row in rows {
                 eml_hir::visit_row_type_vars(types, row, visit);
@@ -1110,7 +1113,7 @@ fn visit_outside_handles(
         }
         eml_hir::TypeRefKind::Tuple(args) => {
             for &arg in args {
-                visit_outside_handles(signature, arg, handle, visit);
+                visit_values(signature, arg, inert, visit);
             }
         }
         _ => eml_hir::visit_type_vars(types, id, visit),
@@ -1419,7 +1422,7 @@ fn has_error(types: &Arena<TypeRef>, id: TypeRefId) -> bool {
                 || rows.iter().any(|row| row_has_error(types, row))
         }
         TypeRefKind::Tuple(elements) => elements.iter().any(|&element| has_error(types, element)),
-        TypeRefKind::Var(_) => false,
+        TypeRefKind::Var(_) | TypeRefKind::Hidden(_) => false,
         TypeRefKind::Fn {
             param, row, ret, ..
         } => row_has_error(types, row) || has_error(types, *param) || has_error(types, *ret),
@@ -1584,9 +1587,9 @@ mod tests {
             })
             .and_then(|(_, function)| function.signature.as_ref())
             .expect("the std declares `read`");
-        assert!(super::param_type_vars(signature, 2, &[true, false], &|_| false).is_empty());
+        assert!(super::param_type_vars(signature, 2, &[true, false], &|_, _| false).is_empty());
         assert_eq!(
-            super::param_type_vars(signature, 2, &[false, false], &|_| false).len(),
+            super::param_type_vars(signature, 2, &[false, false], &|_, _| false).len(),
             1
         );
     }
@@ -1611,10 +1614,12 @@ mod tests {
         };
         let held = [false, false];
         assert_eq!(
-            super::param_type_vars(signature, 2, &held, &|_| false).len(),
+            super::param_type_vars(signature, 2, &held, &|_, _| false).len(),
             1
         );
-        assert!(super::param_type_vars(signature, 2, &held, &|def| def == *handle_def).is_empty());
+        assert!(
+            super::param_type_vars(signature, 2, &held, &|def, _| def == *handle_def).is_empty()
+        );
     }
 
     /// `n`個の型引数を持つ`data Big`と、それをそのままフィールドに持つコンストラクタ`Big`を検査した結果。
@@ -1649,7 +1654,7 @@ import std.Atomic
 import std.Chan
 import std.Exec
 import std.Gui
-import std.Heap
+import std.Arena
 import std.Http
 import std.Net
 import std.Signal

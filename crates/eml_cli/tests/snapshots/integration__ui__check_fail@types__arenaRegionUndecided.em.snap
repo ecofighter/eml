@@ -1,0 +1,41 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaRegionUndecided.em
+---
+error[E2002]: `+` performs `Panic`, which the signature of `closed` does not allow
+  --> check-fail/types/arenaRegionUndecided.em:20:3
+   |
+14 | closed : Unit -> Int
+   |          ----------- the row of this signature does not include it
+...
+20 |   finish b (fn _ -> read c) + finish a (fn _ -> 1)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Panic`
+   |
+   = help: add `Panic` to the row of the signature of `closed`, as in `-> <Panic> ...`
+
+error[E2002]: `finish` performs `Heap h1`, which the signature of `closed` does not allow
+  --> check-fail/types/arenaRegionUndecided.em:20:3
+   |
+14 | closed : Unit -> Int
+   |          ----------- the row of this signature does not include it
+15 | closed () =
+16 |   let New a = new ()
+   |       ----- `h1` is the region opened here
+...
+20 |   finish b (fn _ -> read c) + finish a (fn _ -> 1)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h1`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaRegionUndecided.em:28:29
+   |
+24 |   let New a = new ()
+   |       ----- `h1` is the region opened here
+25 |   let New b = new ()
+   |       ----- `h2` is the region opened here
+...
+28 |     read (ref ra 1) + read (ref rb 2)))
+   |                       ---- argument 1 of `read`
+   |                             ^^^^^^^^ expected `Ref h1 Int`, found `Ref h2 Int`

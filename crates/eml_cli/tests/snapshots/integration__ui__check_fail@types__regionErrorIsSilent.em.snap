@@ -1,0 +1,12 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/regionErrorIsSilent.em
+---
+error[E1002]: cannot find type variable `wrong`
+ --> check-fail/types/regionErrorIsSilent.em:8:33
+  |
+8 |   let own a = finish (a : Arena wrong) (fn _ -> get r)
+  |                                 ^^^^^ not found in the signature
+  |
+  = help: a type in a body can name only the variables of the signature; if `wrong` stands for a region that a pattern opens, leave the type out, take the part with a pattern, or move this code into a top-level function with the region in its signature

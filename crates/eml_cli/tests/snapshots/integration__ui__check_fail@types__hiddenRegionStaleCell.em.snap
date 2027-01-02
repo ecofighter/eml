@@ -1,0 +1,97 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/hiddenRegionStaleCell.em
+---
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionStaleCell.em:58:18
+   |
+55 |   let c = ref g []
+   |       - `c` is bound outside the scope of this pattern
+56 |   let _ = flip ()
+57 |   let Made a = fresh 1
+   |       ------ the region `h1` is opened here
+58 |   body (fn () -> get c) (fn v -> set c v) a
+   |                  ^^^^^ here the type of `c` comes to mention `h1`
+   |
+   = note: `Made` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionStaleCell.em:66:18
+   |
+64 |   let c = ref g []
+   |       - `c` is bound outside the scope of this pattern
+65 |   let Made a = fresh 1
+   |       ------ the region `h1` is opened here
+66 |   body (fn () -> get c) (fn v -> set c v) a
+   |                  ^^^^^ here the type of `c` comes to mention `h1`
+   |
+   = note: `Made` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E3006]: `a` must be used exactly once, but it is kept alive across a call that may resume more than once
+  --> check-fail/types/hiddenRegionStaleCell.em:73:11
+   |
+39 |   multi flip : Unit -> Bool
+   |         ---- `flip` is declared `multi` here
+...
+71 |   let Made a = fresh 1
+   |            - `a` is bound here
+72 |   let c = ref g []
+73 |   let _ = flip ()
+   |           ^^^^^^^ this call may perform `flip`, a `multi` operation
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+   = help: finish using `a` before this call
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionStaleCell.em:80:18
+   |
+79 |   let (c, Made a) = (let c = ref g [] in let _ = flip () in (c, fresh 1))
+   |        - `c` is bound outside the scope of this pattern
+   |           ------ the region `h1` is opened here
+80 |   body (fn () -> get c) (fn v -> set c v) a
+   |                  ^^^^^ here the type of `c` comes to mention `h1`
+   |
+   = note: `Made` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionStaleCell.em:86:5
+   |
+85 |   let (f, Made a) = (let c = ref g [] in let _ = flip () in (body (fn () -> get c) (fn v -> set c v), fresh 1))
+   |        - `f` is bound outside the scope of this pattern
+   |           ------ the region `h1` is opened here
+86 |   f a
+   |     ^ here the type of `f` comes to mention `h1`
+   |
+   = note: `Made` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/hiddenRegionStaleCell.em:93:35
+   |
+91 |   let c = ref g None
+   |       - `c` is bound outside the scope of this pattern
+92 |   match b with
+93 |     | Made a when (let _ = set c (Some a) in False) -> close a
+   |       ------ the region `h1` is opened here
+   |                                   ^^^^^^ here the type of `c` comes to mention `h1`
+   |
+   = note: `Made` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2002]: `finish` performs `Heap h1`, which the signature of `readInAnother` does not allow
+   --> check-fail/types/hiddenRegionStaleCell.em:108:3
+    |
+104 | readInAnother : Unit -> <Panic> Int
+    |                 ------------------- the row of this signature does not include it
+105 | readInAnother () =
+106 |   let Cell r = mk ()
+    |       ------ `h1` is the region opened here
+107 |   let New a = Arena.new ()
+108 |   finish a (fn rg -> get r)
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h1`
+    |
+    = help: only `within` and `finish` of the region's own `Arena` allow `Heap h1`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed

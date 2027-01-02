@@ -1,26 +1,25 @@
-//! 範囲を持つ定数 (docs/spec/types.mdの「範囲の外へ出る閉包」)。`var`の地点のエフェクト`L`、`run_heap`の適用の領域の
-//! 定数`h`、handlerの節の操作の型変数とrow変数は、どれもその範囲の中の深さを持つ`Token`である。範囲の外へ出たかは
-//! 束縛の走査が決め (`table/level.rs`)、ここは範囲の出入り、範囲の記録、脱出の診断、debugビルドの確かめを持つ。
+//! 範囲を持つ定数 (docs/spec/types.mdの「範囲の外へ出る閉包」)。`var`の地点のエフェクト`L`、開いた領域の定数`h`、
+//! handlerの節の操作の型変数とrow変数は、どれもその範囲の中の深さを持つ`Token`である。範囲の外へ出たかは束縛の走査が
+//! 決め (`table/level.rs`)、ここは範囲の出入り、範囲の記録、脱出の診断、本体の終わりの確かめを持つ。
 
 use std::rc::Rc;
 
 use eml_diagnostics::{Diagnostic, FileId, Label as DiagnosticLabel, TextRange};
 use eml_hir::{
-    Body, ExprId, ExprKind, IndexBase, LocalId, NamesView, OperationId, Program, Res, VarId,
+    Body, ConstructorId, ExprId, ExprKind, IndexBase, LocalId, NamesView, OperationId, Program,
+    Res, VarId,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::codes;
 use crate::kind::KindReason;
 use crate::store::TypeStore;
-use crate::table::{
-    Binding, Child, Escape, Exporter, Label, RigidVar, Row, Table, Tail, Token, Ty, TyShape,
-};
+use crate::table::{Binding, Child, Escape, Exporter, Label, Row, Table, Tail, Token, Ty, TyShape};
 use crate::walk::{PostOrder, Step};
 
 use super::body::{BodyCheck, BodyTyping, CallRows};
 
-/// 型検査の間の範囲。`head`は範囲の頭で、診断の2つ目のラベルが指す。`inside`は範囲の中で、debugビルドの確かめが
+/// 型検査の間の範囲。`head`は範囲の頭で、診断の2つ目のラベルが指す。`inside`は範囲の中で、本体の終わりの確かめが
 /// その外に`tokens`がないことを確かめる。`value`は範囲の値の型で、外の深さの変数である。
 #[derive(Debug, Clone)]
 pub(crate) struct Scope {
@@ -35,37 +34,75 @@ pub(crate) struct Scope {
 pub(crate) enum ScopeKind {
     /// `var`の範囲。`node`は`ExprKind::Var`の式である。
     Var { var: VarId, node: ExprId },
-    /// `run_heap`の適用の引数。`head`は頭の式、`rigid`は領域の定数である。
-    Heap {
-        head: ExprId,
-        arg: ExprId,
-        rigid: RigidVar,
+    /// 領域を隠すコンストラクタのパターン。`Scope::head`はパターンの範囲で、`inside`は変数が見えるコードの範囲
+    /// である。`hidden`は、隠した領域に置いた型である。
+    Opening {
+        ctor: ConstructorId,
+        hidden: Vec<Ty>,
     },
     /// handlerの節。`effect`は扱うエフェクトのラベルで、型引数はhandleごとの変数である。
     Clause { op: OperationId, effect: Label },
 }
 
+/// 範囲に入る前の深さと、範囲の数。
+#[derive(Clone, Copy)]
+pub(super) struct Mark {
+    level: u32,
+    scopes: usize,
+}
+
+/// 範囲が外へ渡す値。
+pub(super) enum Leaving {
+    /// 範囲の外の型で検査した値。
+    Checked(Ty),
+    /// 範囲の中で推論した型の値と、その位置。
+    Inferred(Ty, TextRange),
+}
+
 impl BodyCheck<'_, '_> {
-    /// 1つ深い範囲で`check`を走らせる。表の深さを変えるのはここだけである。`check`が範囲の値とその由来の位置を返せば、
-    /// 外の深さで作った新しい変数に値を束縛して返す。範囲の中で作った型が範囲の外へ出る道は、外の変数の束縛と範囲の
-    /// 値だけで、どちらも束縛の走査を通る (docs/spec/types.mdの「範囲の外へ出る閉包」)。
-    pub(super) fn with_scope(
-        &mut self,
-        check: impl FnOnce(&mut Self) -> Option<(Ty, TextRange)>,
-    ) -> Option<Ty> {
-        let outer = self.table.level;
-        self.table.level = outer + 1;
+    /// パターンを結ぶ前に印を付ける。パターンの変数が見える所を検査し終えたら、`leave`で出る。パターンが何も
+    /// 開かなければ、出ても何も変わらない (docs/spec/types.mdの「隠した領域」)。
+    pub(super) fn mark(&self) -> Mark {
+        Mark {
+            level: self.table.level,
+            scopes: self.typing.scopes.len(),
+        }
+    }
+
+    /// 印の深さに戻り、範囲の値の型を返す。範囲を出る道はここだけである。中で推論した型は外の深さの新しい変数を
+    /// 通す。範囲の中で作った型が外へ出る道は外の変数の束縛と範囲の値だけになり、どちらも束縛の走査を通る
+    /// (docs/spec/types.mdの「範囲の外へ出る閉包」)。
+    pub(super) fn leave(&mut self, mark: Mark, value: Leaving) -> Ty {
+        let inner = std::mem::replace(&mut self.table.level, mark.level);
+        let out = match value {
+            Leaving::Checked(ty) => ty,
+            Leaving::Inferred(ty, _) if inner == mark.level => ty,
+            Leaving::Inferred(ty, range) => {
+                let out = self.table.fresh_var();
+                let unified =
+                    self.with_kind_origin(range, KindReason::Unified, |this| this.equate(out, ty));
+                debug_assert!(
+                    unified.is_ok(),
+                    "a fresh variable takes the value of its scope"
+                );
+                out
+            }
+        };
+        // 診断が、開いた範囲の値として名指す
+        for scope in &mut self.typing.scopes[mark.scopes..] {
+            if let ScopeKind::Opening { .. } = scope.kind {
+                scope.value.get_or_insert(out);
+            }
+        }
+        out
+    }
+
+    /// 1つ深い範囲で`check`を走らせる。
+    pub(super) fn with_scope(&mut self, check: impl FnOnce(&mut Self) -> Leaving) -> Ty {
+        let mark = self.mark();
+        self.table.level += 1;
         let value = check(self);
-        self.table.level = outer;
-        let (value, range) = value?;
-        let out = self.table.fresh_var();
-        let unified =
-            self.with_kind_origin(range, KindReason::Unified, |this| this.equate(out, value));
-        debug_assert!(
-            unified.is_ok(),
-            "a fresh variable takes the value of its scope"
-        );
-        Some(out)
+        self.leave(mark, value)
     }
 
     /// 閉路のパスを走らせ、切った結び目をE2005として報告する(docs/spec/types.mdの「推論」)。
@@ -226,15 +263,16 @@ impl Render<'_, '_> {
                     "each run of a `var` statement makes a new variable, so a function that uses one must not outlive its scope",
                 )
             }
-            ScopeKind::Heap { rigid, .. } => {
-                let h = self.table.rigid_name(*rigid);
+            ScopeKind::Opening { ctor, .. } => {
+                let h = self.token_text();
+                let ctor = self.names.constructor(*ctor);
                 Diagnostic::error(
                     codes::REGION_ESCAPES,
-                    format!("a value of the region `{h}` can escape its `run_heap`"),
+                    format!("a value of the region `{h}` can escape the pattern that opened it"),
                     label,
                 )
                 .with_note(format!(
-                    "each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap {h}` must not outlive it"
+                    "`{ctor}` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `{h}` must not outlive the variables of the pattern"
                 ))
             }
             ScopeKind::Clause { op, .. } => {
@@ -266,7 +304,7 @@ impl Render<'_, '_> {
     fn outside(&self) -> &'static str {
         match self.scope.kind {
             ScopeKind::Var { .. } => "the scope",
-            ScopeKind::Heap { .. } => "`run_heap`",
+            ScopeKind::Opening { .. } => "the scope of this pattern",
             ScopeKind::Clause { .. } => "the clause",
         }
     }
@@ -274,8 +312,7 @@ impl Render<'_, '_> {
     /// 範囲の値を言う句。
     fn value(&self) -> &'static str {
         match self.scope.kind {
-            ScopeKind::Var { .. } => "the value of the scope",
-            ScopeKind::Heap { .. } => "the value of `run_heap`",
+            ScopeKind::Var { .. } | ScopeKind::Opening { .. } => "the value of the scope",
             ScopeKind::Clause { .. } => "the value of the `handle`",
         }
     }
@@ -417,7 +454,13 @@ impl Render<'_, '_> {
         locals.dedup();
         vars.sort_unstable_by(|a, b| b.cmp(a));
         vars.dedup();
-        let outside = move |range: TextRange| !inside.contains_range(range);
+        let opened = match self.scope.kind {
+            ScopeKind::Opening { .. } => Some(self.scope.head),
+            _ => None,
+        };
+        let outside = move |range: TextRange| {
+            !inside.contains_range(range) && !opened.is_some_and(|head| head.contains_range(range))
+        };
         let vars = vars.into_iter().filter_map(|var| {
             let &ty = self.typing.vars.get(var)?;
             let var = &self.body.vars[var];
@@ -437,10 +480,9 @@ impl Render<'_, '_> {
             ScopeKind::Var { var, .. } => {
                 format!("the scope of `{}` starts here", self.body.vars[*var].name)
             }
-            ScopeKind::Heap { rigid, .. } => format!(
-                "the region `{}` of this `run_heap`",
-                self.table.rigid_name(*rigid)
-            ),
+            ScopeKind::Opening { .. } => {
+                format!("the region `{}` is opened here", self.token_text())
+            }
             ScopeKind::Clause { op, .. } => format!(
                 "`{}` belongs to this clause of `{}`",
                 self.token_text(),
@@ -449,16 +491,12 @@ impl Render<'_, '_> {
         }
     }
 
-    /// `run_heap`の引数が局所変数なら、ローカル関数を引数にした誤りである。節の型変数なら、エフェクトの型引数に
-    /// するのがふつうの直し方である。脱出がエフェクトの型引数を通るときはすでにそうなっているので、付けない。
+    /// 節の型変数なら、エフェクトの型引数にするのがふつうの直し方である。脱出がエフェクトの型引数を通るときはすでに
+    /// そうなっているので、付けない。
     fn help(&self) -> Option<String> {
         match &self.scope.kind {
             ScopeKind::Var { .. } => None,
-            ScopeKind::Heap { arg, .. } => {
-                matches!(self.body.exprs[*arg].kind, ExprKind::Path(Res::Local(_))).then(|| {
-                    "write the function as a lambda in the argument, or as a top-level function with a signature".to_string()
-                })
-            }
+            ScopeKind::Opening { .. } => Some(super::heap::KEEP_WITH_ARENA.to_string()),
             ScopeKind::Clause { op, effect } => {
                 let Token::Rigid(_) = self.escape.token else {
                     return None;
@@ -481,7 +519,23 @@ impl Render<'_, '_> {
     }
 }
 
-/// debugビルドで、どの範囲の定数も範囲の外の式、束縛、rowに現れないことを確かめる。本体に誤りの診断がないときだけ
+/// 開くパターンが、隠した領域のどれにも、自分だけの定数を置いて見張っているか (docs/spec/types.mdの「隠した領域」)。
+/// 2つの領域が1つの名前を持てば、閉じた領域のセルをほかの領域の`finish`の中で読める。数は宣言から、型は具体化から読む。
+pub(super) fn openings_hold(program: &Program, table: &Table<'_>, scopes: &[Scope]) -> bool {
+    let mut seen = FxHashSet::default();
+    scopes.iter().all(|scope| match &scope.kind {
+        ScopeKind::Opening { ctor, hidden } => {
+            hidden.len() == program[*ctor].hidden.len()
+                && hidden.len() == scope.tokens.len()
+                && hidden.iter().zip(&scope.tokens).all(|(&ty, &token)| {
+                    table.opened_region(ty) == Some(token) && seen.insert(token)
+                })
+        }
+        ScopeKind::Var { .. } | ScopeKind::Clause { .. } => true,
+    })
+}
+
+/// どの範囲の定数も範囲の外の式、束縛、rowに現れないことを確かめる。本体に誤りの診断がないときだけ
 /// 呼ぶ。誤りのある本体は、確かめが判断できない`Error`の型を持つためである。深さの置き方を、束縛の走査と別の道で
 /// 確かめる (docs/spec/types.mdの「範囲の外へ出る閉包」)。
 ///
@@ -494,21 +548,15 @@ pub(super) fn escaping(
 ) -> Option<(Token, TextRange)> {
     let mut watched = Vec::new();
     for scope in &typing.scopes {
-        // `run_heap`の頭の式は、具体化した型に地点の定数を持つ
-        let (skip, node) = match scope.kind {
-            ScopeKind::Heap { head, arg, .. } => {
-                if matches!(body.exprs[arg].kind, ExprKind::Missing) {
-                    continue;
-                }
-                (Some(head), None)
-            }
-            ScopeKind::Var { node, .. } => (None, Some(node)),
+        let (node, pattern) = match scope.kind {
+            ScopeKind::Var { node, .. } => (Some(node), None),
+            ScopeKind::Opening { .. } => (None, Some(scope.head)),
             ScopeKind::Clause { .. } => (None, None),
         };
         watched.extend(scope.tokens.iter().map(|&token| Watched {
             token,
             inside: scope.inside,
-            skip,
+            pattern,
             node,
         }));
     }
@@ -557,11 +605,11 @@ fn escaped(token: Token, range: TextRange) -> ! {
     panic!("the scoped constant {token:?} escaped past its check at {range:?}");
 }
 
-/// `check_contained`が見張る定数。`skip`の式は定数を持ってよい。`node`は`var`の範囲のノードである。
+/// 見張る定数。`pattern`は領域を開いたパターンの範囲で、中の型は定数を持ってよい。`node`は`var`の範囲のノードである。
 struct Watched {
     token: Token,
     inside: TextRange,
-    skip: Option<ExprId>,
+    pattern: Option<TextRange>,
     node: Option<ExprId>,
 }
 
@@ -683,54 +731,57 @@ impl<'a, 't> Below<'a, 't> {
 fn first_outside<'r>(
     below: &mut Below<'_, '_>,
     watched: &[Watched],
-    types: impl IntoIterator<Item = (Option<ExprId>, TextRange, Ty)>,
+    types: impl IntoIterator<Item = (TextRange, Ty)>,
     rows: impl IntoIterator<Item = (TextRange, &'r Row)>,
 ) -> Vec<Option<TextRange>> {
     let mut found = vec![None; watched.len()];
-    let mut mark = |held: Held, expr: Option<ExprId>, range: TextRange| {
+    let mut mark = |held: Held, range: TextRange| {
         for &index in held.iter().flat_map(|held| held.iter()) {
             let entry = &watched[index as usize];
-            let skipped = expr.is_some() && expr == entry.skip;
-            if !skipped && !entry.inside.contains_range(range) {
+            let within = entry.inside.contains_range(range)
+                || entry
+                    .pattern
+                    .is_some_and(|pattern| pattern.contains_range(range));
+            if !within {
                 found[index as usize].get_or_insert(range);
             }
         }
     };
-    for (expr, range, ty) in types {
-        mark(below.ty(ty), expr, range);
+    for (range, ty) in types {
+        mark(below.ty(ty), range);
     }
     for (range, row) in rows {
-        mark(below.row(row), None, range);
+        mark(below.row(row), range);
     }
     found
 }
 
-/// 本体の型付けが持つ型を、それを持つ式か束縛の範囲と並べる。式の型には、その式も添える。
+/// 本体の型付けが持つ型を、それを持つ式か束縛の範囲と並べる。
 fn typed_ranges<'t>(
     body: &'t Body,
     typing: &'t BodyTyping,
-) -> impl Iterator<Item = (Option<ExprId>, TextRange, Ty)> + 't {
+) -> impl Iterator<Item = (TextRange, Ty)> + 't {
     typing
         .exprs
         .iter()
-        .map(|(expr, &ty)| (Some(expr), body.exprs[expr].range, ty))
+        .map(|(expr, &ty)| (body.exprs[expr].range, ty))
         .chain(
             typing
                 .locals
                 .iter()
-                .map(|(local, &ty)| (None, body.locals[local].range, ty)),
+                .map(|(local, &ty)| (body.locals[local].range, ty)),
         )
         .chain(
             typing
                 .pats
                 .iter()
-                .map(|(pat, &ty)| (None, body.pats[pat].range, ty)),
+                .map(|(pat, &ty)| (body.pats[pat].range, ty)),
         )
         .chain(
             typing
                 .vars
                 .iter()
-                .map(|(var, &ty)| (None, body.vars[var].range, ty)),
+                .map(|(var, &ty)| (body.vars[var].range, ty)),
         )
 }
 
@@ -788,7 +839,7 @@ mod tests {
         Watched {
             token,
             inside,
-            skip: None,
+            pattern: None,
             node: None,
         }
     }
@@ -802,7 +853,6 @@ mod tests {
         rows: impl IntoIterator<Item = (TextRange, &'r Row)>,
     ) -> Option<TextRange> {
         let watched = [watch(token, inside)];
-        let types = types.into_iter().map(|(range, ty)| (None, range, ty));
         first_outside(&mut Below::new(table, &watched), &watched, types, rows)[0]
     }
 
@@ -905,14 +955,15 @@ mod tests {
         range(1000, 1001)
     }
 
-    fn heap_scope(head: ExprId, arg: ExprId, tokens: Vec<Token>) -> Scope {
-        let Some(&Token::Rigid(rigid)) = tokens.first() else {
-            panic!("a region scope starts with its rigid");
-        };
+    /// `head`の範囲のパターンが領域`tokens`を開く範囲。
+    fn opening(program: &Program, head: TextRange, tokens: Vec<Token>) -> Scope {
         Scope {
-            kind: ScopeKind::Heap { head, arg, rigid },
+            kind: ScopeKind::Opening {
+                ctor: program.lang.nil,
+                hidden: Vec::new(),
+            },
             tokens,
-            head: nowhere(),
+            head,
             inside: nowhere(),
             value: None,
         }
@@ -945,7 +996,7 @@ mod tests {
         let found = first_outside(
             &mut Below::new(&table, &watched),
             &watched,
-            [(None, range(1, 2), pair)],
+            [(range(1, 2), pair)],
             [],
         );
         assert_eq!(found, vec![Some(range(1, 2)), Some(range(1, 2))]);
@@ -964,7 +1015,7 @@ mod tests {
             let found = first_outside(
                 &mut Below::new(&table, &watched),
                 &watched,
-                [(None, range(12, 13), a)],
+                [(range(12, 13), a)],
                 [],
             );
             let expected: Vec<_> = watched
@@ -975,9 +1026,9 @@ mod tests {
         }
     }
 
-    /// `run_heap`の頭の式は定数を持ってよいが、ほかの式は持てない。
+    /// 領域を開いたパターンの中の型は定数を持ってよいが、範囲の外のほかの型は持てない。
     #[test]
-    fn only_the_head_of_a_region_may_hold_its_constant() {
+    fn only_the_opening_pattern_may_hold_its_constant() {
         let (program, function, exprs) = body_with_exprs();
         let body = program.body(function).expect("f has a body");
         let context = test_context();
@@ -986,7 +1037,7 @@ mod tests {
         let mut typing = BodyTyping::default();
         typing
             .scopes
-            .push(heap_scope(exprs[0], exprs[1], vec![token]));
+            .push(opening(&program, body.exprs[exprs[0]].range, vec![token]));
         typing.exprs.insert(exprs[0], a);
         check_contained(body, &table, &typing);
         typing.exprs.insert(exprs[2], a);
@@ -1010,14 +1061,17 @@ mod tests {
         );
         for split in [false, true] {
             let mut typing = BodyTyping::default();
-            let head = exprs[0];
             if split {
-                typing.scopes.push(heap_scope(head, head, vec![first]));
-                typing.scopes.push(heap_scope(head, head, vec![second]));
+                typing
+                    .scopes
+                    .push(opening(&program, nowhere(), vec![first]));
+                typing
+                    .scopes
+                    .push(opening(&program, nowhere(), vec![second]));
             } else {
                 typing
                     .scopes
-                    .push(heap_scope(head, head, vec![first, second]));
+                    .push(opening(&program, nowhere(), vec![first, second]));
             }
             // 後の定数が先の項目で漏れる
             typing.exprs.insert(exprs[1], b);
@@ -1028,14 +1082,15 @@ mod tests {
     }
 
     /// 領域の定数が範囲の外へ出る本体の、E2024の主なラベルと2つ目のラベルの文。`lets`は`main`の本体の`let`の行
-    /// で、`regions`はそれぞれ`run_heap`の中の行である。
+    /// で、`regions`はそれぞれ`finish`の本体の行である。
     fn region_escapes(lets: &[String], regions: &[Vec<String>]) -> Vec<Vec<String>> {
-        let mut text = "import std.Heap (run_heap, new)\n\ndata Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
+        let mut text = "import std.Arena (NewArena (..), finish, ref)\n\ndata Box a = | Box a\n\nsame : a -> a -> Int\nsame x y = 0\n\nmain : Unit -> <IO> Unit\nmain () =\n".to_string();
         for line in lets {
             text.push_str(&format!("  {line}\n"));
         }
         for (k, lines) in regions.iter().enumerate() {
-            text.push_str(&format!("  let r{k} = run_heap (fn () ->\n"));
+            text.push_str("  let New own = Arena.new ()\n");
+            text.push_str(&format!("  let r{k} = finish own (fn rg ->\n"));
             for line in lines {
                 text.push_str(&format!("    {line}\n"));
             }
@@ -1063,7 +1118,7 @@ mod tests {
         lets.extend((1..=n).map(|k| format!("let w{k} = Box w{}", k - 1)));
         let region = vec![
             format!("let t = w{n}"),
-            "let s = same u (new 1 :: Nil)".to_string(),
+            "let s = same u (ref rg 1 :: Nil)".to_string(),
         ];
         region_escapes(&lets, &[region])
     }
@@ -1073,7 +1128,7 @@ mod tests {
         let escapes = escape_behind_a_chain(1_000);
         assert_eq!(escapes.len(), 1);
         assert!(
-            escapes[0].contains(&"`u` is bound outside `run_heap`".to_string()),
+            escapes[0].contains(&"`u` is bound outside the scope of this pattern".to_string()),
             "{escapes:?}"
         );
     }
@@ -1083,7 +1138,7 @@ mod tests {
         let escapes = escape_behind_a_chain(5_000);
         assert_eq!(escapes.len(), 1);
         assert!(
-            escapes[0][0].starts_with("here a type from outside `run_heap` "),
+            escapes[0][0].starts_with("here a type from outside the scope of this pattern "),
             "{escapes:?}"
         );
         assert!(
@@ -1098,13 +1153,15 @@ mod tests {
     fn escapes_of_two_sibling_scopes_each_name_their_binding() {
         let lets = ["let u0 = Nil".to_string(), "let u1 = Nil".to_string()];
         let regions: Vec<Vec<String>> = (0..2)
-            .map(|k| vec![format!("let s = same u{k} (new 1 :: Nil)")])
+            .map(|k| vec![format!("let s = same u{k} (ref rg 1 :: Nil)")])
             .collect();
         let escapes = region_escapes(&lets, &regions);
         assert_eq!(escapes.len(), 2);
         for (k, texts) in escapes.iter().enumerate() {
             assert!(
-                texts.contains(&format!("`u{k}` is bound outside `run_heap`")),
+                texts.contains(&format!(
+                    "`u{k}` is bound outside the scope of this pattern"
+                )),
                 "{escapes:?}"
             );
         }

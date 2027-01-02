@@ -1,0 +1,13 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaNotOpened.em
+---
+error[E2001]: mismatched types
+ --> check-fail/types/arenaNotOpened.em:7:16
+  |
+7 |   Arena.finish a (fn _ -> 1)
+  |   ------------ argument 1 of `finish`
+  |                ^ expected `Arena _`, found `NewArena`
+  |
+  = help: `NewArena` hides its region; open it with a pattern first, as in `let New … = …`

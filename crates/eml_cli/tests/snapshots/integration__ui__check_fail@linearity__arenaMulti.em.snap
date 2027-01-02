@@ -1,0 +1,17 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/arenaMulti.em
+---
+error[E3006]: `within` keeps a linear value alive across a call that may resume more than once
+  --> check-fail/linearity/arenaMulti.em:9:16
+   |
+ 9 |   let (x, a) = within a (fn r ->
+   |                ^^^^^^ `within` is used here
+   |
+  ::: <std>/Arena.em:28:11
+   |
+28 |   let v = body r
+   |           ------ `a` is kept alive across this call
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again

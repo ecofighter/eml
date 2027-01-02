@@ -112,18 +112,19 @@ pub(super) enum AmbientSource {
 
 /// 報告を待つ、今のrowに足りないエフェクト。
 pub(super) struct MissingEffects {
-    effects: EffectSet,
-    /// `effects`のうち、集合のラベル。
-    sets: Vec<RowLabel>,
-    ambient: AmbientId,
-    source: AmbientSource,
-    range: TextRange,
-    name: String,
+    pub(super) effects: EffectSet,
+    /// `effects`のうち、型引数で見分けるエフェクトのラベル。
+    pub(super) sets: Vec<RowLabel>,
+    pub(super) ambient: AmbientId,
+    pub(super) source: AmbientSource,
+    pub(super) range: TextRange,
+    pub(super) name: String,
 }
 
 /// 今のrowに足りないもの。診断は並べる分の名前だけを綴るので、エフェクトはIDで持つ。
 enum Missing {
-    /// 2つ目は、`effects`のうち集合のラベルを、型引数も綴ったもの。
+    /// 型引数で見分けるエフェクトは、足りないラベルの型引数を綴って2つ目に持つ。エフェクトの名前は、文とソースに足す
+    /// 例で綴りが違う。
     Effects(EffectSet, Vec<(EffectId, String)>),
     RowVar(String),
 }
@@ -150,12 +151,30 @@ impl Missing {
         }
     }
 
-    fn quoted(&self, names: NamesView<'_>) -> String {
+    /// `labels`のラベルを除く。ラベルの残らないエフェクトも除く。
+    fn without_labels(
+        self,
+        table: &crate::table::Table<'_>,
+        labels: &[(EffectId, String)],
+    ) -> Missing {
+        let Missing::Effects(effects, mut sets) = self else {
+            return self;
+        };
+        sets.retain(|label| !labels.contains(label));
+        let gone = labels
+            .iter()
+            .map(|&(effect, _)| effect)
+            .filter(|&effect| sets.iter().all(|&(own, _)| own != effect));
+        let gone = table.context.collect(gone);
+        Missing::Effects(table.context.without(&effects, &gone), sets)
+    }
+
+    fn quoted<'n>(&self, name: &dyn Fn(EffectId) -> Cow<'n, str>) -> String {
         match self {
             Missing::Effects(effects, sets) => list_names(
                 effects
                     .iter()
-                    .map(|effect| format!("`{}`", spell(effect, sets, names, "`, `"))),
+                    .map(|effect| format!("`{}`", spell(effect, sets, name, "`, `"))),
                 ", ",
             ),
             Missing::RowVar(var) => format!("`{var}`"),
@@ -163,12 +182,12 @@ impl Missing {
     }
 
     /// rowに書く形。
-    fn labels(&self, names: NamesView<'_>) -> String {
+    fn labels<'n>(&self, name: &dyn Fn(EffectId) -> Cow<'n, str>) -> String {
         match self {
             Missing::Effects(effects, sets) => {
                 let labels: Vec<_> = effects
                     .iter()
-                    .map(|effect| spell(effect, sets, names, ", "))
+                    .map(|effect| spell(effect, sets, name, ", "))
                     .collect();
                 labels.join(", ")
             }
@@ -177,22 +196,39 @@ impl Missing {
     }
 }
 
-/// 足りないエフェクトの綴り。集合のラベルは、足りないものをすべて`separator`でつなぐ。
+/// 開いた領域のセルに触る呼び出しは、その持ち主を渡した`within`か`finish`の中に書く
+/// (docs/implementation/diagnostics.mdのE2002)。
+fn with_owner_help(
+    diagnostic: Diagnostic,
+    opened: &[(EffectId, String)],
+    names: NamesView<'_>,
+) -> Diagnostic {
+    let [(effect, args), ..] = opened else {
+        return diagnostic;
+    };
+    let effect = names.effect(*effect);
+    diagnostic.with_help(format!(
+        "only `within` and `finish` of the region's own `Arena` allow `{effect}{args}`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed"
+    ))
+}
+
+/// 足りないエフェクトの名前。型引数で見分けるエフェクトは、足りないラベルを`separator`でつなぐ。
 fn spell<'n>(
     effect: EffectId,
-    sets: &'n [(EffectId, String)],
-    names: NamesView<'n>,
+    sets: &[(EffectId, String)],
+    name: &dyn Fn(EffectId) -> Cow<'n, str>,
     separator: &str,
-) -> Cow<'n, str> {
-    let labels: Vec<&str> = sets
+) -> String {
+    let name = name(effect);
+    let labels: Vec<String> = sets
         .iter()
         .filter(|(own, _)| *own == effect)
-        .map(|(_, label)| label.as_str())
+        .map(|(_, args)| format!("{name}{args}"))
         .collect();
     if labels.is_empty() {
-        names.effect(effect)
+        name.into_owned()
     } else {
-        labels.join(separator).into()
+        labels.join(separator)
     }
 }
 
@@ -217,6 +253,13 @@ impl BodyCheck<'_, '_> {
         let names = self.program.names.view(Some(self.function_id.module));
         let label = Exporter::for_text(self.table, self.types, &names).label(label);
         label.display(self.types, &names).to_string()
+    }
+
+    /// ラベルの型引数の綴り。前に空白を1つずつ置く。
+    fn show_label_args(&mut self, label: &RowLabel) -> String {
+        let text = self.show_label(label);
+        let name = self.names().effect(label.effect);
+        text[name.len()..].to_string()
     }
 
     /// 等式の引数が、シグネチャの矢印より多い。
@@ -340,7 +383,7 @@ impl BodyCheck<'_, '_> {
                 return;
             }
             UnifyError::MissingRowVar(var) => {
-                self.missing_from_row(Missing::RowVar(var), range, name)
+                self.missing_from_row(Missing::RowVar(var), &[], &[], range, name)
             }
             UnifyError::EffectArgs { left, right } => {
                 // 呼び出し先のrowが左辺である(`Table::include`)
@@ -396,31 +439,121 @@ impl BodyCheck<'_, '_> {
             if missing.effects.is_empty() {
                 continue;
             }
+            // 1つの診断に並ぶ領域は、シグネチャのもの、開いた順の開いた領域の順に書く
+            let opened = |label: &RowLabel| self.opening(label.args[0]);
+            missing.sets.sort_by_cached_key(opened);
             let spelled = missing
                 .sets
                 .iter()
-                .map(|label| (label.effect, self.show_label(label)))
+                .map(|label| (label.effect, self.show_label_args(label)))
                 .collect();
+            let opened = self.opened_regions(&missing.sets);
+            let chosen = self.caller_regions(&missing.sets);
             let diagnostic = self.with_ambient(missing.ambient, missing.source, |this| {
                 let effects = Missing::Effects(missing.effects, spelled);
-                this.missing_from_row(effects, missing.range, &missing.name)
+                this.missing_from_row(effects, &opened, &chosen, missing.range, &missing.name)
             });
+            let labels: Vec<&RowLabel> = missing.sets.iter().collect();
+            let diagnostic = self.region_labels(diagnostic, &[], &labels);
             self.diagnostics.push(diagnostic);
         }
     }
 
-    /// 今のrowに足りないエフェクトのE2002 (入力ではE2015)。
-    fn missing_from_row(&mut self, missing: Missing, range: TextRange, name: &str) -> Diagnostic {
-        let quoted = missing.quoted(self.names());
-        let added = self.labels_to_add(missing);
-        let added_quoted = added.quoted(self.names());
+    /// 足りないラベルのうち、本体のパターンが開いた領域のもの。その名前はシグネチャに書けない。
+    fn opened_regions(&mut self, labels: &[RowLabel]) -> Vec<(EffectId, String)> {
+        let opened: Vec<&RowLabel> = labels
+            .iter()
+            .filter(|label| label.args.iter().any(|&region| self.is_opened(region)))
+            .collect();
+        opened
+            .into_iter()
+            .map(|label| (label.effect, self.show_label_args(label)))
+            .collect()
+    }
+
+    /// 足りないラベルのうち、呼び出し側が選ぶ領域のもの。シグネチャのコールバックの引数だけが領域のセルを述べるなら、
+    /// 本体はその領域のセルを1つも持たず、rowにラベルを足してもコールバックを呼べない。
+    fn caller_regions(&mut self, labels: &[RowLabel]) -> Vec<(EffectId, String)> {
+        let Some(signature) = &self.function.signature else {
+            return Vec::new();
+        };
+        let types = &signature.types;
+        let mut callback = Vec::new();
+        let mut held = Vec::new();
+        let mut spine = signature.ty;
+        while let TypeRefKind::Fn { param, ret, .. } = &types[spine].kind {
+            let mut inner = *param;
+            if !matches!(types[inner].kind, TypeRefKind::Fn { .. }) {
+                eml_hir::visit_type_vars(types, inner, &mut |var| held.push(var));
+            }
+            while let TypeRefKind::Fn { param, ret, .. } = &types[inner].kind {
+                eml_hir::visit_type_vars(types, *param, &mut |var| callback.push(var));
+                inner = *ret;
+            }
+            spine = *ret;
+        }
+        let vars = self.rigids.vars();
+        let chosen: Vec<&RowLabel> = labels
+            .iter()
+            .filter(|label| {
+                label.args.first().is_some_and(|&arg| {
+                    let &TyShape::Rigid(region) = self.table.shape(arg) else {
+                        return false;
+                    };
+                    let is =
+                        |var: &eml_hir::TypeVarId| vars[super::constraints::index(*var)] == region;
+                    callback.iter().any(is) && !held.iter().any(is)
+                })
+            })
+            .collect();
+        chosen
+            .into_iter()
+            .map(|label| (label.effect, self.show_label_args(label)))
+            .collect()
+    }
+
+    /// `module`のソースに書くエフェクトの綴り。書ける綴りがなければ表示名にする。
+    fn written(&self, module: eml_hir::ModuleId, effect: EffectId) -> Cow<'_, str> {
+        let program = self.program;
+        program
+            .names
+            .written_effect(module, effect, &program[effect].name)
+            .map_or_else(|| self.names().effect(effect), Cow::Borrowed)
+    }
+
+    /// 今のrowに足りないエフェクトのE2002 (入力ではE2015)。`opened`はシグネチャに書けない領域の、`chosen`は呼び出し側が
+    /// 選ぶ領域のラベルで、どちらもrowに足しても直らない。
+    fn missing_from_row(
+        &mut self,
+        missing: Missing,
+        opened: &[(EffectId, String)],
+        chosen: &[(EffectId, String)],
+        range: TextRange,
+        name: &str,
+    ) -> Diagnostic {
+        let names = self.names();
+        let quoted = missing.quoted(&|effect| names.effect(effect));
+        let kept = missing
+            .without_labels(self.table, opened)
+            .without_labels(self.table, chosen);
+        let added = self.labels_to_add(kept);
+        // rowを直すソースは、クラスのメソッドならクラスのモジュールにある
+        let module = match (&self.ambient_source, self.function.kind) {
+            (
+                AmbientSource::Signature,
+                FunctionKind::InstanceMethod(_, method) | FunctionKind::DefaultMethod(method),
+            ) => self.program[method].class.module,
+            _ => self.function_id.module,
+        };
+        let written = |effect| self.written(module, effect);
+        let added_quoted = added.quoted(&written);
         // 書ける綴りでない表示名と、文に書ききれない並びは、helpの例にもfixにも挿さない
         // (docs/implementation/diagnostics.mdのE2002)
         let insertable =
-            added.effects().distinct() <= LISTED_NAMES && self.writable(&added.effects());
+            added.effects().distinct() <= LISTED_NAMES && self.writable(module, &added.effects());
         let example = |text: &dyn Fn(String) -> String| {
             if insertable {
-                format!(", as in {}", text(added.labels(self.names())))
+                format!(", as in {}", text(added.labels(&written)))
             } else {
                 String::new()
             }
@@ -514,6 +647,17 @@ impl BodyCheck<'_, '_> {
                     Some(help) => diagnostic.with_help(help),
                     None => diagnostic,
                 };
+                let diagnostic = with_owner_help(diagnostic, opened, names);
+                let diagnostic = match chosen {
+                    [(effect, args), ..] => {
+                        let args = args.trim_start();
+                        let effect = names.effect(*effect);
+                        diagnostic.with_help(format!(
+                            "the caller of `{function}` chooses `{args}`, and only a callback mentions a cell of it, so no arena opened here can allow `{effect} {args}`; let the caller open the region and pass the value that holds its cells"
+                        ))
+                    }
+                    [] => diagnostic,
+                };
                 // メソッドのシグネチャはクラスのものなので、本体の側では直せない。row変数は書く場所が違うので、
                 // エフェクトにだけfixを付ける
                 let edit = (method.is_none() && insertable)
@@ -539,7 +683,7 @@ impl BodyCheck<'_, '_> {
                     format!("{name} performs {quoted}, but an input may perform only {allowed}"),
                     Label::new(file, range, format!("this call performs {quoted}")),
                 );
-                // `Heap`は抽象エフェクトで、handlerは`run_heap`だけである (docs/spec/effects.mdの「抽象エフェクト」)
+                // `Heap`は操作を持たず、`within`と`finish`だけが取り除く (docs/spec/effects.mdの「組み込みの`Heap`」)
                 let heap = self
                     .program
                     .heap_effect()
@@ -551,13 +695,13 @@ impl BodyCheck<'_, '_> {
                 let mut diagnostic = diagnostic;
                 if heap.is_some() {
                     diagnostic = diagnostic.with_help(
-                        "`Heap` cannot be handled; make and use the cells inside `run_heap`, as in `run_heap (fn () -> …)`",
+                        "`Heap` cannot be handled; use the cells inside `within` or `finish` of their `Arena`, as in `finish a (fn r -> …)`",
                     );
                 }
                 if !handled.is_empty() {
                     diagnostic = diagnostic.with_help(format!(
                         "handle {} inside the input, as in `handle … with …`",
-                        handled.quoted(self.names())
+                        handled.quoted(&|effect| names.effect(effect))
                     ));
                 }
                 diagnostic
@@ -569,6 +713,7 @@ impl BodyCheck<'_, '_> {
                     Label::new(file, range, format!("this call performs {quoted}")),
                 );
                 // ラムダの row を決めた場所を secondary にする (docs/implementation/diagnostics.md の E2002)
+                let diagnostic = with_owner_help(diagnostic, opened, names);
                 match origin {
                     Origin::Argument {
                         callee,
@@ -627,14 +772,15 @@ impl BodyCheck<'_, '_> {
         }
     }
 
-    /// どのエフェクトも、表示名が宣言の名前と同じか。修飾した表示名と`E#1`はソースに書ける綴りでないので、helpの例と
-    /// fixに挿さない。型検査の段は名前の表を持たないので、宣言の名前が場所で引けるかは確かめない
+    /// どのエフェクトも、`module`のソースに書ける綴りを持つか。書けない表示名は、helpの例とfixに挿さない
     /// (docs/implementation/diagnostics.mdのE2002)。
-    fn writable(&self, effects: &EffectSet) -> bool {
-        let names = self.names();
-        effects
-            .iter()
-            .all(|effect| names.effect(effect) == self.program[effect].name.as_str())
+    fn writable(&self, module: eml_hir::ModuleId, effects: &EffectSet) -> bool {
+        let (names, program) = (&self.program.names, self.program);
+        effects.iter().all(|effect| {
+            names
+                .written_effect(module, effect, &program[effect].name)
+                .is_some()
+        })
     }
 
     /// 本体のrowを持つ矢印のrowに`effects`のラベルを足す編集 (docs/implementation/diagnostics.mdのE2002)。書いた
@@ -648,10 +794,9 @@ impl BodyCheck<'_, '_> {
         if effects.is_empty() || effects.iter().any(parameterized) {
             return None;
         }
-        let names = self.names();
         let labels: Vec<String> = effects
             .iter()
-            .map(|effect| names.effect(effect).into_owned())
+            .map(|effect| self.written(self.function_id.module, effect).into_owned())
             .collect();
         let labels = labels.join(", ");
         let signature = self.function.signature.as_ref()?;
@@ -867,6 +1012,14 @@ impl BodyCheck<'_, '_> {
             Origin::Inferred => diagnostic,
         };
         let mut diagnostic = self.region_labels(diagnostic, &tys, &[]);
+        if let Some(constructor) = self.hides_expected(tys) {
+            diagnostic = diagnostic.with_help(format!(
+                "`{found}` hides its region; open it with a pattern first, as in `let {constructor} … = …`"
+            ));
+        }
+        if matches!(origin, Origin::Return) && self.leaves_opening(tys) {
+            diagnostic = diagnostic.with_help(super::heap::KEEP_WITH_ARENA);
+        }
         if let Some(note) = self
             .not_an_alias(tys)
             .or_else(|| self.not_an_alias([tys[1], tys[0]]))

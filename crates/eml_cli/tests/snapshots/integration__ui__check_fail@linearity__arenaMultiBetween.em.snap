@@ -1,0 +1,18 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/arenaMultiBetween.em
+---
+error[E3006]: `a` must be used exactly once, but it is kept alive across a call that may resume more than once
+ --> check-fail/linearity/arenaMultiBetween.em:9:11
+  |
+6 |   multi flip : Unit -> Bool
+  |         ---- `flip` is declared `multi` here
+7 | go : Arena h -> <Flip, Panic> Int
+8 | go a =
+  |    - `a` is bound here
+9 |   let b = flip ()
+  |           ^^^^^^^ this call may perform `flip`, a `multi` operation
+  |
+  = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+  = help: finish using `a` before this call

@@ -55,7 +55,8 @@
 - シグナル: `std.Signal`の`wait`で、タスクがCtrl-CとSIGTERMを待てる。待つタスクがなければ、`eml run`はCtrl-Cで終了コード130、SIGTERMで143で終わる ([標準ライブラリ](../spec/stdlib.md)の「`std.Signal`」)
 - テストのライブラリ: `std.Test`は、`extern`を使わずemlで書いたテストの核である。`test`でテストを作り、`check`、`check_eq`、`check_text`で確かめ、`run`が列を走らせて失敗の記録と要約の行を書く ([標準ライブラリ](../spec/stdlib.md)の「`std.Test`」)
 - ブロックの中の`var`と代入`x <- e`、添字の読み`x[i]`と書き込み`x[i] <- e`、Preludeの`for`と`while` ([式](../spec/expressions.md)の「`var`」、[標準ライブラリ](../spec/stdlib.md)の「`for` と `while`」)
-- 可変参照: `std.Heap`の`run_heap`は、新しい領域で本体を走らせる。`new`はその領域にセル`Ref h a`を作り、`get`、`set`、`swap`はセルを読み書きする。`run_heap`は適用の頭でだけ使え (E2025)、領域の値は適用の外へ出せない (E2024) ([標準ライブラリ](../spec/stdlib.md)の「`std.Heap`」、[型とKind](../spec/types.md)の「`run_heap`の適用」)
+- 可変参照: `std.Arena`の`Arena.new`が領域の持ち主を作り、`within`と`finish`が領域のセルに触る計算を走らせる。`ref`は領域にセル`Ref h a`を作り、`get`、`set`、`swap`はセルを読み書きする。領域の値は、領域を開いたパターンの外へ出せない (E2024) ([標準ライブラリ](../spec/stdlib.md)の「`std.Arena`」)
+- 隠した領域: `data D = forall h. C …`は領域を隠し、`C`のパターンが開く ([型とKind](../spec/types.md)の「隠した領域」)
 - 線形性、持ち越し規則、網羅性の検査。`fail`や`exit`のような戻らない呼び出しで終わる経路では、消費しない`Lin`の値を手放さなくてよい ([線形性](../spec/linearity.md)の「暗黙の後始末」)
 - 型クラス: `class`、`instance`、シグネチャの制約`Eq a =>`、`deriving (Eq, Ord, Show)`、Preludeのクラス`Eq`、`Ord`、`Show`。証拠は単相化で決め、実行時の辞書は持たない ([宣言](../spec/declarations.md)の「クラスと instance」、[型とKind](../spec/types.md)の「制約」)
 - モジュール: パッケージ (エントリのファイルから上へ探すか`--manifest`で受けるmanifest (`eml.toml`)、DAGをなすパスの依存、テストだけの依存、ライブラリの`src/`と`tests/`の下のエントリ、依存のキーを前に置いたimport、`extern "C"`と`link`を書くための`unsafe`の許し)、エントリのディレクトリを根にした1つのファイルのプログラム、ライブラリ全体の検査`eml check --manifest`、`pub`、修飾した名前、別名、importの並び、`T(..)`と`E(..)`、修飾子の合流、モジュールとしてのPreludeと`Prelude.`の修飾、組み込みのパッケージの名前を前に置いたimport (知らないパッケージはE1064)、1つのディレクトリの中のimportの循環 (ディレクトリをまたぐ循環はE1027、自分へのimportはE1063)、公開の範囲の検査 (E1032) ([モジュールと名前解決](../spec/modules.md))
@@ -217,14 +218,16 @@
 - `Async`のタスクの中でも、`par`の子 (左も右も)の深さの超過はrunを止める。子のrowは`IO`を含められず、`ResourceLimit`を起こす先がないためである ([ネイティブの実行系](../spec/native.md)の「タスクの上限」、[ロードマップ](../future/roadmap.md)の「非同期」と「マルチコア対応」)
 - `IOErrorKind` の `Cancelled`、`TimedOut`、`ConnectionReset`、`AddrInUse`、`ResourceLimit`、`ConnectionRefused` を出すのは `fail_io` と、`Async` のタスクの上限の `ResourceLimit` だけで、extern の誤りはこれらの種類を出さない ([標準ライブラリ](../spec/stdlib.md) の「`try_io`」と「タスクの上限」)
 
-### `std.Heap`
+### `std.Arena`
 
-- `|>`、`<|`、セクションは`run_heap`の適用にならず、E2025になる。`run_heap (fn () -> …)`と書く ([型とKind](../spec/types.md)の「`run_heap`の適用」)
-- 局所関数と局所変数は、`run_heap`の引数にできない (E2024)。単相なので、引数にするとその型が`h`を受け取るためである。`h`について多相なトップレベルの関数は引数にできる
-- セルはどれも同じ形のslotなので、`Float`の値は`set`のたびに箱に入る ([標準ライブラリ](../spec/stdlib.md)の「`std.Heap`」)
+- 宣言のrowに、`Heap x`だけが名指す領域は書けない (E1070)。row変数を書くか、領域を名指す引数を足す ([型とKind](../spec/types.md)の「領域の型引数」)
+- rowの型引数を持つ`data`には、instanceを書けない。instanceが要るなら、領域の型引数を持つ`data`にし、値に型を書く
+- 関数だけを持つ`data`の値や`None`のように、型が領域を決めない引数を渡す所では、型の注釈が要ることがある (E2027)。開いた領域には書ける名前がないので、トップレベルの関数に分け、そのシグネチャで領域を名指す
+- 1つの領域を、`par`の2つの子が同時に読むことはできない
+- セルはどれも同じ形のslotなので、`Float`の値は`set`のたびに箱に入る ([標準ライブラリ](../spec/stdlib.md)の「`std.Arena`」)
 - セルとその値は、使わなくなっても領域が終わるまで残る
 - `swap r hole`と、それに続く`set`の間で`Panic`が起きると、セルには`hole`が残る
-- 型を書き出すときに`h`を`Unit`に置き換える。そのため、Core IRとLIRのダンプとinstanceの名前では、`h`が`Unit`と出る (`run_heap@[Unit, Int]`)
+- 型を書き出すときに領域を`Unit`に置き換える。そのため、Core IRとLIRのダンプとinstanceの名前では、領域が`Unit`と出る (`std.Arena.finish@[Unit, Int]`)
 
 ### メインのworker
 

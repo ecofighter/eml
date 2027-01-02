@@ -266,6 +266,8 @@ pub enum SyntaxKind {
     ROW_ARG,
     /// `data` の row の型引数 `<e>`。
     ROW_PARAM,
+    /// コンストラクタが隠す領域の束縛 `forall h.`。
+    HIDDEN_VARS,
     /// `data` の `: Lin`。
     KIND_ANNOT,
 

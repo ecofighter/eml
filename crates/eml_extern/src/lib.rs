@@ -316,18 +316,35 @@ table! {
             ..type_row("std.Atomic.Counter", Unr, Repr::Int)
         },
         // 領域のchunkの1つのslotの番地。数えない即値で、型引数のKindは値のKindに効かない
-        // (docs/spec/stdlib.mdの「`std.Heap`」、docs/spec/object-model.mdの「領域とchunk」)
+        // (docs/spec/stdlib.mdの「`std.Arena`」、docs/spec/object-model.mdの「領域とchunk」)
         HeapRef => TypeRow {
             params: 2,
             kind_follows_params: false,
+            region: true,
             address: Some(Address {
-                made_by: &[Extern::HeapRegionAlloc],
+                made_by: &[Extern::HeapNew],
                 used_by: &[Extern::HeapGet, Extern::HeapSet, Extern::HeapSwap, Extern::HeapRefEq],
             }),
-            ..type_row("std.Heap.Ref", Unr, Repr::Int)
+            ..type_row("std.Arena.Ref", Unr, Repr::Int)
         },
-        // `run_heap`のhandlerの状態。chunkの鎖を持つ`lin`の物体である
-        HeapRegion => type_row("std.Heap.Region", Lin, Repr::Obj),
+        // 領域の持ち主。chunkの鎖を持つ物体で、型引数はその領域を表す。Kindは型引数によらず`Lin`である
+        HeapArena => TypeRow {
+            params: 1,
+            kind_follows_params: false,
+            region: true,
+            ..type_row("std.Arena.Arena", Lin, Repr::Obj)
+        },
+        // 領域の名札。値は領域の物体の番地で、型引数はその領域を表す
+        HeapRegion => TypeRow {
+            params: 1,
+            kind_follows_params: false,
+            region: true,
+            address: Some(Address {
+                made_by: &[Extern::HeapArenaOpen],
+                used_by: &[Extern::HeapNew],
+            }),
+            ..type_row("std.Arena.Region", Unr, Repr::Int)
+        },
         // driver のリスナーとストリームのハンドルを持つ `Foreign` (docs/spec/stdlib.md の「`std.Net`」)
         NetTcpListener => type_row("std.Net.TcpListener", Lin, Repr::Obj),
         NetTcpStream => type_row("std.Net.TcpStream", Lin, Repr::Obj),
@@ -352,6 +369,8 @@ pub struct TypeRow {
     /// 型引数のKindが値のKindに効くか。ハンドルの型(`Chan a`)は効かない。値は登録表の番号で、中身の値の
     /// 持ち主は処理系の表だからである(docs/spec/types.mdの「Kind」)。
     pub kind_follows_params: bool,
+    /// 最初の型引数が領域か。書いた型では、領域は型変数でなければならない (docs/spec/types.mdの「領域の型引数」)。
+    pub region: bool,
     /// 値の Repr。translate は extern の型の Repr をここから読む。型検査は `Unit` を要素のないタプルにするので、translate は
     /// `Unit` の行を読まない。この行が要素のないタプルの Repr と同じであることは、結合テストが確かめる。
     pub repr: Repr,
@@ -374,6 +393,7 @@ const fn type_row(name: &'static str, linearity: Linearity, repr: Repr) -> TypeR
         linearity,
         params: 0,
         kind_follows_params: true,
+        region: false,
         repr,
         address: None,
     }
@@ -400,7 +420,8 @@ const fn generic_type_row(name: &'static str, linearity: Linearity) -> TypeRow {
 table! {
     /// extern のエフェクト。`IO` は `Effectful` の extern の関数が起こし、`Panic` は `Panics` の行と `std.Env.arg` が起こす。
     /// どちらも隠れた `never` の操作 (`io_failed`、`panicked`) を Prelude の宣言が持ち、Prelude の `try_io`、`try_panic`
-    /// だけが handle する。表の行は名前と多重度を持つ (docs/spec/effects.md の「組み込みの `IO`」「組み込みの `Panic`」)。
+    /// だけが handle する。`Heap`は型だけのエフェクトで操作を持たず、ラベルは型引数の領域で見分ける
+    /// (docs/spec/effects.mdの「組み込みの`Heap`」)。
     pub enum ExternEffect: EffectRow {
         Io => EffectRow {
             name: "std.Prelude.IO",
@@ -412,10 +433,15 @@ table! {
             params: 0,
             multiplicity: EffectMultiplicity::Never,
         },
+        Heap => EffectRow {
+            name: "std.Arena.Heap",
+            params: 1,
+            multiplicity: EffectMultiplicity::Never,
+        },
     }
 }
 
-/// extern のエフェクトの多重度。`Never` は起こすと呼び出し元へ戻らず、外の世界に何も残さないエフェクト、`Once` は
+/// extern のエフェクトの多重度。`Never` は継続を2度使わせる操作も外の世界への書き込みもないエフェクト、`Once` は
 /// その場で1回だけ戻るか、外の世界への書き込みが順序を持つエフェクトである (docs/spec/types.md の「Kind」)。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EffectMultiplicity {
@@ -1633,31 +1659,28 @@ table! {
         AtomicAdd => row("std.Atomic.add", &[Int, Int], Int, Purity::Effectful),
         AtomicLoad => row("std.Atomic.load", &[Int], Int, Purity::Effectful),
         AtomicStore => row("std.Atomic.store", &[Int, Int], Unit, Purity::Effectful),
-        // 領域の行 (docs/spec/stdlib.mdの「`std.Heap`」)。領域を作るか触る行はどれも`Stateful`である
+        // 領域の行 (docs/spec/stdlib.mdの「`std.Arena`」)。領域を作るか触る行はどれも`Stateful`である
         // (docs/spec/lir.mdの「縮約」)。値の引数は消費し、預からない
-        HeapRegionNew => kinded("std.Heap.region_new", &[Unit], &[Unr], Obj, Lin, Purity::Stateful),
-        // 領域を借りて書き換え、新しいslotの番地を返す。組の2つ目は借りた領域である
-        HeapRegionAlloc => borrowing(
-            &[true, false],
+        HeapArenaNew => kinded("std.Arena.arenaNew", &[Unit], &[Unr], Obj, Lin, Purity::Stateful),
+        // 領域を借りて、その名札を返す。組の2つ目は借りた領域である
+        HeapArenaOpen => borrowing(
+            &[true],
             FunctionRow {
-                writes: true,
                 with_args: &[0],
-                ..kinded(
-                    "std.Heap.region_alloc",
-                    &[Obj, TObj],
-                    &[Lin, Unr],
-                    Int,
-                    Unr,
-                    Purity::Stateful,
-                )
+                ..kinded("std.Arena.arenaOpen", &[Obj], &[Lin], Int, Unr, Purity::Stateful)
             },
         ),
+        // 領域をそのまま返す。前のアクセスを、持ち主の後の使い方より前に留める (docs/spec/lir.mdの「実行の前提」)
+        HeapArenaAfter => kinded("std.Arena.arenaAfter", &[Obj], &[Lin], Obj, Lin, Purity::Stateful),
+        HeapArenaClose => kinded("std.Arena.close", &[Obj], &[Lin], Unit, Unr, Purity::Stateful),
+        // 名札の領域に値を消費して格納し、新しいslotの番地を返す
+        HeapNew => kinded("std.Arena.ref", &[Int, TObj], &[Unr, Unr], Int, Unr, Purity::Stateful),
         // slotの値を複製して返す。持つ値である
-        HeapGet => kinded("std.Heap.get", &[Int], &[Unr], TObj, Unr, Purity::Stateful),
-        HeapSet => kinded("std.Heap.set", &[Int, TObj], &[Unr, Unr], Unit, Unr, Purity::Stateful),
-        HeapSwap => kinded("std.Heap.swap", &[Int, TObj], &[Unr, Unr], TObj, Unr, Purity::Stateful),
+        HeapGet => kinded("std.Arena.get", &[Int], &[Unr], TObj, Unr, Purity::Stateful),
+        HeapSet => kinded("std.Arena.set", &[Int, TObj], &[Unr, Unr], Unit, Unr, Purity::Stateful),
+        HeapSwap => kinded("std.Arena.swap", &[Int, TObj], &[Unr, Unr], TObj, Unr, Purity::Stateful),
         // 2つの番地を比べるだけで、記憶を読まない
-        HeapRefEq => row("std.Heap.Eq Ref.==", &[Int, Int], Enum, Purity::Pure),
+        HeapRefEq => row("std.Arena.Eq Ref.==", &[Int, Int], Enum, Purity::Pure),
         // TCPの操作の記録のインターフェース (docs/spec/internal.mdの「`std.Net`の行」)。受け付けの行は引数を消費して記録に
         // 移し、`op_*` は token を借りて記録が持つものを読み、取り出しの行と `finish` が token を消費して記録を放す
         NetSubmitListen => kinded(

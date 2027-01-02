@@ -1,0 +1,19 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaUnrBox.em
+---
+error[E2002]: `within` performs `Heap h2`, `Heap h3`, which the signature of `main` does not allow
+  --> check-fail/types/arenaUnrBox.em:14:16
+   |
+ 7 | main : Unit -> <IO, Panic> Unit
+   |        ------------------------ the row of this signature does not include it
+...
+12 |   let Any q = box
+   |       ----- `h2` is the region opened here
+13 |   let Any s = box
+   |       ----- `h3` is the region opened here
+14 |   let (x, a) = within a (fn _ -> get q + get s)
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h2`, `Heap h3`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h2`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed

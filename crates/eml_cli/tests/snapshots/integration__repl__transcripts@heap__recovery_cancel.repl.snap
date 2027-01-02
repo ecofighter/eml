@@ -5,14 +5,14 @@ input_file: crates/eml_cli/tests/repl/heap/recovery_cancel.repl
 ---
 > import std.Async
 > import std.Chan
-> import std.Heap (run_heap)
+> import std.Arena (NewArena (..), finish)
 > waiting : Chan.Chan Int -> Chan.Chan Int -> <IO, Panic, Async.Async> Int
-. waiting ready idle = run_heap (fn () ->
-.   let r = Heap.new "kept"
+. waiting ready idle = (let New own = Arena.new () in finish own (fn rg ->
+.   let r = Arena.ref rg "kept"
 .   let _ = Chan.send 1 ready
 .   match Chan.recv idle with
 .     | Some n -> n
-.     | None -> if Heap.get r == "kept" then 1 else 0)
+.     | None -> if Arena.get r == "kept" then 1 else 0))
 .
 > Async.scope (fn _ ->
 .   let ready = Chan.new 1
@@ -27,7 +27,7 @@ input_file: crates/eml_cli/tests/repl/heap/recovery_cancel.repl
 .   let _ = Chan.recv ready
 .   println (show (1 / 0)))
 runtime error: panicked: division by zero in `input$6`
-> run_heap (fn () -> Heap.get (Heap.new 2))
+> (let New own = Arena.new () in finish own (fn rg -> Arena.get (Arena.ref rg 2)))
 2
 --- close ---
 no leaks

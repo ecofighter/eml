@@ -1,4 +1,5 @@
-# 入力は`Heap`を起こせない (E2015)。`Heap`はhandleできないので、helpは`run_heap`を勧める
-> import std.Heap (run_heap)
-> Heap.new 1
-> run_heap (fn () -> Heap.get (Heap.new 2))
+# 入力は、閉じた領域の`Heap`を起こせない (E2015)。領域が決まらない`get`は空の領域のもので、止まる。`Heap`はhandleできないので、helpは`within`と`finish`を勧める
+> import std.Arena (NewArena (..), finish)
+> Arena.get (panic "no cell")
+> (let New own = Arena.new () in finish own (fn rg -> Arena.get (Arena.ref rg 2)))
+> let New a = Arena.new () in let (c, a) = Arena.within a (fn r -> Arena.ref r 1) in let n = finish a (fn _ -> 0) in Arena.get c

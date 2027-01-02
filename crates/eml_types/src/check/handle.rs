@@ -9,7 +9,7 @@ use crate::ty::Linearity;
 
 use super::body::{BodyCheck, CallRows};
 use super::report::Origin;
-use super::scope::{Scope, ScopeKind};
+use super::scope::{Leaving, Scope, ScopeKind};
 
 impl BodyCheck<'_, '_> {
     /// handle 式の型は、`return` の節があればその本体の型、なければ本体の型である。本体は今の row `ρ` の前に扱う
@@ -54,9 +54,12 @@ impl BodyCheck<'_, '_> {
         let source = self.ambient_source.clone();
         let inner = self.add_ambient(inner);
         let handled_ty = self.with_ambient(inner, source, |this| this.infer_expr(handled.body));
-        self.bind_pat(ret.value(), handled_ty);
-        self.bind_state(ret.state(), state);
+        let returned = self.body.exprs[ret.closure.body].range;
+        let mark = self.mark();
+        self.bind_pat(ret.value(), handled_ty, returned);
+        self.bind_state(ret.state(), state, returned);
         let result = self.infer_expr(ret.closure.body);
+        let result = self.leave(mark, Leaving::Inferred(result, returned));
         let effect = Label { effect, args };
         for clause in clauses {
             self.op_clause(clause, result, &outer, &effect, state);
@@ -66,10 +69,10 @@ impl BodyCheck<'_, '_> {
 
     /// 節の状態の引数を σ で束縛する。HIR は状態のある handler の節にだけ状態の引数を作るので、状態のない handler に
     /// 状態の引数があることはない。あっても型を `Error` にして、診断を連鎖させない。
-    fn bind_state(&mut self, pat: Option<PatId>, state: Option<Ty>) {
+    fn bind_state(&mut self, pat: Option<PatId>, state: Option<Ty>, inside: TextRange) {
         if let Some(pat) = pat {
             let ty = state.unwrap_or(self.table.error);
-            self.bind_pat(pat, ty);
+            self.bind_pat(pat, ty, inside);
         }
     }
 
@@ -88,7 +91,7 @@ impl BodyCheck<'_, '_> {
     ) {
         self.with_scope(|this| {
             this.clause_scope(clause, result, outer, effect, state);
-            None
+            Leaving::Checked(result)
         });
     }
 
@@ -101,6 +104,7 @@ impl BodyCheck<'_, '_> {
         state: Option<Ty>,
     ) {
         let operation = &self.program[clause.op];
+        let inside = self.body.exprs[clause.closure.body].range;
         // 節の型は、操作の閉じた形にエフェクトの型引数を入れて作る。操作の型の作り方を1か所にするため
         let (mut ty, kinds, tokens) = self.signatures.operations[clause.op]
             .instantiate_with_effect_args(self.table, &effect.args, operation.arity);
@@ -128,17 +132,17 @@ impl BodyCheck<'_, '_> {
                     ret,
                     ..
                 } => {
-                    self.bind_pat(param, expected);
+                    self.bind_pat(param, expected, inside);
                     ty = ret;
                 }
                 _ => {
                     let error = self.table.error;
-                    self.bind_pat(param, error);
+                    self.bind_pat(param, error, inside);
                     ty = error;
                 }
             }
         }
-        self.bind_state(clause.state(), state);
+        self.bind_state(clause.state(), state, inside);
         self.expect_fn_clause_body(clause, ty, state);
         if let Some(k) = clause.k() {
             // `multi` の操作の `k` は何度でも再開でき、捨ててもよい (docs/spec/effects.md の「継続の多重度と持ち越し規則」)
@@ -171,7 +175,7 @@ impl BodyCheck<'_, '_> {
                         .function_with(ty, ArrowLin::Known(lin), Row::pure(), inner)
                 }
             };
-            self.bind_pat(k, continuation);
+            self.bind_pat(k, continuation, inside);
         }
         self.check_expr(clause.closure.body, result, Origin::HandlerClause);
         self.typing.scopes.push(Scope {
@@ -247,14 +251,17 @@ impl BodyCheck<'_, '_> {
         let error = self.add_ambient(Row::error());
         self.with_ambient(error, source, |this| this.infer_expr(handled.body));
         let error = self.table.error;
+        let mark = self.mark();
         for clause in clauses {
+            let inside = self.body.exprs[clause.closure.body].range;
             for &pat in &clause.closure.params {
-                self.bind_pat(pat, error);
+                self.bind_pat(pat, error, inside);
             }
             self.check_expr(clause.closure.body, error, Origin::HandlerClause);
+            self.leave(mark, Leaving::Checked(error));
         }
         for &pat in &ret.closure.params {
-            self.bind_pat(pat, error);
+            self.bind_pat(pat, error, self.body.exprs[ret.closure.body].range);
         }
         self.check_expr(ret.closure.body, error, Origin::HandlerClause);
         error

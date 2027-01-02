@@ -4099,12 +4099,12 @@ fn a_row_that_reads_an_address_is_refused_in_the_window() {
     assert_eq!(check(&yield_point(&fast)), Ok(()));
 }
 
-/// `std.Heap`の`get`と`set`も番地を読む行で、窓の3つの位置に置けない。どちらも失敗しない行なので、断るのは番地を読む
+/// `std.Arena`の`get`と`set`も番地を読む行で、窓の3つの位置に置けない。どちらも失敗しない行なので、断るのは番地を読む
 /// 行の腕だけである。その腕を外すと、このテストが落ちる (docs/spec/lir.mdの「yieldの確認までの間」)。
 #[test]
 fn a_heap_row_is_refused_in_the_window() {
-    let get = "  let a.2: tobj = extern std.Heap.get(n.1)\n  decref a.2\n";
-    let set = "  let u.2: unit = extern std.Heap.set(n.1, ())\n";
+    let get = "  let a.2: tobj = extern std.Arena.get(n.1)\n  decref a.2\n";
+    let set = "  let u.2: unit = extern std.Arena.set(n.1, ())\n";
     for row in [get, set] {
         // 呼び出しと確認の間
         assert_eq!(
@@ -4126,7 +4126,7 @@ fn a_heap_row_is_refused_in_the_window() {
         assert_eq!(check(&yield_point(&fast)), Ok(()), "{row}");
     }
     // 確認のない呼び出しの後
-    let without_test = "yields fn h() -> tobj {\n  let n.0: int = call g()\n  let a.1: tobj = extern std.Heap.get(n.0)\n  return a.1\n}\n";
+    let without_test = "yields fn h() -> tobj {\n  let n.0: int = call g()\n  let a.1: tobj = extern std.Arena.get(n.0)\n  return a.1\n}\n";
     assert_eq!(
         check(&format!("entry g\nyields fn g() -> int {{\n  return 1\n}}\n{without_test}")),
         Err("`g` may yield, but an unwind point or `prim yield_to`, or a row that reads an address follows it before `prim yielding()` in `h`".to_string())
@@ -4326,10 +4326,10 @@ fn a_landing_enters_a_row_that_reads_an_address_before_yield_finish_is_refused()
         &format!("{drop}  let z.30: int = extern std.Atomic.load(7)\n"),
     );
     assert_eq!(check(&text), crossing_before_finish("try_panic"));
-    // 失敗しない`std.Heap.get`は、番地を読む行の腕だけが断る
+    // 失敗しない`std.Arena.get`は、番地を読む行の腕だけが断る
     let get = prompt_changed(
         drop,
-        &format!("{drop}  let z.30: tobj = extern std.Heap.get(7)\n  decref z.30\n"),
+        &format!("{drop}  let z.30: tobj = extern std.Arena.get(7)\n  decref z.30\n"),
     );
     assert_eq!(check(&get), crossing_before_finish("try_panic"));
     let other = prompt_changed(
@@ -6630,4 +6630,37 @@ fn only_unit_is_compatible_with_a_counted_repr_without_a_count() {
         .filter(|(from, to)| from.compatible(*to) && !from.is_rc() && to.is_rc())
         .collect();
     assert_eq!(mixed, [(Repr::Unit, Repr::TObj)]);
+}
+
+/// 領域を開き、本体のセルに触ってから、持ち主を手放す。`consumed`は本体の前に、`released`は本体の後に置く文である。
+fn region(consumed: &str, released: &str) -> String {
+    format!(
+        "\
+effect std.Arena.Heap {{}}
+entry f
+fn f(s.0: obj) -> obj {{
+  let t.1: obj lin = extern std.Arena.arenaNew(())
+  let t.2: int = extern std.Arena.arenaOpen(t.1)
+{consumed}  let t.3: int = extern std.Arena.ref(t.2, s.0)
+  let t.4: obj = extern std.Arena.get(t.3)
+{released}  return t.4
+}}
+"
+    )
+}
+
+/// 領域の持ち主の`drop`は、本体の後の`arenaAfter`より前に動かせない。`Region`の語も`Ref`も数えない値なので、
+/// verifierは`arenaOpen`と`drop`の間に持ち主の使用を見ない。行を除いた同じ誤りは受け入れるので、`drop`を上へ動かす
+/// パスの誤りを止めるのは、この行だけである (docs/spec/lir.mdの「verifier」)。
+#[test]
+fn a_region_owner_cannot_be_released_before_the_row_after_its_body() {
+    const AFTER: &str = "  let t.5: obj lin = extern std.Arena.arenaAfter(t.1)\n";
+    let drop = |var: &str| format!("  let t.6: unit = drop {var}\n");
+    let refused = |consumed: &str, released: &str| check(&region(consumed, released)).unwrap_err();
+    let after = format!("{AFTER}{}", drop("t.5"));
+    assert_eq!(check(&region("", &after)), Ok(()));
+    assert_eq!(check(&region("", &drop("t.1"))), Ok(()));
+    insta::assert_snapshot!(refused(&drop("t.5"), AFTER), @"`t.4` is used outside its scope in `f`");
+    insta::assert_snapshot!(refused(&drop("t.1"), AFTER), @"`t.1` is used after it was moved in `f`");
+    assert_eq!(check(&region(&drop("t.1"), "")), Ok(()));
 }

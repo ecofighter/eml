@@ -2,7 +2,7 @@
 -- 右の子は前に作ったセルを読み、40個の`new`でchunkの境をまたいで書ける。領域は右の子の上で終わり、どのchunkも
 -- 漏れない (docs/spec/object-model.mdの「領域とchunk」、docs/future/multicore.mdの「不変条件」)
 import std.Par
-import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.Arena (Heap, Ref, Region, NewArena (..), finish, ref, get, set)
 
 effect Pause where
   pause : Unit -> Unit
@@ -14,8 +14,8 @@ data Step =
 spin : Int -> <Panic> Int
 spin n = if n == 0 then 0 else spin (n - 1)
 
-fill : Int -> List (Ref h Int) -> <Heap h, Panic> List (Ref h Int)
-fill i acc = if i == 0 then acc else fill (i - 1) (new i :: acc)
+fill : Region h -> Int -> List (Ref h Int) -> <Heap h, Panic> List (Ref h Int)
+fill rg i acc = if i == 0 then acc else fill rg (i - 1) (ref rg i :: acc)
 
 total : List (Ref h Int) -> Int -> <Heap h, Panic> Int
 total cells acc = match cells with
@@ -23,11 +23,11 @@ total cells acc = match cells with
   | r :: rest -> total rest (acc + get r)
 
 body : Unit -> <Pause, Panic> Int
-body () = run_heap (fn () ->
-  let first = fill 10 []
-  let sum = new 0
+body () = let New own = Arena.new () in finish own (fn rg ->
+  let first = fill rg 10 []
+  let sum = ref rg 0
   pause ()
-  let later = fill 40 []
+  let later = fill rg 40 []
   set sum (total first 0 + total later 0)
   get sum)
 
@@ -36,8 +36,8 @@ start () =
   handle Done (body ()) with
     | ctl pause () k -> Paused k
 
-finish : Step -> <Panic> Int
-finish s = match s with
+run_out : Step -> <Panic> Int
+run_out s = match s with
   | Done n -> n
   | Paused k ->
     drop k
@@ -47,6 +47,6 @@ main : Unit -> <IO, Panic> Unit
 main () =
   match start () with
     | Paused k ->
-      let (a, b) = Par.par (fn () -> spin 8192 + 1) (fn () -> finish (k ()))
+      let (a, b) = Par.par (fn () -> spin 8192 + 1) (fn () -> run_out (k ()))
       println (show (a, b))
     | Done n -> println (show n)

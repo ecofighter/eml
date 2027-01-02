@@ -3,14 +3,16 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/types/heap_escape_through_chan.em
 ---
-error[E2024]: a value of the region `h1` can escape its `run_heap`
-  --> check-fail/types/heap_escape_through_chan.em:10:31
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/heap_escape_through_chan.em:11:34
    |
  8 |   let c = Chan.new 1
-   |       - `c` is bound outside `run_heap`
- 9 |   run_heap (fn () ->
-   |   -------- the region `h1` of this `run_heap`
-10 |     let _ = Chan.send (new 1) c
-   |                               ^ here the type of `c` comes to mention `h1`
+   |       - `c` is bound outside the scope of this pattern
+ 9 |   let New own = Arena.new ()
+   |       ------- the region `h1` is opened here
+10 |   finish own (fn rg ->
+11 |     let _ = Chan.send (ref rg 1) c
+   |                                  ^ here the type of `c` comes to mention `h1`
    |
-   = note: each call of `run_heap` makes a new region; a `Ref` or a function that uses `Heap h1` must not outlive it
+   = note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region

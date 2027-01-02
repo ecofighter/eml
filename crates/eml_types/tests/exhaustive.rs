@@ -719,3 +719,15 @@ fn an_equation_with_an_unrelated_body_error_still_reports_a_missing_case() {
       4:14 use parentheses to group the operators
     ");
 }
+
+/// 隠した領域は網羅の検査に影響しない (docs/spec/types.mdの「隠した領域」)。
+#[test]
+fn hidden_regions_do_not_change_exhaustiveness() {
+    let text = "import std.Arena (Ref)\n\ndata T h = | T Int (Option (Ref h Int))\ndata B = | forall h. B (T h) (T h) | E\n\nf : B -> Int\nf b = match b with\n  | B (T 1 _) _ -> 1\n  | E -> 0\n\ng : B -> Int\ng b = match b with\n  | B _ _ -> 1\n  | E -> 0\n  | B (T 1 _) _ -> 2\n\nmain : Unit -> <IO> Unit\nmain () = ()\n";
+    insta::assert_debug_snapshot!(crate::common::check_short(text), @r#"
+    [
+        "E4001 7:7 `match` does not cover every value",
+        "E4004 15:5 unreachable `match` arm",
+    ]
+    "#);
+}

@@ -41,7 +41,8 @@ PLANTS = {
 }
 # The guards in release do not look at Kinds: here a program may be accepted, but the named programs and tests must notice.
 KINDS = ['-p', 'eml_types', '--test', 'integration', '--', 'arena_externs_have_the_written_kinds']
-# No guard sees these: C1 and C2 make the solver refuse more, and C3 makes the reading ask the table nothing.
+# No guard sees these: C1 and C2 make the solver refuse more (with C1 a release `eml check` refuses chain40, local_functions and
+# regionThroughALongChain, which need the carried label, with E2002, and accepts no wrong program), and C3 makes the reading ask the table nothing.
 TABLE = ['-p', 'eml_types', '--lib', '--', 'a_row_decides_no_region_in_every_order']
 NOTICED = {'C1': ([], TABLE), 'C2': ([], TABLE), 'C3': (['handlerClauseOfAnotherType.em'], None), 'H2': (['arenaMultiDirect.em', 'arenaMultiRowVar.em', 'arenaMultiPartial.em'], None), 'H3': ([], ['-p', 'eml_core_ir', '--test', 'integration', '--', 'externs::']),
            'H4': (['heap_unr_new.em'], KINDS), 'H5': ([], KINDS)}

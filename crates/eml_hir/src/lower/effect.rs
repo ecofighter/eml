@@ -207,7 +207,10 @@ impl ItemLowering<'_> {
                 TypeRefKind::Var(_) if effect_param => false,
                 TypeRefKind::Var(var) => !params.iter().any(|&param| mentions(types, param, var)),
                 TypeRefKind::Error => true,
-                TypeRefKind::Con(..) | TypeRefKind::Fn { .. } | TypeRefKind::Tuple(_) => false,
+                TypeRefKind::Con(..)
+                | TypeRefKind::Hidden(_)
+                | TypeRefKind::Fn { .. }
+                | TypeRefKind::Tuple(_) => false,
             };
             if !free {
                 let label = if effect_param {

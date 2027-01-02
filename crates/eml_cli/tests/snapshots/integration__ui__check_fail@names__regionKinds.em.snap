@@ -1,0 +1,130 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/names/regionKinds.em
+---
+error[E1069]: `t` is used both as a region and as a type
+ --> check-fail/names/regionKinds.em:6:10
+  |
+6 |   peek : t -> Ref t Int -> <Heap t> Int
+  |          ^ used as a type here
+  |                   - used as a region here
+  |
+  = help: use one type variable for the region and another for the type
+
+error[E1066]: `Look` takes a region, so it cannot have an instance
+  --> check-fail/names/regionKinds.em:15:15
+   |
+15 | instance Look (List a) where
+   |               ^^^^^^^^ a type, not a region
+
+error[E1069]: `h` is used both as a region and as a type
+  --> check-fail/names/regionKinds.em:20:10
+   |
+19 | class Look h => LookMore h where
+   |                 -------- used as a region here
+20 |   more : h -> Int
+   |          ^ used as a type here
+   |
+   = help: use one type variable for the region and another for the type
+
+error[E1069]: `h` is used both as a region and as a type
+  --> check-fail/names/regionKinds.em:22:9
+   |
+22 | shown : Show h => Ref h Int -> <Heap h> String
+   |         ^^^^^^ used as a type here
+   |                       - used as a region here
+   |
+   = help: use one type variable for the region and another for the type
+
+error[E1069]: `h` is used both as a region and as a type
+  --> check-fail/names/regionKinds.em:26:8
+   |
+26 | both : h -> Ref h Int -> Int
+   |        ^ used as a type here
+   |                 - used as a region here
+   |
+   = help: use one type variable for the region and another for the type
+
+error[E1069]: `h` is used both as a region and as a type
+  --> check-fail/names/regionKinds.em:31:19
+   |
+31 | phantom : Phantom h -> Ref h Int -> Int
+   |                   ^ a type here, because no field of `Phantom` uses this parameter
+   |                            - used as a region here
+   |
+   = help: a parameter is a region only if a field uses it as one, as in `Ref h Int`
+
+error[E1069]: `h` is used both as a region and as a type
+  --> check-fail/names/regionKinds.em:34:20
+   |
+34 | data Mix h = | Mix h (Ref h Int)
+   |                    ^ used as a type here
+   |                           - used as a region here
+   |
+   = help: use one type variable for the region and another for the type
+
+error[E1069]: `h` is used both as a region and as a type
+  --> check-fail/names/regionKinds.em:41:29
+   |
+41 | data Left h = | Left (Right h) (Ref h Int)
+   |                             ^ used as a type here
+   |                                     - used as a region here
+   |
+   = help: use one type variable for the region and another for the type
+
+error[E1069]: `h` is used both as a region and as a type
+  --> check-fail/names/regionKinds.em:42:42
+   |
+42 | data Right h = | Right (Left h) (Unit -> h)
+   |                              - used as a region here
+   |                                          ^ used as a type here
+   |
+   = help: use one type variable for the region and another for the type
+
+error[E1069]: `h` is used both as a region and as a type
+  --> check-fail/names/regionKinds.em:46:15
+   |
+45 |   once load : Ref h Int -> Int
+   |                   - used as a region here
+46 |   once keep : h -> Unit
+   |               ^ used as a type here
+   |
+   = help: use one type variable for the region and another for the type
+
+error[E1069]: `a` is used both as a region and as a type
+  --> check-fail/names/regionKinds.em:50:16
+   |
+50 |   once other : a -> Ref a Int -> Unit
+   |                ^ used as a type here
+   |                         - used as a region here
+   |
+   = help: use one type variable for the region and another for the type
+
+error[E1066]: the region of `Regions` must be a type variable
+  --> check-fail/names/regionKinds.em:52:27
+   |
+52 | atType : Unit -> <Regions Int> Int
+   |                           ^^^ not a type variable
+   |
+   = help: name the region with a type variable, such as `h`
+
+error[E1069]: `h` is used both as a region and as a type
+  --> check-fail/names/regionKinds.em:57:10
+   |
+57 | instance Eq h => Eq (Box h) where
+   |          ^^^^ used as a type here
+   |                     ------- used as a region here
+   |
+   = help: use one type variable for the region and another for the type
+
+error[E1069]: `h` is used both as a region and as a type
+  --> check-fail/names/regionKinds.em:62:18
+   |
+60 | annotated : Ref h Int -> Int
+   |                 - used as a region here
+61 | annotated r =
+62 |   let x : Option h = None
+   |                  ^ used as a type here
+   |
+   = help: use one type variable for the region and another for the type

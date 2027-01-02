@@ -3,14 +3,38 @@ source: crates/eml_cli/tests/ui.rs
 expression: rendered
 input_file: tests/ui/check-fail/ffi/heap_ref.em
 ---
-error[E2022]: `Ref Unit Int` cannot cross to C here
- --> check-fail/ffi/heap_ref.em:4:19
+error[E2022]: `Ref h Int` cannot cross to C here
+ --> check-fail/ffi/heap_ref.em:5:19
   |
-4 | extern "C" take : Heap.Ref Unit Int -> <IO> Int
-  |                   ^^^^^^^^^^^^^^^^^ this type has no C counterpart
+5 | extern "C" take : Arena.Ref h Int -> <IO> Int
+  |                   ^^^^^^^^^^^^^^^ this type has no C counterpart
 
-error[E2022]: `Ref Unit Int` cannot cross to C here
- --> check-fail/ffi/heap_ref.em:5:31
+error[E2022]: `Ref h Int` cannot cross to C here
+ --> check-fail/ffi/heap_ref.em:6:31
   |
-5 | extern "C" give : Int -> <IO> Heap.Ref Unit Int
-  |                               ^^^^^^^^^^^^^^^^^ this type has no C counterpart
+6 | extern "C" give : Int -> <IO> Arena.Ref h Int
+  |                               ^^^^^^^^^^^^^^^ this type has no C counterpart
+
+error[E2022]: `Region h` cannot cross to C here
+ --> check-fail/ffi/heap_ref.em:7:25
+  |
+7 | extern "C" takeRegion : Arena.Region h -> <IO> Int
+  |                         ^^^^^^^^^^^^^^ this type has no C counterpart
+
+error[E2022]: `Region h` cannot cross to C here
+ --> check-fail/ffi/heap_ref.em:8:38
+  |
+8 | extern "C" fakeRegion : Unit -> <IO> Arena.Region h
+  |                                      ^^^^^^^^^^^^^^ this type has no C counterpart
+
+error[E2022]: `Arena h` cannot cross to C here
+ --> check-fail/ffi/heap_ref.em:9:24
+  |
+9 | extern "C" takeArena : Arena.Arena h -> <IO> Int
+  |                        ^^^^^^^^^^^^^ this type has no C counterpart
+
+error[E2022]: `Arena h` cannot cross to C here
+  --> check-fail/ffi/heap_ref.em:10:37
+   |
+10 | extern "C" fakeArena : Unit -> <IO> Arena.Arena h
+   |                                     ^^^^^^^^^^^^^ this type has no C counterpart

@@ -1,0 +1,15 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaWrong.em
+---
+error[E2002]: `within` performs `Heap h`, which the signature of `go` does not allow
+ --> check-fail/types/arenaWrong.em:8:16
+  |
+5 | go : Arena h -> Arena g -> <Panic> Int
+  |                 ---------------------- the row of this signature does not include it
+...
+8 |   let (x, b) = within b (fn _ -> get p)
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h`
+  |
+  = help: add `Arena.Heap h` to the row of the signature of `go`, as in `-> <Arena.Heap h> ...`

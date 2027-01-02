@@ -292,6 +292,17 @@ impl ItemLowering<'_> {
                         .push(row_parameter_instance(self.file, *range));
                     continue;
                 }
+                if !modules[self.module].items.types[ty.local].hidden.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        codes::NOT_DERIVABLE,
+                        format!(
+                            "`{}` hides a region, so nothing can be derived for it",
+                            item.name
+                        ),
+                        Label::new(self.file, *range, "write the instance by hand"),
+                    ));
+                    continue;
+                }
                 if self.duplicate(modules, index, class, ty, *range) {
                     continue;
                 }
@@ -626,6 +637,7 @@ impl SignatureCopy<'_> {
                 TypeRefKind::Con(self.head, args, Vec::new())
             }
             TypeRefKind::Var(var) => TypeRefKind::Var(self.var(*var)),
+            TypeRefKind::Hidden(_) => unreachable!("only a field names a hidden region"),
             TypeRefKind::Con(id, args, rows) => {
                 let args = args.iter().map(|&arg| self.ty(arg)).collect();
                 let rows = rows.iter().map(|row| self.row(row)).collect();

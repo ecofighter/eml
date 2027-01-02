@@ -28,8 +28,10 @@ pub struct TypeDef {
     /// 型引数の種類を宣言の順に並べたもの。種類ごとに分けた `generics` を、書いた順に戻すのに使う
     /// (docs/spec/types.md の「row の型引数」)。
     pub params: Vec<ParamSort>,
-    /// 型の型引数ごとに、領域か (docs/spec/types.mdの「許しのラベルを決める」)。空なら、領域の型引数はない。
+    /// 型の型引数ごとに、領域か (docs/spec/types.mdの「領域の型引数」)。
     pub region_params: Vec<bool>,
+    /// 各コンストラクタが隠した領域を、宣言の順に1列に並べたもの。`Constructor::hidden`が範囲を持つ。
+    pub hidden: Vec<HiddenVar>,
     /// フィールドの型の注釈。`Constructor::fields` が指す。
     pub types: Arena<TypeRef>,
     pub kind: TypeDefKind,
@@ -46,6 +48,13 @@ pub enum ParamSort {
     Type,
     /// `<e>` と書いた row の型引数。
     Row,
+}
+
+/// コンストラクタが`forall h.`で隠した領域 (docs/spec/types.mdの「隠した領域」)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiddenVar {
+    pub name: String,
+    pub range: TextRange,
 }
 
 /// 宣言の順に並べ直した型引数の1つ。
@@ -99,6 +108,8 @@ pub struct Constructor {
     pub ty: TypeDefId,
     /// 宣言の中の順の番号。Core IR のタグになる。
     pub tag: u32,
+    /// 隠した領域。属する`TypeDef`の`hidden`の番号の並びである (docs/spec/types.mdの「隠した領域」)。
+    pub hidden: std::ops::Range<u32>,
     /// フィールドの型。属する `TypeDef` の `types` と `generics` で解決する。
     pub fields: Vec<TypeRefId>,
     /// 中置のコンストラクタの fixity。宣言がなければ `Fixity::DEFAULT` で、前置のコンストラクタは `None` である。
@@ -148,7 +159,7 @@ pub struct EffectDef {
     pub name: String,
     /// 宣言の型引数。エフェクトの引数は型だけで、row 変数は持たない (docs/spec/declarations.md の「`effect`」)。
     pub generics: Generics,
-    /// 型引数ごとに、領域か (docs/spec/types.mdの「許しのラベルを決める」)。空なら、領域の型引数はない。
+    /// 型引数ごとに、領域か (docs/spec/types.mdの「領域の型引数」)。
     pub region_params: Vec<bool>,
     /// 宣言した順の操作。番号の昇順でもある。externのエフェクトは、Preludeの`IO`の`io_failed`のように操作を持てる。
     pub operations: Vec<OperationId>,
@@ -229,9 +240,6 @@ pub struct LangItems {
     /// 引数の語の列と`\{..xs}`のリストを順につなぐ(docs/spec/expressions.mdの「コマンドリテラル」)。
     pub cmd_new: FunctionId,
     pub cmd_args: FunctionId,
-    /// `std.Heap`の`run_heap`。`std.Heap`を読み込んだときだけ`Some`である。型検査は、適用の頭でないこの関数の
-    /// 出現を断り、適用ごとに領域の型を作る (docs/spec/types.mdの「`run_heap`の適用」)。
-    pub run_heap: Option<FunctionId>,
 }
 
 /// extern の表の行から、標準ライブラリの宣言を引く索引。使い手のある行 (extern の型、`IO`、`Panic`) だけを
@@ -239,6 +247,8 @@ pub struct LangItems {
 #[derive(Debug, Clone)]
 pub struct ExternIndex {
     pub(crate) types: FxHashMap<ExternType, TypeDefId>,
+    /// 最初の型引数が領域の型 (`TypeRow::region`)。
+    pub(crate) regions: Vec<TypeDefId>,
     /// `main` の型と REPL の入力の row の検査が引く。
     pub io: EffectId,
     /// `IO` と同じく、`main` の型と REPL の入力の row の検査が引く (docs/spec/modules.md の「モジュール」)。
@@ -558,9 +568,6 @@ pub struct Body {
     pub fn_clauses: Vec<FnClause>,
     /// `var` の変数。地点の順 (合成のエフェクトの番号の順) に並ぶ。
     pub vars: Arena<Var>,
-    /// `run_heap`の適用の地点の頭の`Path`の式。ソースの順に並ぶ。入れ子の呼び出しを平たくしても残る
-    /// (docs/spec/types.mdの「`run_heap`の適用」)。
-    pub heap_sites: Vec<ExprId>,
 }
 
 /// `var x = e` の変数。局所変数ではないので、閉包は捕まえない。閉包は `effect` のラベルを通して変数に届く
@@ -1160,6 +1167,8 @@ pub enum TypeRefKind {
     /// 種類が違えば E1048 を報告して `Error` にする。
     Con(TypeDefId, Vec<TypeRefId>, Vec<RowRef>),
     Var(TypeVarId),
+    /// フィールドの型の中の、隠した領域。属する`TypeDef`の`hidden`の番号である。
+    Hidden(u32),
     Fn {
         param: TypeRefId,
         /// 一番外側の矢印に `once` を書いたか (docs/spec/types.md の「1回だけ呼べる関数の型」)。

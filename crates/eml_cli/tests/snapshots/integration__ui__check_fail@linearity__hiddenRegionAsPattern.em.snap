@@ -1,0 +1,23 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/hiddenRegionAsPattern.em
+---
+error[E3010]: `a` is bound inside the `as` pattern of `p`, but it is not `Unr`
+  --> check-fail/linearity/hiddenRegionAsPattern.em:37:15
+   |
+37 | asLin (Parsed a t as p) = peek t + close a
+   |               ^ `a` is bound here
+   |                      - `p` holds the whole value, including `a`
+   |
+   = help: write `_` for `a`, or bind the parts without `as`
+
+error[E3003]: `p` must be used exactly once, but it is not used
+  --> check-fail/linearity/hiddenRegionAsPattern.em:37:22
+   |
+37 | asLin (Parsed a t as p) = peek t + close a
+   |                      ^ `p` is bound here
+   |                                           - `p` is not used before the end of this scope
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+   = help: pass `p` to `drop`

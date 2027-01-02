@@ -42,7 +42,7 @@ pub enum Atomic {
     Store,
 }
 
-/// 速いコードが`std.Heap.Ref`の番地を通してslotをインラインで読み書きする行。
+/// 速いコードが`std.Arena.Ref`の番地を通してslotをインラインで読み書きする行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cell {
     Get,
@@ -130,6 +130,8 @@ pub const INLINE: &[(Extern, Inline)] = &[
     (Extern::CharOfByte, Inline::Move),
     (Extern::ChanToCell, Inline::Move),
     (Extern::AsyncJobCell, Inline::Move),
+    // 順序だけを決める行で、語はそのままである
+    (Extern::HeapArenaAfter, Inline::Move),
     (Extern::FloatAdd, Inline::FAdd),
     (Extern::FloatSub, Inline::FSub),
     (Extern::FloatMul, Inline::FMul),

@@ -6,8 +6,8 @@ input_file: tests/ui/check-fail/linearity/heap_multi_row.em
 error[E3006]: `twice` keeps a linear value alive across a call that may resume more than once
   --> check-fail/linearity/heap_multi_row.em:14:18
    |
- 8 | twice f = run_heap (fn () ->
-   |           -------- through this use of `run_heap`
+ 8 | twice f = let New own = Arena.new () in finish own (fn rg ->
+   |                                         ------ through this use of `finish`
 ...
 14 |   let n = handle twice (fn () -> if choose () then 1 else 2) with
    |                  ^^^^^ `twice` is used here

@@ -1,0 +1,13 @@
+# 領域の名札とセルは入力の結果にも`let`にもならない。セルを引数に取る関数は、rowを書いた`let`なら領域ごとに具体化する
+# (docs/spec/types.mdの「範囲の外へ出る閉包」)
+> import std.Arena (Heap, Ref, Region, NewArena (..), finish, ref, get)
+> let r = (let New own = Arena.new () in finish own (fn rg -> rg))
+> (let New own = Arena.new () in finish own (fn rg -> ref rg 1))
+> let g = fn () -> (let New own = Arena.new () in finish own (fn rg -> ref rg 1))
+> let h = finish
+> :type fn p -> get p
+> let f : Ref h Int -> <Heap h> Int = fn p -> get p
+> (let New own = Arena.new () in finish own (fn a -> f (ref a 2)))
+> (let New own = Arena.new () in finish own (fn a -> (let New own = Arena.new () in finish own (fn b -> f (ref a 2) + f (ref b 3)))))
+> let p : Ref Int Int -> <Heap Int> Int = fn p -> get p
+> :type fn (p : Ref (List Int) Int) -> p

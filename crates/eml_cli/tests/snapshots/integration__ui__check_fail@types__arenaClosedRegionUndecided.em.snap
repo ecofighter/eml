@@ -1,0 +1,32 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaClosedRegionUndecided.em
+---
+error[E2002]: `finish` performs `Heap h2`, which the signature of `bad` does not allow
+  --> check-fail/types/arenaClosedRegionUndecided.em:12:3
+   |
+ 5 | bad : Unit -> <Panic> Int
+   |       ------------------- the row of this signature does not include it
+...
+ 8 |   let New b = new ()
+   |       ----- `h2` is the region opened here
+...
+12 |   finish a (fn _ -> both (fn () -> read d))
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h2`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h2`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed
+
+error[E2002]: `finish` performs `Heap h2`, which the signature of `bad2` does not allow
+  --> check-fail/types/arenaClosedRegionUndecided.em:20:3
+   |
+13 | bad2 : Unit -> <Panic> Int
+   |        ------------------- the row of this signature does not include it
+...
+16 |   let New b = new ()
+   |       ----- `h2` is the region opened here
+...
+20 |   finish a (fn _ -> go 1 d)
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^ this call performs `Heap h2`
+   |
+   = help: only `within` and `finish` of the region's own `Arena` allow `Heap h2`, as in `within a (fn _ -> …)`, and nothing allows it once that arena is closed

@@ -1,8 +1,8 @@
 -- 5000のセルを作り、早いほうのセルをどれも読み戻す。セルは領域が終わるまで残り、chunkの境をいくつもまたぐ
-import std.Heap (Heap, Ref, run_heap, new, get)
+import std.Arena (Heap, Ref, Region, NewArena (..), finish, ref, get)
 
-build : Int -> List (Ref h Int) -> <Heap h, Panic> List (Ref h Int)
-build i acc = if i == 0 then acc else build (i - 1) (new i :: acc)
+build : Region h -> Int -> List (Ref h Int) -> <Heap h, Panic> List (Ref h Int)
+build rg i acc = if i == 0 then acc else build rg (i - 1) (ref rg i :: acc)
 
 total : List (Ref h Int) -> Int -> <Heap h, Panic> Int
 total cells acc = match cells with
@@ -11,7 +11,8 @@ total cells acc = match cells with
 
 main : Unit -> <IO, Panic> Unit
 main () =
-  let n = run_heap (fn () ->
-    let cells = build 5000 []
+  let New own = Arena.new ()
+  let n = finish own (fn rg ->
+    let cells = build rg 5000 []
     total cells 0)
   println (show n)

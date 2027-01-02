@@ -1,0 +1,32 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/hiddenRegionAcrossMulti.em
+---
+error[E3006]: `b` must be used exactly once, but it is kept alive across a call that may resume more than once
+  --> check-fail/linearity/hiddenRegionAcrossMulti.em:42:11
+   |
+37 |   multi flip : Unit -> Bool
+   |         ---- `flip` is declared `multi` here
+...
+41 |   let b = fresh 1
+   |       - `b` is bound here
+42 |   let _ = flip ()
+   |           ^^^^^^^ this call may perform `flip`, a `multi` operation
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+   = help: finish using `b` before this call
+
+error[E3006]: `a` must be used exactly once, but it is kept alive across a call that may resume more than once
+  --> check-fail/linearity/hiddenRegionAcrossMulti.em:49:11
+   |
+37 |   multi flip : Unit -> Bool
+   |         ---- `flip` is declared `multi` here
+...
+48 |   let Made a = fresh 1
+   |            - `a` is bound here
+49 |   let _ = flip ()
+   |           ^^^^^^^ this call may perform `flip`, a `multi` operation
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+   = help: finish using `a` before this call

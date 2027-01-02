@@ -1,0 +1,19 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/arenaStaleAfterOpen.em
+---
+error[E3006]: `a` must be used exactly once, but it is kept alive across a call that may resume more than once
+  --> check-fail/linearity/arenaStaleAfterOpen.em:29:11
+   |
+ 7 |   multi flip : Unit -> Bool
+   |         ---- `flip` is declared `multi` here
+...
+27 |   let New a = Arena.new ()
+   |           - `a` is bound here
+28 |   let c = ref g []
+29 |   let _ = flip ()
+   |           ^^^^^^^ this call may perform `flip`, a `multi` operation
+   |
+   = note: a continuation of a `multi` operation can be resumed more than once, and each resumption would use the value again
+   = help: finish using `a` before this call

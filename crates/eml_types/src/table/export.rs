@@ -28,7 +28,7 @@ pub(crate) struct Exporter<'t, 'c, 's, 'k> {
     /// `:type` の問い合わせの型を書くときだけ持つ。
     names: Option<&'k VarNames>,
     /// 領域の定数を`Unit`に消すか。本体の型の書き出しだけが消す。領域の定数は値を持たず、instanceの頭にも書けない
-    /// ので、消してもコードもinstanceの選び方も変わらない (docs/spec/types.mdの「`run_heap`の適用」)。
+    /// ので、消してもコードもinstanceの選び方も変わらない (docs/spec/types.mdの「隠した領域」)。
     erase_regions: bool,
     /// [`ExportMemo`]を引き継ぐ書き出しが持つ、記録を作ったときの束ねの数。ほかの書き出しは`None`である。
     stamp: Option<u64>,

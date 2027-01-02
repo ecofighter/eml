@@ -77,7 +77,6 @@ pub mod codes {
     pub const FFI_UNSUPPORTED_TYPE: ErrorCode = ErrorCode(2022);
     pub const FFI_EFFECTS: ErrorCode = ErrorCode(2023);
     pub const REGION_ESCAPES: ErrorCode = ErrorCode(2024);
-    pub const RUN_HEAP_UNAPPLIED: ErrorCode = ErrorCode(2025);
     pub const OPERATION_VAR_ESCAPES: ErrorCode = ErrorCode(2026);
     pub const UNDECIDED_REGION: ErrorCode = ErrorCode(2027);
     pub const NON_EXHAUSTIVE_MATCH: ErrorCode = ErrorCode(4001);
@@ -179,10 +178,14 @@ impl TypedProgram {
     pub fn kind_values(&self, decl: ValueItem, args: &[TypeId], store: &TypeStore) -> Vec<Lin> {
         let declared = &self.decls[&decl];
         let shape = &declared.shape;
-        debug_assert_eq!(args.len(), shape.rigids.len(), "type arguments of {decl:?}");
+        debug_assert_eq!(
+            args.len(),
+            shape.params().len(),
+            "type arguments of {decl:?}"
+        );
         // 矢印の値は呼び出し側が決めるので、型引数から決まらない変数の `base` は `Poly` である
         let mut base = vec![Lin::Poly; shape.lin_vars];
-        for ((_, mu), &arg) in shape.rigids.iter().zip(args) {
+        for ((_, mu), &arg) in shape.params().iter().zip(args) {
             base[mu.index()] = store.linearity(arg);
         }
         let mut values = eval::values(shape.lin_vars, |var| base[var], &declared.facts);
@@ -220,9 +223,9 @@ impl TypedProgram {
     }
 
     fn rigid_names(&self, decl: ValueItem, args: &[TypeId]) -> Vec<(String, TypeId)> {
-        let rigids = &self.decls[&decl].shape.rigids;
-        debug_assert_eq!(args.len(), rigids.len(), "type arguments of {decl:?}");
-        rigids
+        let params = self.decls[&decl].shape.params();
+        debug_assert_eq!(args.len(), params.len(), "type arguments of {decl:?}");
+        params
             .iter()
             .map(|(name, _)| name.clone())
             .zip(args.iter().copied())
@@ -248,7 +251,7 @@ impl TypedProgram {
     pub fn needs_substitution(&self, decl: ValueItem) -> bool {
         let declared = &self.decls[&decl];
         let shape = &declared.shape;
-        if !shape.rigids.is_empty() {
+        if !shape.params().is_empty() {
             return true;
         }
         let facts = &declared.facts;

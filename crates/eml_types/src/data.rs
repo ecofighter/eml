@@ -257,7 +257,8 @@ fn collect(
             out.lin |= *once;
             out.resource |= *once;
         }
-        TypeRefKind::Error => {}
+        // 隠した領域は値を持たない (docs/spec/types.mdの「隠した領域」)
+        TypeRefKind::Hidden(_) | TypeRefKind::Error => {}
     }
 }
 
@@ -299,7 +300,7 @@ fn collect_variance(
             collect_label_variance(types, row, at.then(Variance::Both), kinds, out);
             collect_variance(types, *ret, at, kinds, out);
         }
-        TypeRefKind::Error => {}
+        TypeRefKind::Hidden(_) | TypeRefKind::Error => {}
     }
 }
 

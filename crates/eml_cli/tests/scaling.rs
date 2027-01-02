@@ -991,22 +991,22 @@ main () = println (show (loop {n} 0))
     assert_eq!(tail_edges(&text, "loop"), ["loop"]);
 }
 
-/// 反復ごとの`run_heap`は100個のセルを作り、戻るときに領域ごと解放する。chunkもセルの値も次の反復へ残らないので、
+/// 反復ごとの`finish`は100個のセルを作り、戻るときに領域ごと解放する。chunkもセルの値も次の反復へ残らないので、
 /// 物体の数の最大は反復の数によらない (docs/spec/object-model.mdの「領域とchunk」)。
 #[test]
-fn a_loop_of_run_heap_keeps_the_heap_flat() {
+fn a_loop_of_arenas_keeps_the_heap_flat() {
     let program = |n: u64| {
         (
             format!(
-                "import std.Heap (Heap, Ref, run_heap, new, get)
+                "import std.Arena (Heap, Ref, Region, NewArena (..), finish, ref, get)
 
-fill : Int -> Int -> <Heap h, Panic> Int
-fill i acc = if i == 0 then acc else
-  let r = new (show i)
-  fill (i - 1) (acc + (if get r == \"1\" then 1 else 0))
+fill : Region h -> Int -> Int -> <Heap h, Panic> Int
+fill rg i acc = if i == 0 then acc else
+  let r = ref rg (show i)
+  fill rg (i - 1) (acc + (if get r == \"1\" then 1 else 0))
 
 loop : Int -> Int -> <Panic> Int
-loop n acc = if n == 0 then acc else loop (n - 1) (acc + run_heap (fn () -> fill 100 0))
+loop n acc = if n == 0 then acc else loop (n - 1) (acc + (let New own = Arena.new () in finish own (fn rg -> fill rg 100 0)))
 
 main : Unit -> <IO, Panic> Unit
 main () = println (show (loop {n} 0))

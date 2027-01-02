@@ -255,7 +255,7 @@ impl BodyCheck<'_, '_> {
     }
 }
 
-/// 宣言の中で、集合のラベルのほかに領域を名指す所。
+/// 宣言の中で、`Heap h`のラベルのほかに領域を名指す所。
 #[derive(Clone, Copy)]
 enum Place {
     /// 引数の番号。
@@ -378,7 +378,7 @@ fn names_region(
     while let Some(id) = work.pop() {
         let rows = match &types[id].kind {
             TypeRefKind::Var(own) if *own == var => return true,
-            TypeRefKind::Var(_) | TypeRefKind::Error => continue,
+            TypeRefKind::Var(_) | TypeRefKind::Hidden(_) | TypeRefKind::Error => continue,
             TypeRefKind::Tuple(elements) => {
                 work.extend(elements);
                 continue;

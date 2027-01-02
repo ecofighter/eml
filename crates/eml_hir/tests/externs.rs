@@ -2,7 +2,8 @@
 
 use eml_extern::{CInt, CLibrary, CLink, Extern, ExternEffect, ExternType, Os, Purity};
 use eml_hir::{
-    EffectKind, FunctionKind, MethodImpl, Program, RowRef, Signature, TypeDefKind, TypeRefKind,
+    EffectKind, ExprKind, FunctionKind, MethodImpl, Program, Res, RowRef, Signature, TypeDefKind,
+    TypeRefId, TypeRefKind, TypeVarId, ValueItem,
 };
 
 use crate::common::{diagnostics, lower_text};
@@ -113,7 +114,7 @@ fn every_extern_function_is_declared_once_in_std() {
         };
         assert_eq!(signature.arity(), row.params.len(), "{}", row.name);
         // `Panics`と`Effectful`の行だけが、最後の外側の矢印にexternのエフェクトを書く。`Stateful`の行は、そこに
-        // 同じモジュールの抽象エフェクトだけを書き、番地の型を読む行はちょうど1つ、ほかの行は何も書かない
+        // 同じモジュールの`Heap`だけを書き、番地の型を読む行はちょうど1つ、ほかの行は何も書かない
         // (docs/spec/lir.mdの「縮約」)。ほかの矢印のrowはどれも空である。
         // ただし、instanceの`extern`で結んだ`Pure`の行は、クラスのメソッドの型が書く`Panic`を持ってよい
         // (`Num Float`の`+`は`Panic`を起こさないが、`Num`の`+`の型は`<Panic>`を持つ)。預かる引数の型の
@@ -144,8 +145,8 @@ fn every_extern_function_is_declared_once_in_std() {
                 };
                 for &label in labels {
                     let def = &program[label];
-                    assert_eq!(def.kind, EffectKind::Defined, "{}", row.name);
-                    assert!(def.abstract_ops, "{}", row.name);
+                    let heap = EffectKind::Extern(Some(ExternEffect::Heap));
+                    assert_eq!(def.kind, heap, "{}", row.name);
                     assert_eq!(Some(label.module), module, "{}", row.name);
                 }
                 let expected = usize::from(e.reads_address());
@@ -192,11 +193,11 @@ fn every_extern_function_is_declared_once_in_std() {
                     row.name
                 );
             } else {
-                // 預かる矢印の閉じたrowには`std.Heap.Heap`を書かない。別のworkerかタスクで走る閉包が`Heap`を持たない
+                // 預かる矢印の閉じたrowには`std.Arena.Heap`を書かない。別のworkerかタスクで走る閉包が`Heap`を持たない
                 // ようにするためである (docs/spec/internal.mdの「`extern`」)
                 let allowed = |&effect: &eml_hir::EffectId| {
                     let def = &program[effect];
-                    canonical(&program, effect.module, &def.name) != "std.Heap.Heap"
+                    canonical(&program, effect.module, &def.name) != "std.Arena.Heap"
                 };
                 let empty = match effects {
                     RowRef::Omitted => true,
@@ -226,7 +227,7 @@ fn held_arrows(signature: &Signature, held: &[bool]) -> Vec<eml_hir::TypeRefId> 
             TypeRefKind::Tuple(elements) => {
                 elements.iter().for_each(|&a| arrows_in(signature, a, out))
             }
-            TypeRefKind::Var(_) | TypeRefKind::Error => {}
+            TypeRefKind::Var(_) | TypeRefKind::Hidden(_) | TypeRefKind::Error => {}
         }
     }
     let mut out = Vec::new();
@@ -282,10 +283,11 @@ fn every_extern_effect_is_declared_once_in_std() {
         assert_eq!(found.len(), 1, "{}", row.name);
         let (id, def) = found[0];
         assert_eq!(def.kind, EffectKind::Extern(Some(e)), "{}", row.name);
-        assert!(def.generics.type_vars().is_empty(), "{}", row.name);
+        assert_eq!(def.generics.type_vars().len(), row.params, "{}", row.name);
         let indexed = match e {
             ExternEffect::Io => program.io(),
             ExternEffect::Panic => program.panic(),
+            ExternEffect::Heap => program.heap_effect().expect("`std.Arena` is loaded"),
         };
         assert_eq!(indexed, id, "{}", row.name);
     }
@@ -345,43 +347,23 @@ fn the_async_effect_is_abstract() {
     assert!(!state.abstract_ops);
 }
 
-/// `std.Heap`の`Heap`は抽象エフェクトで、externのエフェクトではない。ほかのモジュールはそのhandlerを書けず、
-/// externの矢印にも書けない (docs/spec/stdlib.mdの「`std.Heap`」)。
+/// `std.Arena`が公開するのは、型`Ref`、`Region`、`Arena`、`NewArena`、操作のないエフェクト`Heap`、値`new`、`within`、
+/// `finish`、`close`、`ref`、`get`、`set`、`swap`と、instance `Eq (Ref h a)`である。領域の3つの行は非公開である
+/// (docs/spec/stdlib.mdの「`std.Arena`」)。
 #[test]
-fn heap_is_not_an_extern_effect() {
-    let program = std_program();
-    let (_, heap) = program
-        .effects()
-        .find(|(id, def)| canonical(&program, id.module, &def.name) == "std.Heap.Heap")
-        .expect("`std.Heap.Heap` is declared");
-    assert_eq!(heap.kind, EffectKind::Defined);
-    assert!(heap.abstract_ops);
-    assert!(
-        ExternEffect::ALL
-            .iter()
-            .all(|e| !e.row().name.starts_with("std.Heap."))
-    );
-}
-
-/// `std.Heap`が公開するのは、型`Ref`、操作を隠したエフェクト`Heap`、値`get`、`set`、`swap`と、instance
-/// `Eq (Ref h a)`である。`Region`、`region_new`、`region_alloc`は非公開で、操作`alloc`は起こせない
-/// (docs/spec/stdlib.mdの「`std.Heap`」)。
-#[test]
-fn std_heap_exports() {
+fn std_arena_exports() {
     let program = |body: &str| {
-        format!("import std.Heap\n\n{body}\n\nmain : Unit -> <IO> Unit\nmain () = println \"x\"\n")
+        format!("import std.Arena\n\n{body}\n\nmain : Unit -> <IO> Unit\nmain () = println \"x\"\n")
     };
     let public = program(
-        "read : Heap.Ref h Int -> <Heap.Heap h> Int\nread r = Heap.get r\n\n\
-         write : Heap.Ref h Int -> <Heap.Heap h> Unit\nwrite r = Heap.set r 1\n\n\
-         exchange : Heap.Ref h Int -> <Heap.Heap h> Int\nexchange r = Heap.swap r 2",
+        "read : Arena.Ref h Int -> <Arena.Heap h> Int\nread r = Arena.get r\n\n\
+         write : Arena.Ref h Int -> <Arena.Heap h> Unit\nwrite r = Arena.set r 1\n\n\
+         exchange : Arena.Ref h Int -> <Arena.Heap h> Int\nexchange r = Arena.swap r 2",
     );
     assert_eq!(diagnostics(&public), Vec::<String>::new());
     for (body, code) in [
-        ("f : Unit -> Unit\nf u = Heap.region_new u", "E1001"),
-        ("f : Unit -> Unit\nf u = Heap.region_alloc u", "E1001"),
-        ("f : Int -> Unit\nf x = Heap.alloc x", "E1058"),
-        ("f : Heap.Region -> Unit\nf r = ()", "E1002"),
+        ("f : Unit -> Unit\nf u = Arena.arenaNew u", "E1001"),
+        ("f : Unit -> Unit\nf u = Arena.arenaAfter u", "E1001"),
     ] {
         let found = diagnostics(&program(body));
         assert!(
@@ -390,11 +372,9 @@ fn std_heap_exports() {
         );
     }
     let std = std_program();
-    // 公開の値は、ただ1つのrank-1の関数`run_heap`と`new`と3つのexternである。`run_heap`は適用の頭でだけ使え、ほかの
-    // 出現は型検査がE2025にする (docs/spec/types.mdの「`run_heap`の適用」)
     let mut functions: Vec<&str> = std
         .functions()
-        .filter(|(id, _)| std.modules[id.module].name == "std.Heap")
+        .filter(|(id, _)| std.modules[id.module].name == "std.Arena")
         .map(|(_, function)| function.name.as_str())
         .collect();
     functions.sort_unstable();
@@ -402,18 +382,130 @@ fn std_heap_exports() {
         .into_iter()
         .filter(|name| {
             diagnostics(&program(&format!(
-                "f : Unit -> Unit\nf u =\n  let _ = Heap.{name}\n  u"
+                "f : Unit -> Unit\nf u =\n  let _ = Arena.{name}\n  u"
             )))
             .is_empty()
         })
         .collect();
-    assert_eq!(visible, ["get", "new", "run_heap", "set", "swap"]);
+    assert_eq!(
+        visible,
+        [
+            "close", "finish", "get", "new", "ref", "set", "swap", "within"
+        ]
+    );
     let eq: Vec<String> = instance_externs(&std)
         .into_iter()
-        .filter(|(_, name, _)| name.starts_with("std.Heap."))
+        .filter(|(_, name, _)| name.starts_with("std.Arena."))
         .map(|(_, name, _)| name)
         .collect();
-    assert_eq!(eq, ["std.Heap.Eq Ref.=="]);
+    assert_eq!(eq, ["std.Arena.Eq Ref.=="]);
+}
+
+/// 領域の持ち主を作る宣言は`arenaNew`だけである。結果に領域の型があれば、その領域は関数でない引数の型も名指す。externの
+/// 宣言の型は本体と比べられないので、ここで見る (docs/spec/stdlib.mdの「`std.Arena`」)。
+#[test]
+fn only_arena_new_returns_a_handle_of_an_unnamed_region() {
+    let std = std_program();
+    let handles = |signature: &Signature, root: TypeRefId| -> Vec<TypeVarId> {
+        let types = &signature.types;
+        let (mut found, mut queue) = (Vec::new(), vec![root]);
+        while let Some(ty) = queue.pop() {
+            match &types[ty].kind {
+                TypeRefKind::Con(id, args, _) => {
+                    if let TypeDefKind::Extern(Some(row)) = std[*id].kind
+                        && row.row().region
+                        && let TypeRefKind::Var(region) = types[args[0]].kind
+                    {
+                        found.push(region);
+                    }
+                    queue.extend(args);
+                }
+                TypeRefKind::Tuple(elements) => queue.extend(elements),
+                TypeRefKind::Fn { param, ret, .. } => queue.extend([*param, *ret]),
+                _ => {}
+            }
+        }
+        found
+    };
+    let makes = |signature: &Signature| {
+        let types = &signature.types;
+        let (mut named, mut ty) = (Vec::new(), signature.ty);
+        while let TypeRefKind::Fn { param, ret, .. } = &types[ty].kind {
+            if !matches!(types[*param].kind, TypeRefKind::Fn { .. }) {
+                named.extend(handles(signature, *param));
+            }
+            ty = *ret;
+        }
+        (handles(signature, ty).iter()).any(|region| !named.contains(region))
+    };
+    let mut makers = Vec::new();
+    for module in std.modules.values() {
+        let items = &module.items;
+        let functions = (items.functions.iter())
+            .filter_map(|(_, def)| Some((&def.name, def.signature.as_ref()?)));
+        let methods = items
+            .methods
+            .iter()
+            .map(|(_, def)| (&def.name, &def.signature));
+        let operations = (items.operations.iter()).map(|(_, def)| (&def.name, &def.signature));
+        let found = functions.chain(methods).chain(operations);
+        makers.extend(
+            found
+                .filter(|(_, signature)| makes(signature))
+                .map(|(name, _)| format!("{}.{name}", module.name)),
+        );
+    }
+    assert_eq!(makers, ["std.Arena.arenaNew"]);
+}
+
+/// 型引数を持つexternのエフェクトは、宣言したモジュールの本体ならどこでも起こせる。`std.Arena`で本体を持つのは
+/// `new`、`within`、`finish`だけで、`Heap h`をrowから外すのは`within`と`finish`である (docs/spec/effects.mdの
+/// 「組み込みの`Heap`」)。`arenaNew`と`arenaAfter`を呼ぶのも、それぞれ`new`と`within`の1か所だけなので、1つの名前の
+/// 領域の持ち主は2つできず、持ち主の後の使い方は本体のアクセスより後にある。
+/// 名前の表に入らないinstanceのメソッドと既定のメソッドも数えるように、モジュールの本体の表を読む。
+#[test]
+fn only_new_within_and_finish_have_bodies_in_std_arena() {
+    let std = std_program();
+    let heap = std
+        .modules
+        .values()
+        .find(|module| module.name == "std.Arena")
+        .expect("std.Arena is loaded");
+    let mut bodies: Vec<&str> = heap
+        .bodies
+        .iter()
+        .map(|(id, _)| heap.items.functions[id].name.as_str())
+        .collect();
+    bodies.sort_unstable();
+    assert_eq!(bodies, ["finish", "new", "within"]);
+    let calls = |row: Extern| -> Vec<&str> {
+        let mut callers: Vec<&str> = heap
+            .bodies
+            .iter()
+            .flat_map(|(id, body)| body.exprs.iter().map(move |(_, expr)| (id, &expr.kind)))
+            .filter(|(_, kind)| match kind {
+                ExprKind::Path(Res::Item(ValueItem::Function(f))) => {
+                    std[*f].kind == FunctionKind::Extern(Some(row))
+                }
+                _ => false,
+            })
+            .map(|(id, _)| heap.items.functions[id].name.as_str())
+            .collect();
+        callers.sort_unstable();
+        callers
+    };
+    assert_eq!(calls(Extern::HeapArenaNew), ["new"]);
+    assert_eq!(calls(Extern::HeapArenaAfter), ["within"]);
+    assert_eq!(calls(Extern::HeapArenaOpen), ["finish", "within"]);
+    assert_eq!(calls(Extern::HeapArenaClose), ["finish"]);
+    let parametric: Vec<String> = std
+        .effects()
+        .filter(|(_, def)| {
+            matches!(def.kind, EffectKind::Extern(_)) && !def.generics.type_vars().is_empty()
+        })
+        .map(|(id, def)| canonical(&std, id.module, &def.name))
+        .collect();
+    assert_eq!(parametric, ["std.Arena.Heap"]);
 }
 
 #[test]

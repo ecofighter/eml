@@ -3051,63 +3051,6 @@ fn a_bind_after_the_report_of_the_escapes_panics() {
 }
 
 #[test]
-fn a_cap_made_before_the_region_opens_counts_the_scope() {
-    let context = test_context();
-    let mut table = Table::new(&context);
-    let h = table.fresh_var();
-    table.deepen_for_region(h, 0);
-    assert_eq!(level_of(&table, h), 1);
-    let pair = table.tuple(vec![h, table.int]);
-    table.level = 1;
-    let inner = table.fresh_var();
-    assert_eq!(table.unify(inner, pair), Ok(()));
-    assert_eq!(cap_of(&table, pair), 3);
-    assert!(table.awaits_region(h));
-    let linearity = table.var_linearity(h).unwrap();
-    let (region, rigid) = table.fresh_region_rigid("h1", linearity);
-    assert_eq!(table.unify(h, region), Ok(()));
-    assert_eq!(table.escape_count(), 0);
-    table.level = 0;
-    let outer = table.fresh_var();
-    assert_eq!(table.unify(outer, pair), Ok(()));
-    let escapes = table.take_escapes();
-    assert_eq!(escapes.len(), 1);
-    assert_eq!(escapes[0].token, Token::Rigid(rigid));
-}
-
-#[test]
-fn a_bind_that_reaches_a_region_variable_before_its_scope_is_seen_at_the_opening() {
-    let context = test_context();
-    let mut table = Table::new(&context);
-    let int = table.int;
-    let outer = table.fresh_var();
-    let n = table.tuple(vec![outer, int]);
-    let w = table.fresh_var();
-    assert_eq!(table.unify(w, n), Ok(()));
-    assert_eq!(cap_of(&table, n), 1);
-    let h = table.fresh_var();
-    table.deepen_for_region(h, 0);
-    let pair = table.tuple(vec![h, int]);
-    assert_eq!(table.unify(outer, pair), Ok(()));
-    assert_eq!(level_of(&table, h), 0);
-    table.level = 1;
-    assert!(!table.awaits_region(h));
-}
-
-#[test]
-fn a_region_variable_bound_before_its_scope_is_seen_at_the_opening() {
-    let context = test_context();
-    let mut table = Table::new(&context);
-    let h = table.fresh_var();
-    table.deepen_for_region(h, 0);
-    let int = table.int;
-    let chain = list_chain(&mut table, int);
-    assert_eq!(table.unify(h, chain), Ok(()));
-    table.level = 1;
-    assert!(!table.awaits_region(h));
-}
-
-#[test]
 fn the_bind_walk_ends_on_a_cycle() {
     let context = test_context();
     let mut table = Table::new(&context);
@@ -3180,17 +3123,6 @@ fn scope_effect_after_a_walk_weighed_the_effect_panics() {
     assert_eq!(table.unify_row(&open_row(outer), &with_panic), Ok(()));
     table.level = 1;
     table.scope_effect(panic);
-}
-
-/// 具体化の前に作った変数は、領域の変数として深くできない。前に作った変数には、束縛を通して古いcapが届きうる。
-#[test]
-#[should_panic(expected = "the region variable is an unbound variable of this instantiation")]
-fn deepening_a_variable_made_before_the_instantiation_panics() {
-    let context = test_context();
-    let mut table = Table::new(&context);
-    let h = table.fresh_var();
-    let made_from = table.ty_var_count();
-    table.deepen_for_region(h, made_from);
 }
 
 /// 底の変数を深さ`DEEP`に包む。タプルの要素、型構成子の引数、型変数の束縛の辺を順に通る

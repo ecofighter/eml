@@ -1,6 +1,6 @@
 -- 名前の解決。規則とメッセージはdocs/implementation/benchmarks.mdの「小さなコンパイラ」にある。大域の表を先に作り、
 -- 次に項目を1つずつ解決する。誤りがあっても止まらずに集め、最後に位置の順に並べる。2つの段で見つけた誤りをソースの順に返すためである
-import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.Arena (Heap, Ref, Region, NewArena (..), finish, ref, get, set)
 import std.Map
 import std.List
 import std.Array
@@ -13,17 +13,19 @@ data R h =
   | R (Buf h Diag) (Ref h Int) (Map.Map String Ty) (Map.Map String (Ty, Int, List String)) (Map.Map String Int)
 
 pub resolve : Array Item -> <Panic> Result (List Diag) (Array RDecl)
-resolve items = run_heap (resolve_in items)
+resolve items =
+  let New a = Arena.new ()
+  finish a (fn r -> resolve_in items r)
 
-resolve_in : Array Item -> Unit -> <Heap h, Panic> Result (List Diag) (Array RDecl)
-resolve_in items () =
+resolve_in : Array Item -> Region h -> <Heap h, Panic> Result (List Diag) (Array RDecl)
+resolve_in items rg =
   let bool = ["True", "False"]
   let fs = Map.from_list [("show", arrow (con0 "Int") (con0 "String")), ("println", arrow (con0 "String") (con0 "Unit"))]
   let cs = Map.from_list [("True", (con0 "Bool", 0, bool)), ("False", (con0 "Bool", 0, bool))]
   let ts = Map.from_list [("Int", 0), ("String", 0), ("Bool", 0), ("Unit", 0)]
   let list = Array.to_list items
-  let r = List.fold global (R (buf ()) (new 0) fs cs ts) list
-  let out = buf ()
+  let r = List.fold global (R (buf rg) (ref rg 0) fs cs ts) list
+  let out = buf rg
   List.each (decl r out) list
   match r with
     | R diags _ _ _ _ ->

@@ -15,15 +15,14 @@ use crate::kind::{KindOrigin, KindReason, Provenance, Span};
 use crate::shape::{FieldNodes, Instantiated, Rigids};
 use crate::store::TypeStore;
 use crate::table::Use;
-use crate::table::{MaskTable, Row, RowVar, Table, Tail, Ty, TyShape, UnifyError};
+use crate::table::{MaskTable, Row, RowVar, Table, Tail, Token, Ty, TyShape, UnifyError};
 use crate::written::lower_type;
 use crate::{FieldTarget, IndexTarget, Update, VarClass, codes};
 
 use super::Signatures;
-use super::heap::Region;
 use super::inclusion::Call;
 use super::report::{AmbientSource, MissingEffects, Origin, callee_subject};
-use super::scope::Scope;
+use super::scope::{Leaving, Mark, Scope, ScopeKind};
 
 /// 呼び出しの row。持ち越しのパスが読む (docs/spec/effects.md の「継続の多重度と持ち越し規則」)。
 #[derive(Debug, Clone)]
@@ -123,6 +122,8 @@ pub(super) struct BodyCheck<'a, 'c> {
     /// `let` で本体を期待する型に照らす。隠れた `k` の引数の誤りとして報告しないため (docs/spec/expressions.md の
     /// 「handler」)。
     pub(super) fn_clause_bodies: FxHashMap<ExprId, (Ty, Origin)>,
+    /// 本体で作った領域の定数の数。表示名`h1`、`h2`の番号に使う。
+    opened: usize,
 }
 
 impl<'a, 'c> BodyCheck<'a, 'c> {
@@ -169,6 +170,7 @@ impl<'a, 'c> BodyCheck<'a, 'c> {
             missing_effects: Vec::new(),
             mismatched_effects: Vec::new(),
             fn_clause_bodies: FxHashMap::default(),
+            opened: 0,
         }
     }
 }
@@ -180,12 +182,10 @@ pub(super) enum Expectation {
 }
 
 /// 呼び出しで後に回したラムダの引数 (引数、矢印の引数の型、由来) と、後に回した矢印の row (引数の番号、row)。
-/// `region`は`run_heap`の適用の地点で、その引数は後に回しても領域の範囲の中で検査する。
 #[derive(Default)]
 struct Postponed {
     lambdas: Vec<(ExprId, Ty, Origin)>,
     rows: Vec<(usize, Row)>,
-    region: Option<Region>,
 }
 
 impl Postponed {
@@ -255,18 +255,20 @@ impl<'c> BodyCheck<'_, 'c> {
     /// 本体の row は、最後にたどった矢印の row になる。
     pub(super) fn check_function(&mut self, signature: Ty) {
         let body = self.body;
+        let inside = body.exprs[body.root].range;
+        let mark = self.mark();
         let mut expected = signature;
         let mut ambient = Row::pure();
         for (index, &pat) in body.params.iter().enumerate() {
             match self.next_arrow(expected) {
                 Arrow::Fn { param, row, ret } => {
-                    self.bind_pat(pat, param);
+                    self.bind_pat(pat, param, inside);
                     ambient = row;
                     expected = ret;
                 }
                 Arrow::Error => {
                     let error = self.table.error;
-                    self.bind_pat(pat, error);
+                    self.bind_pat(pat, error, inside);
                     // 期待する型が壊れていれば、どのエフェクトも受け入れて診断を連鎖させない (ラムダの検査と同じ)
                     ambient = Row::error();
                 }
@@ -275,7 +277,7 @@ impl<'c> BodyCheck<'_, 'c> {
                     self.diagnostics.push(diagnostic);
                     let error = self.table.error;
                     for &rest in &body.params[index..] {
-                        self.bind_pat(rest, error);
+                        self.bind_pat(rest, error, inside);
                     }
                     expected = error;
                     // 期待する型が壊れていれば、どのエフェクトも受け入れて診断を連鎖させない (ラムダの検査と同じ)
@@ -287,6 +289,7 @@ impl<'c> BodyCheck<'_, 'c> {
         self.typing.ambient = Some(ambient.clone());
         self.ambient = self.add_ambient(ambient);
         self.check_expr(body.root, expected, Origin::Return);
+        self.leave(mark, Leaving::Checked(expected));
     }
 
     pub(super) fn check_expr(&mut self, id: ExprId, expected: Ty, origin: Origin) {
@@ -574,31 +577,49 @@ impl<'c> BodyCheck<'_, 'c> {
     /// 推論して後の枝をそれに合わせる (`if` と同じ)。
     fn match_expr(&mut self, scrutinee: ExprId, arms: &[MatchArm], expectation: Expectation) -> Ty {
         let scrutinee_ty = self.infer_expr(scrutinee);
-        for arm in arms {
-            self.bind_pat(arm.pat, scrutinee_ty);
-        }
+        let body = self.body;
+        // 枝のガードと本体は、パターンが開いた範囲の中で検査する。枝の範囲は互いに外にある
+        let scopes: Vec<(Mark, u32)> = arms
+            .iter()
+            .map(|arm| {
+                let mark = self.mark();
+                let start = arm.guard.unwrap_or(arm.body);
+                let inside = body.exprs[start].range.cover(body.exprs[arm.body].range);
+                let outer = self.table.level;
+                self.bind_pat(arm.pat, scrutinee_ty, inside);
+                (mark, std::mem::replace(&mut self.table.level, outer))
+            })
+            .collect();
         let bool = self.table.bool;
-        for guard in arms.iter().filter_map(|arm| arm.guard) {
-            self.check_expr(guard, bool, Origin::Guard);
+        for (arm, &(_, level)) in arms.iter().zip(&scopes) {
+            if let Some(guard) = arm.guard {
+                let outer = std::mem::replace(&mut self.table.level, level);
+                self.check_expr(guard, bool, Origin::Guard);
+                self.table.level = outer;
+            }
         }
-        match expectation {
-            Expectation::Has(expected, origin) => {
-                for arm in arms {
-                    self.check_expr(arm.body, expected, origin.clone());
+        let mut expectation = expectation;
+        let mut result = None;
+        for (arm, &(mark, level)) in arms.iter().zip(&scopes) {
+            self.table.level = level;
+            let range = body.exprs[arm.body].range;
+            let ty = match &expectation {
+                Expectation::Has(expected, origin) => {
+                    self.check_expr(arm.body, *expected, origin.clone());
+                    self.leave(mark, Leaving::Checked(*expected))
                 }
-                expected
-            }
-            Expectation::None => {
-                let Some((first, rest)) = arms.split_first() else {
-                    return self.table.fresh_var();
-                };
-                let ty = self.infer_expr(first.body);
-                let first_range = self.body.exprs[first.body].range;
-                for arm in rest {
-                    self.check_expr(arm.body, ty, Origin::MatchArms(first_range));
+                Expectation::None => {
+                    let ty = self.infer_expr(arm.body);
+                    let ty = self.leave(mark, Leaving::Inferred(ty, range));
+                    expectation = Expectation::Has(ty, Origin::MatchArms(range));
+                    ty
                 }
-                ty
-            }
+            };
+            result.get_or_insert(ty);
+        }
+        match (result, expectation) {
+            (Some(ty), _) | (None, Expectation::Has(ty, _)) => ty,
+            (None, Expectation::None) => self.table.fresh_var(),
         }
     }
 
@@ -610,23 +631,29 @@ impl<'c> BodyCheck<'_, 'c> {
         tail: Option<ExprId>,
         expectation: Expectation,
     ) -> Ty {
-        self.stmts(stmts);
-        match (tail, expectation) {
+        let mark = self.mark();
+        self.stmts(stmts, range);
+        let value = match (tail, expectation) {
             (Some(tail), Expectation::Has(expected, origin)) => {
                 self.check_expr(tail, expected, origin);
-                expected
+                Leaving::Checked(expected)
             }
-            (Some(tail), Expectation::None) => self.infer_expr(tail),
+            (Some(tail), Expectation::None) => {
+                Leaving::Inferred(self.infer_expr(tail), self.body.exprs[tail].range)
+            }
             (None, Expectation::Has(expected, origin)) => {
                 let unit = self.table.unit;
                 self.expect(range, expected, unit, &origin);
-                expected
+                Leaving::Checked(expected)
             }
-            (None, Expectation::None) => self.table.unit,
-        }
+            (None, Expectation::None) => Leaving::Checked(self.table.unit),
+        };
+        self.leave(mark, value)
     }
 
-    fn stmts(&mut self, stmts: &[Stmt]) {
+    /// `let`のパターンが開いた範囲は、右辺の後からブロックの終わりまでである。右辺はパターンを結ぶ前に、外の深さで
+    /// 検査する (docs/spec/types.mdの「隠した領域」)。`block`はブロックの範囲である。
+    fn stmts(&mut self, stmts: &[Stmt], block: TextRange) {
         for stmt in stmts {
             match stmt {
                 Stmt::Let { pat, ty, init } => {
@@ -646,7 +673,9 @@ impl<'c> BodyCheck<'_, 'c> {
                             None => self.infer_expr(*init),
                         },
                     };
-                    self.bind_pat(*pat, ty);
+                    let start = self.body.exprs[*init].range.end();
+                    let inside = TextRange::new(start.min(block.end()), block.end());
+                    self.bind_pat(*pat, ty, inside);
                 }
                 Stmt::Functions(functions) => self.local_functions(functions),
                 Stmt::Expr(expr) => {
@@ -667,7 +696,8 @@ impl<'c> BodyCheck<'_, 'c> {
                 unreachable!("a local function is a lambda")
             };
             let ty = self.local_function_type(closure.params.len());
-            self.bind_pat(function.pat, ty);
+            // パターンは関数の名前なので、何も開かない
+            self.bind_pat(function.pat, ty, body.exprs[function.lambda].range);
             types.push(ty);
         }
         for (function, ty) in functions.iter().zip(types) {
@@ -696,20 +726,63 @@ impl<'c> BodyCheck<'_, 'c> {
     /// 記録を残して段2で展開する (docs/spec/types.md の「推論」)。シグネチャがなければ `None` である。
     pub(super) fn instantiate(&mut self, decl: ValueItem) -> Option<(Ty, Vec<Ty>, Vec<RowVar>)> {
         let shape = self.signatures.get(decl)?;
+        let instantiated = shape.instantiate(self.table);
+        Some(self.record_instance(decl, instantiated))
+    }
+
+    /// 領域を隠すコンストラクタのパターンが値を開く。1つ深い範囲に入り、隠した領域をその深さの新しい定数にする。
+    /// 定数は初めから範囲の深さで作るので、範囲の外の型へは束縛の走査を通ってしか出ない
+    /// (docs/spec/types.mdの「隠した領域」)。
+    fn open(
+        &mut self,
+        pat: PatId,
+        ctor: ConstructorId,
+        inside: TextRange,
+    ) -> Option<(Ty, Vec<Ty>, Vec<RowVar>)> {
+        let decl = ValueItem::Constructor(ctor);
+        let shape = self.signatures.get(decl)?;
+        self.table.level += 1;
+        let mut tokens = Vec::new();
+        let opened = &mut self.opened;
+        let mut instantiated = shape.instantiate_hiding(self.table, |table, name, linearity| {
+            *opened += 1;
+            let (ty, rigid) = table.fresh_region_rigid(&format!("{name}{opened}"), linearity);
+            tokens.push(Token::Rigid(rigid));
+            ty
+        });
+        self.typing.scopes.push(Scope {
+            kind: ScopeKind::Opening {
+                ctor,
+                hidden: std::mem::take(&mut instantiated.hidden),
+            },
+            tokens,
+            head: self.body.pats[pat].range,
+            inside,
+            value: None,
+        });
+        Some(self.record_instance(decl, instantiated))
+    }
+
+    fn record_instance(
+        &mut self,
+        decl: ValueItem,
+        instantiated: Instantiated,
+    ) -> (Ty, Vec<Ty>, Vec<RowVar>) {
         let Instantiated {
             ty,
             args,
             rows,
             lin,
             mult,
-        } = shape.instantiate(self.table);
+            ..
+        } = instantiated;
         self.instances.push(Instance {
             decl,
             lin,
             mult,
             origin: self.table.kind_origin(),
         });
-        Some((ty, args, rows))
+        (ty, args, rows)
     }
 
     /// `check` の間だけ、作る Kind の制約の由来を設定する。
@@ -757,35 +830,23 @@ impl<'c> BodyCheck<'_, 'c> {
             }
             Res::Item(item) => item,
         };
-        if let ValueItem::Function(f) = item
-            && Some(f) == self.program.lang.run_heap
-            && self.heap_site(id).is_none()
-        {
-            self.run_heap_unapplied(range);
-            return self.table.error;
-        }
         let name = self.program.value_name(item).to_string();
-        let made_from = self.table.ty_var_count();
         let instantiated = self.with_kind_origin(range, KindReason::Passed(name), |this| {
             this.instantiate(item)
         });
         let Some((ty, args, rows)) = instantiated else {
             return self.table.error;
         };
-        // 地点の`?h`は、作った直後に地点の範囲の深さにする。深さは後で上がらないので、`?h`の上のcapは初めから
-        // 範囲を数える(`table/level.rs`)
-        if let ValueItem::Function(f) = item
-            && Some(f) == self.program.lang.run_heap
-        {
-            let (region, _) = self.region_parts(ty);
-            self.table.deepen_for_region(region, made_from);
-        }
         // 宣言の参照も、局所変数の参照と同じく矢印を広げる。呼び出しの位置でも同じにする。制約がなければ `Unr` に解けるので、
         // 呼び出しの意味は変わらない。この変数は宣言の `Shape` の番号を持たないので、`Instance.lin` には入れない
         // (docs/spec/types.md の「値を読む式の矢印の線形性」)
         let ty = self.table.widen_outer_lin(ty);
         self.typing.instantiations.insert(id, (item, args, rows));
-        if open { self.open(ty, usize::MAX) } else { ty }
+        if open {
+            self.read_open(ty, usize::MAX)
+        } else {
+            ty
+        }
     }
 
     /// 呼ばれる値や期待する型がまだ推論用の変数のとき、それを関数型に決める。
@@ -859,17 +920,7 @@ impl<'c> BodyCheck<'_, 'c> {
             _ => None,
         };
         let mut arrows = Vec::new();
-        let mut postponed = Postponed {
-            region: self
-                .heap_site(callee)
-                .zip(args.first())
-                .map(|(site, &arg)| Region {
-                    site,
-                    callee: ty,
-                    arg,
-                }),
-            ..Postponed::default()
-        };
+        let mut postponed = Postponed::default();
         let argument = |index| Origin::Argument {
             callee: callee_expr.range,
             name: name.clone(),
@@ -890,7 +941,7 @@ impl<'c> BodyCheck<'_, 'c> {
                         postponed.lambdas.push((arg, param, origin));
                         postponed.rows.push((index, row));
                     } else {
-                        self.check_argument(arg, param, origin, postponed.region);
+                        self.check_expr(arg, param, origin);
                         // ラムダを後に回した後は、row を引数の順に入れるため、この row も後に回す
                         if postponed.is_empty() {
                             self.include_arg_row(row, id, index, &name);
@@ -923,7 +974,7 @@ impl<'c> BodyCheck<'_, 'c> {
         ty = self.table.widen_outer_lin(ty);
         // 部分適用の残りは、宣言に書いた矢印の戻り値の側のrowを開く。引数が閉じた宣言のrow変数も開くため、
         // 引数を合わせた後で開く
-        ty = self.open(ty, declared.saturating_sub(args.len()));
+        ty = self.read_open(ty, declared.saturating_sub(args.len()));
         let range = body.exprs[id].range;
         let expectation = if postponed.is_empty() {
             expectation
@@ -954,27 +1005,17 @@ impl<'c> BodyCheck<'_, 'c> {
     /// ラムダの中の誤りを、ラムダを後に回さないときと同じく報告するためである。
     fn check_postponed(&mut self, postponed: &mut Postponed, call: ExprId, name: &str) {
         for (arg, param, origin) in std::mem::take(&mut postponed.lambdas) {
-            self.check_argument(arg, param, origin, postponed.region);
+            self.check_expr(arg, param, origin);
         }
         for (index, row) in std::mem::take(&mut postponed.rows) {
             self.include_arg_row(row, call, index, name);
         }
     }
 
-    /// 引数を検査する。`run_heap`の適用の引数なら、領域の範囲の中で検査する。
-    fn check_argument(&mut self, arg: ExprId, param: Ty, origin: Origin, region: Option<Region>) {
-        match region {
-            Some(region) if region.arg == arg => {
-                self.region_argument(region, |this| this.check_expr(arg, param, origin));
-            }
-            _ => self.check_expr(arg, param, origin),
-        }
-    }
-
     /// 呼び出し先の矢印のrowを今のrowに入れる (docs/spec/types.mdの「推論」)。
     fn include_arg_row(&mut self, row: Row, call: ExprId, index: usize, name: &str) {
         // 型引数を持つexternのエフェクトは操作を持たず、宣言したモジュールの本体ではどの呼び出しも起こしてよい。その
-        // モジュールの関数がこれでラベルを取り除く (docs/spec/effects.mdの「型引数を持つexternのエフェクト」)
+        // モジュールの関数がこれでラベルを取り除く (docs/spec/effects.mdの「組み込みの`Heap`」)
         self.uses
             .push(Use::Call(row.clone(), self.ambient_row().clone()));
         let row = self.table.without_sets_of(&row, self.function_id.module);
@@ -1044,6 +1085,8 @@ impl<'c> BodyCheck<'_, 'c> {
         expected: Ty,
         origin: Origin,
     ) {
+        let inside = self.body.exprs[lambda_body].range;
+        let mark = self.mark();
         let mut current = expected;
         let mut row = None;
         for (index, &pat) in params.iter().enumerate() {
@@ -1053,13 +1096,13 @@ impl<'c> BodyCheck<'_, 'c> {
                     row: arrow,
                     ret,
                 } => {
-                    self.bind_param(pat, param);
+                    self.bind_param(pat, param, inside);
                     row = Some(arrow);
                     current = ret;
                 }
                 Arrow::Error => {
                     let error = self.table.error;
-                    self.bind_pat(pat, error);
+                    self.bind_pat(pat, error, inside);
                     row = None;
                 }
                 Arrow::NotFunction => {
@@ -1067,7 +1110,7 @@ impl<'c> BodyCheck<'_, 'c> {
                     self.diagnostics.push(diagnostic);
                     let error = self.table.error;
                     for &rest in &params[index..] {
-                        self.bind_pat(rest, error);
+                        self.bind_pat(rest, error, inside);
                     }
                     current = error;
                     // 矢印が足りないときは最後の矢印の row を使わず、本体のエフェクトを受け入れて診断を連鎖させない
@@ -1083,11 +1126,12 @@ impl<'c> BodyCheck<'_, 'c> {
         self.with_ambient(ambient, AmbientSource::Lambda(origin), |this| {
             this.check_expr(lambda_body, current, Origin::LambdaBody)
         });
+        self.leave(mark, Leaving::Checked(current));
         self.typing.exprs.insert(id, expected);
     }
 
     /// ラムダの引数を束縛する。型を明示した引数は、明示した型が、ラムダが期待される引数の型と一致しなければならない。
-    fn bind_param(&mut self, pat: PatId, ty: Ty) {
+    fn bind_param(&mut self, pat: PatId, ty: Ty, inside: TextRange) {
         let body = self.body;
         if let PatKind::Annot {
             pat: inner,
@@ -1101,13 +1145,16 @@ impl<'c> BodyCheck<'_, 'c> {
                 annotated,
                 &Origin::LambdaParameter,
             );
-            self.bind_pat(*inner, annotated);
+            self.bind_pat(*inner, annotated, inside);
             return;
         }
-        self.bind_pat(pat, ty);
+        self.bind_pat(pat, ty, inside);
     }
 
-    pub(super) fn bind_pat(&mut self, pat: PatId, ty: Ty) {
+    /// パターンの変数に型を与える。`inside`はパターンの変数が見えるコードの範囲である。領域を隠すコンストラクタの
+    /// パターンは、新しい範囲に入る。範囲を出るのは、変数の見える所を検査し終えた呼び出し側である
+    /// (docs/spec/types.mdの「隠した領域」)。
+    pub(super) fn bind_pat(&mut self, pat: PatId, ty: Ty, inside: TextRange) {
         self.typing.pats.insert(pat, ty);
         let body = self.body;
         match &body.pats[pat].kind {
@@ -1123,20 +1170,20 @@ impl<'c> BodyCheck<'_, 'c> {
                     annotated,
                     &Origin::AnnotatedPattern,
                 );
-                self.bind_pat(*inner, annotated);
+                self.bind_pat(*inner, annotated, inside);
             }
             PatKind::As { pat: inner, local } => {
-                self.bind_pat(*inner, ty);
+                self.bind_pat(*inner, ty, inside);
                 self.bind_local(*local, ty, body.pats[pat].range);
             }
             // どの選択肢も同じ値を調べる。`Missing`の選択肢は何も結ばない
             PatKind::Or(alternatives) => {
                 for &alternative in alternatives {
-                    self.bind_pat(alternative, ty);
+                    self.bind_pat(alternative, ty, inside);
                 }
             }
-            PatKind::Con { ctor, args } => self.constructor_pattern(pat, *ctor, args, ty),
-            PatKind::Tuple(elements) => self.tuple_pattern(pat, elements, ty),
+            PatKind::Con { ctor, args } => self.constructor_pattern(pat, *ctor, args, ty, inside),
+            PatKind::Tuple(elements) => self.tuple_pattern(pat, elements, ty, inside),
             PatKind::Literal(literal) => self.literal_pattern(pat, literal, ty),
             PatKind::Wildcard | PatKind::Missing => {}
             PatKind::Unit => {
@@ -1169,10 +1216,15 @@ impl<'c> BodyCheck<'_, 'c> {
         ctor: ConstructorId,
         args: &[PatId],
         expected: Ty,
+        inside: TextRange,
     ) {
         let range = self.body.pats[pat].range;
         let instantiated = self.with_kind_origin(range, KindReason::Unified, |this| {
-            this.instantiate(ValueItem::Constructor(ctor))
+            if this.program[ctor].hidden.is_empty() {
+                this.instantiate(ValueItem::Constructor(ctor))
+            } else {
+                this.open(pat, ctor, inside)
+            }
         });
         let mut ty = instantiated.map_or(self.table.error, |(ty, _, _)| ty);
         let mut fields = Vec::new();
@@ -1201,13 +1253,13 @@ impl<'c> BodyCheck<'_, 'c> {
             fields = vec![error; args.len()];
         }
         for (&arg, field) in args.iter().zip(fields) {
-            self.bind_pat(arg, field);
+            self.bind_pat(arg, field, inside);
         }
     }
 
     /// タプルのパターン。期待する型を、要素の数だけの新しい変数でできたタプルと単一化してから、要素のパターンを検査
     /// する。要素の数が違えば、型の合わないコンストラクタのパターンと同じく、中を検査しない。
-    fn tuple_pattern(&mut self, pat: PatId, elements: &[PatId], expected: Ty) {
+    fn tuple_pattern(&mut self, pat: PatId, elements: &[PatId], expected: Ty, inside: TextRange) {
         let range = self.body.pats[pat].range;
         let fields: Vec<Ty> = elements.iter().map(|_| self.table.fresh_var()).collect();
         let tuple = self.table.tuple(fields.clone());
@@ -1229,7 +1281,7 @@ impl<'c> BodyCheck<'_, 'c> {
             vec![error; elements.len()]
         };
         for (&element, field) in elements.iter().zip(fields) {
-            self.bind_pat(element, field);
+            self.bind_pat(element, field, inside);
         }
     }
 

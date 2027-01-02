@@ -1,0 +1,8 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: "format!(\"--- stdout ---\\n{stdout}--- stderr ---\\n{diagnostics}{stderr}{written}{exit}\")"
+input_file: tests/ui/run/heap/regionStatementOrder.em
+---
+--- stdout ---
+(7, 7, 7, 7)
+--- stderr ---

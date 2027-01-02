@@ -212,6 +212,7 @@ shapes! {
     superclass_chain => Shape { small: HALF, growth: Some(Gated(32_768)), ..Shape::flat(flat::superclass_chain) },
     unused_namesakes => Shape { small: HALF, growth: Some(Gated(65_536)), ..Shape::flat(flat::unused_namesakes) },
     heap_sites => Shape { small: 1_024, growth: Some(Gated(16_384)), ..Shape::flat(flat::heap_sites) },
+    plain_sites => Shape { small: 1_024, growth: Some(Gated(16_384)), ..Shape::flat(flat::plain_sites) },
     import_names => Shape { small: HALF, ..Shape::flat(flat::import_names) },
     local_fns => Shape { small: HALF, growth: Some(Gated(65_536)), ..Shape::flat(flat::local_fns) },
     calls_ahead => Shape { small: HALF, growth: Some(Gated(65_536)), ..Shape::flat(flat::calls_ahead) },

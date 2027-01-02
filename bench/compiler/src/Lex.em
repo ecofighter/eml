@@ -1,15 +1,17 @@
 -- 字句。部分集合の字句はdocs/implementation/benchmarks.mdの「小さなコンパイラ」にある。回復はせず、最初の誤りで止まる
-import std.Heap (Heap, run_heap)
+import std.Arena (Heap, Region, NewArena (..), finish)
 import std.String
 import Syntax (Kind(..), Tok(..), Diag(..))
 import Buf (Buf, buf, push, freeze)
 
 pub lex : String -> <Panic> Result Diag (Array Tok)
-lex src = run_heap (lex_in src)
+lex src =
+  let New a = Arena.new ()
+  finish a (fn r -> lex_in src r)
 
-lex_in : String -> Unit -> <Heap h, Panic> Result Diag (Array Tok)
-lex_in src () =
-  let out = buf ()
+lex_in : String -> Region h -> <Heap h, Panic> Result Diag (Array Tok)
+lex_in src rg =
+  let out = buf rg
   match scan src out 0 1 0 with
     | Some d -> Err d
     | None -> Ok (freeze out)

@@ -1,0 +1,42 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/arenaLeavesFunction.em
+---
+error[E2001]: mismatched types
+  --> check-fail/types/arenaLeavesFunction.em:10:3
+   |
+ 7 | root : Tree -> Ref h Int
+   |        ----------------- expected because of the signature of `root`
+ 8 | root (Tree a n) =
+   |       -------- `h1` is the region opened here
+ 9 |   Arena.close a
+10 |   n
+   |   ^ expected `Ref h Int`, found `Ref h1 Int`
+   |
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaLeavesFunction.em:16:3
+   |
+12 | mk : Unit -> (Arena h, Ref h Int)
+   |      ---------------------------- expected because of the signature of `mk`
+13 | mk () =
+14 |   let New a = Arena.new ()
+   |       ----- `h1` is the region opened here
+15 |   let (c, a) = Arena.within a (fn r -> Arena.ref r 0)
+16 |   (a, c)
+   |   ^^^^^^ expected `(Arena h, Ref h Int)`, found `(Arena h1, Ref h1 Int)`
+   |
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2001]: mismatched types
+  --> check-fail/types/arenaLeavesFunction.em:22:3
+   |
+19 | other : Tree -> Ref h String
+   |         -------------------- expected because of the signature of `other`
+20 | other (Tree a n) =
+   |        -------- `h1` is the region opened here
+21 |   Arena.close a
+22 |   n
+   |   ^ expected `Ref h String`, found `Ref h1 Int`

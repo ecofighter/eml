@@ -1,0 +1,58 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/heap/hiddenRegion.repl
+---
+> import std.Arena (Ref, Region)
+> data Tok h = | Tok Int (Option (Ref h Int))
+> data Two = | forall h. Two (Tok h) (Tok h)
+> data Owner h : Lin = | Owner Int (Option (Region h))
+> data Made = | forall h. Made (Owner h)
+> data Bad = | forall a. Bad (Option a)
+E1067 <input 6> 1:21 `a` is hidden but is not a region
+  <input 6> 1:21 a field uses it as a type
+  note: only a region can be hidden, as `h` in `forall h. New (Arena h)`
+> data Good = | forall h. Good (Tok h)
+> let b = Two (Tok 1 None) (Tok 2 None)
+> :type b
+b : Two
+> :type Two
+Two : Tok a -> Tok a -> Two
+> :type fn (Two s t) -> s
+E2024 <input 9> 1:17 a value of the region `h1` can escape the pattern that opened it
+  <input 9> 1:17 here the value of the scope becomes `Tok h1`, which mentions `h1`
+  <input 9> 1:5 the region `h1` is opened here
+  note: `Two` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+  help: return it together with its `Arena`, in a `data` that hides the region
+> let Two s t = b
+E0011 <input 9> 1:5 a `let` input binds one name
+  <input 9> 1:5 write `let name = …` and take the value apart in a later input, or use it at once with `let … = … in …`
+> let s = match b with | Two s _ -> s
+E2024 <input 10> 1:35 a value of the region `h1` can escape the pattern that opened it
+  <input 10> 1:35 here the value of the scope becomes `Tok h1`, which mentions `h1`
+  <input 10> 1:24 the region `h1` is opened here
+  note: `Two` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+  help: return it together with its `Arena`, in a `data` that hides the region
+> match b with | Two (Tok n _) _ -> n
+1
+> match b with | Two s _ -> s
+E2024 <input 12> 1:27 a value of the region `h1` can escape the pattern that opened it
+  <input 12> 1:27 here the value of the scope becomes `Tok h1`, which mentions `h1`
+  <input 12> 1:16 the region `h1` is opened here
+  note: `Two` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+  help: return it together with its `Arena`, in a `data` that hides the region
+> let o = Made (Owner 1 None)
+E2016 <input 13> 1:5 `o` cannot keep a value of the linear type `Made`
+  <input 13> 1:5 bound here
+  note: only values that may be copied and dropped stay across inputs
+> match Made (Owner 1 None) with | Made (Owner n _) -> n
+1
+> let k = match b with | Two (Tok n _) _ -> n + 1
+> k
+2
+> let w : Tok Int = Tok 1 None
+E1066 <input 17> 1:13 the region of `Tok` must be a type variable
+  <input 17> 1:13 not a type variable
+  help: name the region with a type variable, such as `h`
+--- close ---
+no leaks

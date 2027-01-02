@@ -602,7 +602,7 @@ fn alts(p: &mut Parser, clauses: &mut usize) {
 /// `|`を省いた選択肢の始まりか。大文字の名前のほかは、中置のコンストラクタが続くときだけ型として読む。`data T = red`の
 /// `red`を型として読むと、誤りが名前でなくその後を指すためである。
 fn at_constructor(p: &Parser) -> bool {
-    p.at(UIDENT) || (types::at_type_atom_start(p) && has_conop_ahead(p))
+    p.at(UIDENT) || p.at(FORALL_KW) || (types::at_type_atom_start(p) && has_conop_ahead(p))
 }
 
 /// `first`は、`|`を省ける最初の選択肢か (docs/spec/grammar.mdの「文法」の`alts`)。
@@ -618,9 +618,21 @@ fn alt(p: &mut Parser, first: bool) -> bool {
             "each constructor after the first starts with `|`",
         );
     }
+    let hides = p.at(FORALL_KW);
+    if hides {
+        hidden_vars(p);
+    }
     if p.at(UIDENT) && !has_conop_ahead(p) {
         name(p);
         if p.at(L_BRACE) {
+            // フィールドの読み書きは値を開かないので、隠した領域の型を外へ出す道になる
+            if hides {
+                p.error(
+                    codes::SYNTAX_ERROR,
+                    "a constructor that hides a region cannot have named fields",
+                    "write the types of the fields without names",
+                );
+            }
             record_fields(p);
         } else {
             while types::at_type_atom_start(p) {
@@ -642,6 +654,20 @@ fn alt(p: &mut Parser, first: bool) -> bool {
     }
     m.complete(p, ALT);
     true
+}
+
+/// `'forall' LIDENT+ '.'`。後の型が隠した領域を指す (docs/spec/types.mdの「隠した領域」)。
+fn hidden_vars(p: &mut Parser) {
+    let m = p.start();
+    p.bump(FORALL_KW);
+    expect_name(p, LIDENT);
+    while p.at(LIDENT) {
+        name(p);
+    }
+    if !p.eat(DOT) {
+        expected(p, "`.` after the hidden regions");
+    }
+    m.complete(p, HIDDEN_VARS);
 }
 
 /// `'{' list(ftype) '}'`。フィールドの後に型の atom は続けない

@@ -38,7 +38,7 @@ never once multi use fn ctl and var
 class instance deriving
 ```
 
-`forall` を予約する。項目の位置に書くと E0011 になる。
+`forall`は予約語である。書けるのは、`data`のコンストラクタが隠す領域の前だけで ([型とKind](types.md)の「隠した領域」)、ほかの位置ではE0011になる。
 
 `pure`、`blocking`、`symbol`、`link`、`on`、`framework`はキーワードでなく、小文字の識別子である。parserが`extern "C"`の属性と`link`のitemの位置でだけ字面で見分けるので、ほかの所では名前に使える ([文法](grammar.md)の「文法上の補足」)。キーワードの`as`は、`import`の別名のほかに、`as`パターン (`p as x`、[式](expressions.md)の「orパターンと`as`パターン」) と、`extern "C"`の署名の中でCの幅を書くのにも使う。
 

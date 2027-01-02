@@ -1,13 +1,13 @@
--- E2026: `Ref`が操作の型変数を通って`run_heap`の外へ出る。外の節が状態に入れると、同じ地点の次の適用が、前の
+-- E2026: `Ref`が操作の型変数を通って`finish`の外へ出る。外の節が状態に入れると、同じ地点の次の適用が、前の
 -- 適用の終わった領域の`Ref`を受け取る
-import std.Heap (run_heap, new, get)
+import std.Arena (NewArena (..), finish, ref, get)
 
 effect X where
   xchg : a -> Option a
 
 site : Int -> <X, Panic> Int
-site n = run_heap (fn () ->
-  let r = new n
+site n = let New own = Arena.new () in finish own (fn rg ->
+  let r = ref rg n
   match xchg r with
     | Some old -> get old
     | None -> 0)

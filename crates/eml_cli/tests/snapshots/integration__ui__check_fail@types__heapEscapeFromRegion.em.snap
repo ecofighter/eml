@@ -1,0 +1,95 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/types/heapEscapeFromRegion.em
+---
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+ --> check-fail/types/heapEscapeFromRegion.em:7:42
+  |
+7 |   let r = (let New own = Arena.new () in finish own (fn a -> a))
+  |                ------- the region `h1` is opened here
+  |                                          ^^^^^^^^^^^^^^^^^^^^^^ here the value of the scope becomes `Region h1`, which mentions `h1`
+  |
+  = note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+  = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/heapEscapeFromRegion.em:14:5
+   |
+13 |     let New own = Arena.new ()
+   |         ------- the region `h1` is opened here
+14 |     use a <- finish own
+   |     ^^^^^^^^^^^^^^^^^^^ here the value of the scope becomes `Ref h1 Int`, which mentions `h1`
+15 |     let x = ref a 1
+16 |     x
+   |     ^ here the value of the scope becomes `Ref h1 Int`, which mentions `h1`
+   |
+   = note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/heapEscapeFromRegion.em:24:49
+   |
+24 |   let n = handle (let New own = Arena.new () in finish own (fn a -> let x = ref a 1 in if get x == 1 then out (Some x) else None)) with
+   |                       ------- the region `h1` is opened here
+   |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here a type from outside the scope of this pattern becomes `Option (Ref h1 Int)`, which mentions `h1`
+   |
+   = note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/heapEscapeFromRegion.em:36:49
+   |
+36 |   let n = handle (let New own = Arena.new () in finish own (fn a -> let r = ref a 1 in keepThunk a (fn () -> get r))) from None with
+   |                       ------- the region `h1` is opened here
+   |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here a type from outside the scope of this pattern becomes `h1`
+   |
+   = note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/heapEscapeFromRegion.em:45:45
+   |
+43 |   let t = (let New own = Arena.new () in finish own (fn a ->
+   |                ------- the region `h1` is opened here
+44 |     let r = ref a 1
+45 |     fn () -> (let New own = Arena.new () in finish own (fn b -> get r))))
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^ here an effect row in the value of the scope gets the effect `Heap h1`, which mentions `h1`
+   |
+   = note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/heapEscapeFromRegion.em:50:80
+   |
+50 |   let (u, f) = State.run (fn () -> 0) (fn () -> (let New own = Arena.new () in finish own (fn b -> let x = ref b 5 in State.put (fn () -> get x))))
+   |                                                      ------- the region `h1` is opened here
+   |                                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here an effect row from outside the scope of this pattern gets the effect `Heap h1`, which mentions `h1`
+   |
+   = note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/heapEscapeFromRegion.em:57:57
+   |
+55 |   var f = fn () -> 0
+   |   ------------------ `f` is bound outside the scope of this pattern
+56 |   let New own = Arena.new ()
+   |       ------- the region `h1` is opened here
+57 |   finish own (fn b -> let y = ref b 2 in f <- (fn () -> get y))
+   |                                                         ^^^^^ here an effect row in the type of `f` gets the effect `Heap h1`, which mentions `h1`
+   |
+   = note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region
+
+error[E2024]: a value of the region `h1` can escape the pattern that opened it
+  --> check-fail/types/heapEscapeFromRegion.em:74:27
+   |
+67 |   let s = (let New own = Arena.new () in finish own (fn a ->
+   |                ------- the region `h1` is opened here
+...
+74 |       | ctl pause () k -> Paused k))
+   |                           ^^^^^^^^ here an effect row in the value of the scope gets the effect `Heap h1`, which mentions `h1`
+   |
+   = note: `New` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+   = help: return it together with its `Arena`, in a `data` that hides the region

@@ -156,6 +156,7 @@ pub(crate) fn lower(
             table.tuple(lowered)
         }
         TypeRefKind::Var(var) => rigids.ty(*var),
+        TypeRefKind::Hidden(index) => rigids.hidden(*index),
         TypeRefKind::Fn {
             param,
             once,

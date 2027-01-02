@@ -29,7 +29,7 @@
 - **要らなくなった合意**: 「mainが答える`:type`の問い合わせの一部を断ってよい」。許しの関係は、乱数の9,000の問い合わせでmainの答えを1つも失わず [R]、問題の問い合わせを36の順のすべてで答える [V]。この譲歩は使わない
 
 **3つの問いは、どれも推奨どおりに決まった。**
-1. **`cat_heap_sites`の門を、mainとの比べでなく、対の行`cat_plain_sites`との差にしてよいか** (1地点あたり60,000命令、RSS 8 KiBまで)。領域を開いて閉じるだけの文を並べた行である。mainに対しては、ロードの命令が+72%から+76%、RSSが+48%から+56%になる。1地点では約122 k命令増え、うち約71 kは文が長くなった分、51 kは領域の仕事である。推奨: よい。プログラムは領域を行ごとでなく段階ごとに開く。`p` 640の大きさ (5,724 M命令) のプログラムが100個開いて、0.2%である [I]
+1. **`cat_heap_sites`の門を、mainとの比べでなく、対の行`cat_plain_sites`との差にしてよいか** (1地点あたり130,000命令、RSS 8 KiBまで)。領域を開いて閉じるだけの文を並べた行である。mainに対しては、ロードの命令が+72%から+76%、RSSが+48%から+56%になる。U4の木では、対の行との差は1地点あたり112 kから114 k命令である。うち45 kは、releaseでも走る範囲の検査 (`scope::escaping`) で、`uses_hold`と`solve_scc`が約13 kずつで続く。範囲の検査を除いても約67 kが残る [V]。初めの上限60,000は、前の試作`hr2`の51.1 k [R] から決めた値だった。最後の試作も、U4の木と同じ約113 kになる [V]。検査はそのまま残し、上限を上げた。利用者は2027-01-01に、健全さと簡単な設計に要るなら、命令の上限をゆるめてよいとした。推奨: よい。プログラムは領域を行ごとでなく段階ごとに開く。`p` 640の大きさ (5,724 M命令) のプログラムが100個開いて、0.2%である [I]
 2. **段の順。** 2027-01-02に合意した順に替わった。7.1がそれである [新]
 3. **「上限がタスクだけを終わらせる」を段の列に入れるか、「その後の項目」に置くか。** 推奨: 「その後の項目」。必要とするプログラムがまだなく、`join`とstdの設計が要る
 
@@ -157,11 +157,11 @@
 
   | | main | U2の後 | U3B | U4 | U5 |
   |---|---:|---:|---:|---:|---:|
-  | `run` | 801 | 807 | 812 | 877 | U5で足した分 |
-  | `check-fail` | 325 | 326 | 328 | 377 | U5で足した分 |
+  | `run` | 801 | 807 | 813 | 880 | U5で足した分 |
+  | `check-fail` | 325 | 326 | 328 | 378 | U5で足した分 |
   | `run-fail` | 90 | 90 | 90 | 90 | 90 |
 
-  U3Bは、`run`に`localFunctionOrder`、`rowOfPermissionsInAnyOrder`と、移す3本を足す。`check-fail`は、3本を移し、`infiniteLabelArgument`、`growingLabelsBesideAnArgument`、`clauseWithoutAName`、`refusedPermissionLeavesTheRowOpen`、`handlerClauseOfAnotherType`の5本を足す。U4とU5の数は、承認した計画の差 (`run`は63、`check-fail`は45) に、3.4の[新]の`run`2本と`check-fail`6本 (U3Bの後の2本を含む) を足したものである。`SCOPE`も同じ差で直す
+  U3Bは、`run`に`localFunctionOrder`、`rowOfPermissionsInAnyOrder`、`undecidedTypeInALabel`と、移す3本を足す。`check-fail`は、3本を移し、`infiniteLabelArgument`、`growingLabelsBesideAnArgument`、`clauseWithoutAName`、`refusedPermissionLeavesTheRowOpen`、`handlerClauseOfAnotherType`の5本を足す。U4とU5の数は、承認した計画の差 (`run`は63、`check-fail`は45) に、3.4の[新]の`run`3本 (`regionThroughALongChain`、`regionWaitsForItsType`、`twoHiddenRegions`) と`check-fail`7本 (U3Bの後の2本と`hiddenRegionMixed`を含む)、`run/heap/arenaExamples` (`std.Arena`の文書の例を走らせる) を足したものである。`SCOPE`も同じ差で直す
 - `bench.rs`の`RunStats`: `uf`と`uf_poly` (`evidence_steps` 40000→0、`rc_increments` 40001→0、`allocations` 26→22)、`uf_one_cell` (`allocations` 11→7)、`vec_swap` (32→28)、4本の`peak`、`boxes`、unwindの地点の数。どれも減る [R]
 - externの行の数: `eml_jit/tests/rows.rs` (342→345、インライン48→49、呼ぶ264→266)、`eml_runtime`の`every_row_entry_is_named_after_its_variant` (342→345) [R]
 - `abi_id!`と継ぎ目の`DIGEST`。externの名前で変わるので、テストが出す値を入れる
@@ -434,7 +434,7 @@ enum Use {
 - [新] 誤りの跡: U3Bの`Session::check`の1か所だけで確かめる。本体ごとのassertは置かない
 - `arenaAfter`は領域の物体を取るので、`eml_jit/tests/rows.rs`の`word_rows`から外し、`within`を使うUIテストが走らせる
 
-**`bench/compile.sh`の対の行** (問い1): `depth/shapes/`の表に、`heap_sites`と同じ形をふつうの`data`で書いた`plain_sites`を足す。付録の`bench/pairGate.diff`を当てる。差が1地点あたり60,000命令か8 KiBを超えるか、対の片方を数えられなければ、終了コード1で終わる。CIでは対の行を同じ組に入れる。上限を下げて本物の実行が落ちることを1度確かめる。
+**`bench/compile.sh`の対の行** (問い1): `depth/shapes/`の表に、`heap_sites`と同じ形をふつうの`data`で書いた`plain_sites`を足す。付録の`bench/pairGate.diff`を当てる。差が1地点あたり130,000命令か8 KiBを超えるか (測った値は112 kから114 k命令と約4 KiB。理由は問い1)、対の片方を数えられなければ、終了コード1で終わる。CIでは対の行を同じ組に入れる。上限を下げて本物の実行が落ちることを1度確かめる。
 
 ### U5 診断の文と、残りのテスト
 - E1001、E1002、E1069、E2001、E2002、E2013、E2015、E2024、E3002の文とhelp (`check/report.rs`、`check/heap.rs`、`check/mod.rs`)。どのhelpも、そのとおりに直したプログラムを走らせて確かめる
@@ -666,7 +666,7 @@ U4とCloseで、U0の親で同じ日に測ったmainと比べて表を出す。[
 | `eqc1600` | 44,310 | 46,428 | +4.8% |
 表の試作は、開くパターンの確かめを持たない。U4の木で測ると、確かめが足す分は、`base`と`eqc`のどの行も0.5%以下である [V]。
 
-数は[R] (`hr2`はfc76d0a) で、差は計算した。mainの数は別の日の記録なので、判定には使わない。`cat_heap_sites`から`cat_plain_sites`を引いた16384地点での値は、ロード51.1 k命令、検査49.9 k命令、RSS 3.04 KiBで、倍ごとの比は1.98である [R]。領域の変数が多い形と関数を受け取る形は、倍ごとに最大1.83である [R]。`bench/compile.sh`のほかの行は流していない。
+数は[R] (`hr2`はfc76d0a) で、差は計算した。mainの数は別の日の記録なので、判定には使わない。`cat_heap_sites`から`cat_plain_sites`を引いた16384地点での値は、ロード51.1 k命令、検査49.9 k命令、RSS 3.04 KiBで、倍ごとの比は1.98である [R]。U4の木では、ロードの差が4096、8192、16384地点で114.2 k、112.2 k、112.6 k命令、RSSが約3.8 KiBである [V]。領域の変数が多い形と関数を受け取る形は、倍ごとに最大1.83である [R]。`bench/compile.sh`のほかの行は流していない。
 
 ### 6.2 実行の費用 (報告する)
 `EML_WORKERS=1`、`bench/measure.sh`の`bench_count`で、`--load-only`を引いた命令の数。大きさは`vec_swap`が1000000、ほかの3つが200000。最初の試作の値 [R]: `uf`と`uf_poly` −22.4%、`uf_one_cell` −0.02%、`vec_swap` +0.04%、`bench/compiler` 1600 −0.3%。RSSは1回の計測で+3%から+4%。`hr2`では測っていない。
@@ -680,7 +680,7 @@ U4とCloseで、U0の親で同じ日に測ったmainと比べて表を出す。[
 | 判定の比べ | 付録の`run.py EML MAIN` | U4、Close | 187本とも期待どおり [V] |
 | 関数を受け取る形 | 付録の`programs/shapes/shapes.py EML` | U4 | 51本とも期待どおり [V] |
 | 文の順 | 付録の`perm/statementOrders.py EML` | U4 | 90本とも期待どおり [V] |
-| 順と名前の探索 | 付録の`perm/perm.py EML 4 SEED DIR...`、種を2つ、`differences 0`。DIRは付録の`programs/`の`u4`、`rewrites`、`residue`、`accepted`、`forms`と、`tests/ui/run/heap`、`tests/ui/check-fail/types` | U4 | 197本を種51と52で替えた3,446と3,451の形で差なし。`forms`を足した後の付録の117本を種61と62で替えた2,033と2,043の形でも差なし [V] |
+| 順と名前の探索 | 付録の`perm/perm.py EML 4 SEED DIR...`、種を2つ、`differences 0`。DIRは付録の`programs/`の`u4`、`rewrites`、`residue`、`accepted`、`forms`と、`tests/ui/run/heap`、`tests/ui/check-fail/types` | U4 | 197本を種51と52で替えた3,446と3,451の形で差なし。`forms`を足した後の付録の117本を種61と62で替えた2,033と2,043の形でも差なし [V]。**知られた例外は`check-fail/types/regionInAGrowingLabel`の1本だけ**である。`let q`と`let i`の順で、E2005だけか、E2005とE2002かに分かれる。E2005の後に続くE2002は順に依ってよい。どの順でも断り、mainも同じ文の順で番号を変える。U4の木では種71と72で、差はこの1本だけだった [V]。ほかのファイルは差0のままとし、`perm.py`はゆるめない |
 | [新] 乱数の組 | `SYSTEMS`を500,000にして1回 (U3Bの門) | U3B、U3C | 差0 [V] |
 | [新] 漏れの生成器 | `s0/leak.py`、使っていない4つの種で5,000本ずつ | U4、Close | 最後の形で種11と12の10,000本、1つ前の形で種1から4の20,000本で、閉じたセルの読みとpanicが0 [V] |
 | [新] 植える誤り | `s0/plants.py`、releaseのビルド | U3B、U4 | 下の表 [V] |
@@ -715,7 +715,7 @@ U4とCloseで、U0の親で同じ日に測ったmainと比べて表を出す。[
 | [新] `eml_hir`が、見つからない型の名前を診断しない | `has_error_types`のassert (`errRef`)、小さな検査 (`regionErrorInSignature`) | 3 | U3B、U4 |
 | [新] `fit`の項目を積まない | `asked`とのassert | 302 (debug) | U3B |
 | [新] `include_use`の項目を積まない | 同じ | 7 (debug) | U3B |
-| [新] 残した型引数のないラベルを運ばない (`C1`) | 乱数のテスト | | U3C、U4 |
+| [新] 残した型引数のないラベルを運ばない (`C1`) | 乱数のテスト。releaseの`eml check`は、運んだラベルが要る正しい3本 (`chain40`、`local_functions`、`regionThroughALongChain`) をE2002で断る | 1,608本で受け入れ0 | U3C、U4 |
 | [新] 本体を読み終えた後にもラベルを残す (`C2`) | 乱数のテスト | | U3C、U4 |
 | [新] 節の本体を結果と合わせない (`C3`) | `handlerClauseOfAnotherType` | 受け入れ1 | U3C、U4 |
 | [新] 開くパターンが、隠した領域を変数で具体化する (領域の変数として覚える形と覚えない形) | 開くパターンの確かめ、`hiddenRegionStaleCell` | 191 | U4 |

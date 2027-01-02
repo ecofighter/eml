@@ -17,7 +17,9 @@ mod cells {
     };
     use eml_sched::error::RunFault;
 
-    use super::super::body::{HeapGet, HeapRegionAlloc, HeapRegionNew, HeapSet, HeapSwap};
+    use super::super::body::{
+        HeapArenaClose, HeapArenaNew, HeapArenaOpen, HeapGet, HeapNew, HeapSet, HeapSwap,
+    };
     use super::super::{FIRST_CAP, NEWEST};
 
     fn host() -> HostRef {
@@ -62,6 +64,18 @@ mod cells {
         }
     }
 
+    /// 領域`rg`に`x`を持つslotを作る。
+    ///
+    /// # Safety
+    /// `rg`は`ctx`の生きている領域で、`x`は即値か`ctx`の生きている物体で、その参照はslotへ移る。
+    unsafe fn new_cell<M: Mode>(ctx: &mut Ctx<M>, rg: Word, x: Word) -> Result<i64, RunFault> {
+        // SAFETY: 呼ぶ側の約束。名札は生きている領域のものである
+        unsafe {
+            let region = HeapArenaOpen(ctx, rg)?;
+            HeapNew(ctx, region, x)
+        }
+    }
+
     /// `n`個のslotを作り、`i`番目には`values(i)`を入れる。番地を作った順に返す。
     ///
     /// # Safety
@@ -76,7 +90,7 @@ mod cells {
             .map(|i| {
                 let x = values(ctx, i);
                 // SAFETY: 呼ぶ側の約束
-                unsafe { HeapRegionAlloc(ctx, rg, x) }.unwrap()
+                unsafe { new_cell(ctx, rg, x) }.unwrap()
             })
             .collect()
     }
@@ -89,7 +103,7 @@ mod cells {
         let before = live(&mut ctx);
         // SAFETY: 領域と値はこのテストが作り、slotの参照は領域が持つ
         unsafe {
-            let rg = HeapRegionNew(&mut ctx, 0).unwrap();
+            let rg = HeapArenaNew(&mut ctx, 0).unwrap();
             let text = ctx.heap_mut().alloc_string("kept");
             let addresses = fill(&mut ctx, rg, n, |ctx, i| {
                 if i == 20 {
@@ -133,13 +147,13 @@ mod cells {
                 }
             }
             ctx.heap_mut().decref(text).unwrap();
-            ctx.heap_mut().decref(rg).unwrap();
+            HeapArenaClose(&mut ctx, rg).unwrap();
         }
         assert_eq!(live(&mut ctx), before);
     }
 
     #[test]
-    fn region_alloc_crosses_three_chunk_boundaries() {
+    fn new_crosses_three_chunk_boundaries() {
         crosses_three_boundaries::<Fast>();
         crosses_three_boundaries::<Checked>();
     }
@@ -151,8 +165,8 @@ mod cells {
         let before = live(&mut ctx);
         // SAFETY: 上と同じ
         unsafe {
-            let rg = HeapRegionNew(&mut ctx, 0).unwrap();
-            let a = HeapRegionAlloc(&mut ctx, rg, Word::imm(1)).unwrap();
+            let rg = HeapArenaNew(&mut ctx, 0).unwrap();
+            let a = new_cell(&mut ctx, rg, Word::imm(1)).unwrap();
             let s = ctx.heap_mut().alloc_string("old");
             assert_eq!(HeapSet(&mut ctx, a, s), Ok(()));
             let t = ctx.heap_mut().alloc_string("new");
@@ -160,7 +174,7 @@ mod cells {
             ctx.heap_mut().decref(s).unwrap();
             assert_eq!(HeapSet(&mut ctx, a, Word::imm(3)), Ok(()));
             assert_eq!(HeapGet(&mut ctx, a), Ok(Word::imm(3)));
-            ctx.heap_mut().decref(rg).unwrap();
+            HeapArenaClose(&mut ctx, rg).unwrap();
         }
         assert_eq!(live(&mut ctx), before);
         ctx.check_invariants().unwrap();
@@ -193,7 +207,7 @@ mod cells {
         let mut ctx = ctx::<Checked>();
         // SAFETY: 上と同じ
         unsafe {
-            let rg = HeapRegionNew(&mut ctx, 0).unwrap();
+            let rg = HeapArenaNew(&mut ctx, 0).unwrap();
             // 5つ目のchunkは容量255で、大きい物体のページにある
             let n = FIRST_CAP + 31 + 63 + 127 + 1;
             let addresses = fill(&mut ctx, rg, n, |_, i| Word::imm(i as i64));
@@ -233,9 +247,30 @@ mod cells {
             assert_eq!(back, Word::UNIT);
             assert_eq!(ctx.heap_mut().retire_worker(other), Ok(()));
             // 領域を手放した後の古い番地。空けたchunkは隔離されている
-            ctx.heap_mut().decref(rg).unwrap();
+            HeapArenaClose(&mut ctx, rg).unwrap();
             all_refuse(&mut ctx, addresses[0]);
             all_refuse(&mut ctx, addresses[n - 1]);
+        }
+        assert!(ctx.leaks().is_empty());
+    }
+
+    /// `ref`も、検査モードでは生きている領域の名札のほかを断る。値は即値なので、断っても数は変わらない。
+    #[test]
+    fn new_refuses_what_is_not_a_live_region() {
+        let mut ctx = ctx::<Checked>();
+        // SAFETY: 上と同じ
+        unsafe {
+            let rg = HeapArenaNew(&mut ctx, 0).unwrap();
+            let region = HeapArenaOpen(&mut ctx, rg).unwrap();
+            let cell = HeapNew(&mut ctx, region, Word::imm(1)).unwrap();
+            let array = ctx.array_make(3, Word::imm(0), false).unwrap();
+            let at = region.bits();
+            for a in [0, at + 4, at + 8, cell as usize, array.bits()] {
+                refused(&mut ctx, |c| HeapNew(c, Word::from_bits(a), Word::imm(9)));
+            }
+            ctx.heap_mut().decref(array).unwrap();
+            assert_eq!(HeapArenaClose(&mut ctx, rg), Ok(()));
+            refused(&mut ctx, |c| HeapNew(c, region, Word::imm(9)));
         }
         assert!(ctx.leaks().is_empty());
     }
@@ -253,14 +288,14 @@ mod cells {
         ));
         // SAFETY: 上と同じ
         unsafe {
-            let rg = HeapRegionNew(&mut ctx, 0).unwrap();
+            let rg = HeapArenaNew(&mut ctx, 0).unwrap();
             let a = fill(&mut ctx, rg, FIRST_CAP + 1, |_, i| Word::imm(i as i64));
             assert_eq!(
                 HeapGet(&mut ctx, a[FIRST_CAP]),
                 Ok(Word::imm(FIRST_CAP as i64))
             );
             assert_eq!(HeapSwap(&mut ctx, a[0], Word::imm(-1)), Ok(Word::imm(0)));
-            ctx.heap_mut().decref(rg).unwrap();
+            HeapArenaClose(&mut ctx, rg).unwrap();
         }
     }
 
@@ -271,8 +306,8 @@ mod cells {
         let before = live(&mut ctx);
         // SAFETY: 上と同じ
         unsafe {
-            let rg = HeapRegionNew(&mut ctx, 0).unwrap();
-            let a = HeapRegionAlloc(&mut ctx, rg, Word::imm(7)).unwrap();
+            let rg = HeapArenaNew(&mut ctx, 0).unwrap();
+            let a = new_cell(&mut ctx, rg, Word::imm(7)).unwrap();
             let c = chunks(&mut ctx, rg)[0];
             assert!(matches!(HeapGet(&mut ctx, a), Err(RunFault::Internal(_))));
             assert!(matches!(
@@ -284,7 +319,7 @@ mod cells {
                 Err(RunFault::Internal(_))
             ));
             assert_eq!(ctx.heap().field(c, EXTENDED_FIRST + 1), Ok(Word::imm(7)));
-            ctx.heap_mut().decref(rg).unwrap();
+            HeapArenaClose(&mut ctx, rg).unwrap();
         }
         assert_eq!(live(&mut ctx), before);
     }
@@ -308,7 +343,7 @@ mod cells {
         let before = live(&mut a);
         // SAFETY: 領域と値はこのテストが作る。`share`の後、領域とchunkは受け手のものになり、送り手は触らない
         let (rg, addresses, receiver) = unsafe {
-            let rg = HeapRegionNew(&mut a, 0).unwrap();
+            let rg = HeapArenaNew(&mut a, 0).unwrap();
             let addresses = fill(&mut a, rg, FIRST_CAP, |ctx, i| {
                 if i == 0 {
                     ctx.heap_mut().alloc_string("moved")
@@ -338,7 +373,7 @@ mod cells {
                         );
                         assert_eq!(HeapGet(&mut b, addresses[2]), Ok(Word::imm(-2)));
                         // 最初のchunkは満ちているので、次のslotは受け手のヒープの新しいchunkにある
-                        let next = HeapRegionAlloc(&mut b, rg, Word::imm(99)).unwrap();
+                        let next = new_cell(&mut b, rg, Word::imm(99)).unwrap();
                         assert_eq!(chunks(&mut b, rg).len(), 2);
                         assert_eq!(HeapGet(&mut b, next), Ok(Word::imm(99)));
                         b.heap_mut().decref(rg).unwrap();

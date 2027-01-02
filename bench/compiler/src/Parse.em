@@ -1,6 +1,6 @@
 -- 構文解析。レイアウトの後のtokenの上の再帰下降で、文法はdocs/implementation/benchmarks.mdの「小さなコンパイラ」にある。
 -- カーソルを`Ref`に持ち、誤りは`std.Fail`で返す。回復はせず、最初の誤りで止まる
-import std.Heap (Heap, Ref, run_heap, new, get, set)
+import std.Arena (Heap, Ref, Region, NewArena (..), finish, ref, get, set)
 import std.Fail (Fail, fail, to_result)
 import std.Array
 import std.List
@@ -11,12 +11,14 @@ data P h =
   | P (Array Tok) (Ref h Int)
 
 pub parse : Array Tok -> <Panic> Result Diag (Array Item)
-parse toks = run_heap (parse_in toks)
+parse toks =
+  let New a = Arena.new ()
+  finish a (fn r -> parse_in toks r)
 
-parse_in : Array Tok -> Unit -> <Heap h, Panic> Result Diag (Array Item)
-parse_in toks () =
-  let p = P toks (new 0)
-  let out = buf ()
+parse_in : Array Tok -> Region h -> <Heap h, Panic> Result Diag (Array Item)
+parse_in toks rg =
+  let p = P toks (ref rg 0)
+  let out = buf rg
   to_result (fn () ->
     skip_sep p
     items p out

@@ -1,12 +1,14 @@
--- E2001: 外の領域のセルの上の部分適用を中の`run_heap`の引数にすると、`h1`と`h2`を合わせることになる
-import std.Heap (Heap, Ref, run_heap, new, get)
+-- E2001: `go`は1つの領域の名札とセルを取るので、外の領域のセルと中の領域の名札を渡せない
+import std.Arena (Heap, Ref, Region, NewArena (..), finish, ref, get)
 
-go : Ref h Int -> Unit -> <Heap h | e> Int
-go r () = get r
+go : Ref h Int -> Region h -> <Heap h | e> Int
+go r rg = get r
 
 main : Unit -> <IO, Panic> Unit
 main () =
-  let n = run_heap (fn () ->
-    let r1 = new 1
-    run_heap (go r1))
+  let New own = Arena.new ()
+  let n = finish own (fn rg ->
+    let r1 = ref rg 1
+    let New own = Arena.new ()
+    finish own (fn rg -> go r1 rg))
   println (show n)

@@ -1,0 +1,34 @@
+---
+source: crates/eml_cli/tests/repl.rs
+expression: checked.render()
+input_file: crates/eml_cli/tests/repl/heap/openedRegionInput.repl
+---
+> import std.Arena
+> import std.Arena (NewArena (..), Ref, finish, ref)
+> data Cell = forall h. Cell (Ref h Int)
+> mk : Unit -> Cell
+. mk () =
+.   let New a = Arena.new ()
+.   finish a (fn rg -> Cell (ref rg 7))
+.
+> let Cell r = mk ()
+E0011 <input 5> 1:5 a `let` input binds one name
+  <input 5> 1:5 write `let name = …` and take the value apart in a later input, or use it at once with `let … = … in …`
+> let r = (let Cell r = mk () in r)
+E2024 <input 6> 1:32 a value of the region `h1` can escape the pattern that opened it
+  <input 6> 1:32 here the value of the scope becomes `Ref h1 Int`, which mentions `h1`
+  <input 6> 1:14 the region `h1` is opened here
+  note: `Cell` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+  help: return it together with its `Arena`, in a `data` that hides the region
+> :type (match mk () with | Cell r -> r)
+E2024 <input 7> 1:31 a value of the region `h1` can escape the pattern that opened it
+  <input 7> 1:31 here the value of the scope becomes `Ref h1 Int`, which mentions `h1`
+  <input 7> 1:21 the region `h1` is opened here
+  note: `Cell` hides its region, and each pattern that opens it gives the region a new name; a type that mentions `h1` must not outlive the variables of the pattern
+  help: return it together with its `Arena`, in a `data` that hides the region
+> :type mk
+mk : Unit -> Cell
+> match mk () with | Cell r -> 1
+1
+--- close ---
+no leaks

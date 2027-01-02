@@ -217,7 +217,7 @@ app/
 
 ## 標準ライブラリ
 
-標準ライブラリは、リポジトリの2つのツリー`core/`と`std/`のモジュールで、処理系のバイナリに埋め込まれている。`core/`は`Prelude.em`だけからなり、`std/`は`Prelude.em`、`FileIn.em`、`FileOut.em`、`Fs.em`、`List.em`、`String.em`、`Env.em`、`Stdin.em`、`Stdout.em`、`Stderr.em`、`Proc.em`、`Yield.em`、`Fail.em`、`State.em`、`Iter.em`、`Float.em`、`Char.em`、`Byte.em`、`Bytes.em`、`Array.em`、`MutArray.em`、`UnboxedArray.em`、`MutUnboxedArray.em`、`Map.em`、`Set.em`、`Par.em`、`Async.em`、`Chan.em`、`Atomic.em`、`Heap.em`、`Net.em`、`Stream.em`、`Exec.em`、`Signal.em`、`Tls.em`、`Http.em`、`Gui.em`、`Test.em`からなる。各モジュールの関数は[標準ライブラリ](stdlib.md)にある。標準ライブラリのモジュールだけが`extern`を書ける ([内部の機能](internal.md)の「`extern`」)。
+標準ライブラリは、リポジトリの2つのツリー`core/`と`std/`のモジュールで、処理系のバイナリに埋め込まれている。`core/`は`Prelude.em`だけからなり、`std/`は`Prelude.em`、`FileIn.em`、`FileOut.em`、`Fs.em`、`List.em`、`String.em`、`Env.em`、`Stdin.em`、`Stdout.em`、`Stderr.em`、`Proc.em`、`Yield.em`、`Fail.em`、`State.em`、`Iter.em`、`Float.em`、`Char.em`、`Byte.em`、`Bytes.em`、`Arena.em`、`Array.em`、`MutArray.em`、`UnboxedArray.em`、`MutUnboxedArray.em`、`Map.em`、`Set.em`、`Par.em`、`Async.em`、`Chan.em`、`Atomic.em`、`Net.em`、`Stream.em`、`Exec.em`、`Signal.em`、`Tls.em`、`Http.em`、`Gui.em`、`Test.em`からなる。各モジュールの関数は[標準ライブラリ](stdlib.md)にある。標準ライブラリのモジュールだけが`extern`を書ける ([内部の機能](internal.md)の「`extern`」)。
 
 - 標準ライブラリのモジュールの正式な名前は、ツリーの名前を前に付けたものである。2つのPreludeは`core.Prelude`と`std.Prelude`で、`std/Fs.em`は`std.Fs`である。IR、instanceとexternの名前、実行系の行の名前、表示、診断のどの層でも、この名前を使う。診断に出すパスは`<core>/Prelude.em`、`<std>/Prelude.em`、`<std>/Fs.em`のように書き、手元の相対パスと区別する
 - 利用者のモジュールは、標準ライブラリのモジュールをパッケージのセグメントを付けてimportする (`import std.Fs`、`import std.Fs as F`、`import std.Fs (read_text)`)。パッケージのセグメントのない`import Fs`は、利用者の根の`Fs.em`だけを探す (上の「import」)

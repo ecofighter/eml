@@ -1,0 +1,37 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/arenaAfterFailure.em
+---
+error[E3002]: `t` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/arenaAfterFailure.em:18:21
+   |
+16 |   match Fail.to_result (fn () -> check t) with
+   |                         ---------------- first used here
+17 |     | Ok t -> free t
+18 |     | Err _ -> free t
+   |                     ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `a` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/arenaAfterFailure.em:24:29
+   |
+22 |   match try_panic (fn () -> Arena.finish a (fn _ -> Arena.get c / 0)) with
+   |                    ------------------------------------------------- first used here
+23 |     | Ok n -> n
+24 |     | Err _ -> Arena.finish a (fn _ -> Arena.get c)
+   |                             ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once
+
+error[E3002]: `t` must be used exactly once, but it is used more than once
+  --> check-fail/linearity/arenaAfterFailure.em:31:8
+   |
+29 |   let f = fn () -> free t
+   |           --------------- first used here
+30 |   f ()
+31 |   free t
+   |        ^ used again here
+   |
+   = note: linear values, such as files, the continuation of a `once` operation and closures that capture one, must be used exactly once

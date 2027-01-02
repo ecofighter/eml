@@ -1,14 +1,14 @@
 -- `Ref`の上の伸びる列。逆順のリストに足し、最後に1度だけ`Array`にする。フェーズの出力の長さは入力を読み終えるまで
 -- 分からないためである
-import std.Heap (Heap, Ref, new, get, set, swap)
+import std.Arena (Heap, Ref, Region, ref, get, set, swap)
 import std.Array
 import std.List
 
 pub data Buf h a =
   | Buf (Ref h (List a)) (Ref h Int)
 
-pub buf : Unit -> <Heap h> Buf h a
-buf () = Buf (new Nil) (new 0)
+pub buf : Region h -> <Heap h> Buf h a
+buf rg = Buf (ref rg Nil) (ref rg 0)
 
 pub push : Buf h a -> a -> <Heap h, Panic> Unit
 push b x =

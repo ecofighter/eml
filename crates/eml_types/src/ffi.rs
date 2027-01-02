@@ -314,7 +314,7 @@ impl<'a> Checker<'a> {
     fn con(&self, id: TypeRefId) -> Result<TypeDefId, Reason> {
         match &self.signature.types[id].kind {
             TypeRefKind::Con(def, _, _) => Ok(*def),
-            TypeRefKind::Var(_) => Err(Reason::Var),
+            TypeRefKind::Var(_) | TypeRefKind::Hidden(_) => Err(Reason::Var),
             TypeRefKind::Fn { .. } => Err(Reason::Fn),
             TypeRefKind::Tuple(_) => Err(Reason::Tuple),
             TypeRefKind::Error => Err(Reason::Error),
@@ -400,7 +400,7 @@ impl<'a> Checker<'a> {
                     stack.push(*ret);
                     stack.extend(row_args(row));
                 }
-                TypeRefKind::Var(_) | TypeRefKind::Error => {}
+                TypeRefKind::Var(_) | TypeRefKind::Hidden(_) | TypeRefKind::Error => {}
             }
         }
         found
@@ -618,6 +618,7 @@ impl<'a> Checker<'a> {
                 }
                 text
             }
+            TypeRefKind::Hidden(_) => unreachable!("only a field names a hidden region"),
             TypeRefKind::Var(var) => self.signature.generics.type_vars()[*var].name.clone(),
             TypeRefKind::Tuple(elements) => {
                 let elements: Vec<String> = elements.iter().map(|&e| self.display(e)).collect();
@@ -651,7 +652,10 @@ impl<'a> Checker<'a> {
             {
                 text
             }
-            TypeRefKind::Var(_) | TypeRefKind::Tuple(_) | TypeRefKind::Error => text,
+            TypeRefKind::Var(_)
+            | TypeRefKind::Hidden(_)
+            | TypeRefKind::Tuple(_)
+            | TypeRefKind::Error => text,
             _ => format!("({text})"),
         }
     }

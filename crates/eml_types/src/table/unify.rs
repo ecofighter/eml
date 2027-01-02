@@ -180,6 +180,10 @@ impl Table<'_> {
             self.classes.trail.is_empty(),
             "a unification inside another"
         );
+        debug_assert!(
+            self.permits_settled(),
+            "permissions of the last call still to settle"
+        );
         self.asked += 1;
         let result = self.run_unify(vec![Task::Types(a, b)]);
         self.settle(result)
@@ -190,6 +194,10 @@ impl Table<'_> {
         debug_assert!(
             self.classes.trail.is_empty(),
             "a unification inside another"
+        );
+        debug_assert!(
+            self.permits_settled(),
+            "permissions of the last call still to settle"
         );
         self.asked += 1;
         self.count_labels(a);

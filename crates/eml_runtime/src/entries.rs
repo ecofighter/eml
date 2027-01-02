@@ -67,6 +67,9 @@ macro_rules! __kind {
     (tobj) => {
         $crate::Kind::I64
     };
+    (region) => {
+        $crate::Kind::I64
+    };
     (token) => {
         $crate::Kind::I64
     };
@@ -108,7 +111,8 @@ macro_rules! __kind {
 /// 引数と結果のRustの型。`i64`と`f64`のほかに、行の表が書くReprの名前も受ける。ほかのトークンはコンパイルの誤りになる。
 /// 機械の型はどの引数も`i64`か`f64`だが、物体の語 (`obj`、`tobj`、`token`と、`mask`のほかの文脈のRepr) の
 /// Rustの型は`Word`である。`Word`は`repr(transparent)`のポインタなので、どの対象でも`i64`と同じ渡し方で、語の
-/// provenanceが入口をまたいで残る。引数の`ptr`は、指す先を各エントリが自分の前提で決めるポインタである (語の並び、`eml_rt_release`のバイト)。Rustの型は
+/// provenanceが入口をまたいで残る。`region`は`std.Arena`の領域の名札で、Reprは数えない`int`だが、値は領域の物体の語なので、
+/// Rustの型は`Word`である。引数の`ptr`は、指す先を各エントリが自分の前提で決めるポインタである (語の並び、`eml_rt_release`のバイト)。Rustの型は
 /// `*const Word`なので、それを通して読む語はprovenanceを保ち、ほかのものを読むエントリはキャストする。引数の`mask`は、
 /// `DATUM_MASK`の行の`items`の番地で、Rustの型は`ptr`と同じである。引数の`dtor`はハンドルの型のdtorかなしで、Rustの型は
 /// `Option<crate::rows::handle::Dtor>`である。関数ポインタの`Option`はポインタと同じABIを持ち、nullが`None`なので、語は
@@ -135,6 +139,9 @@ macro_rules! __ty {
         $crate::__rt::Word
     };
     (tobj) => {
+        $crate::__rt::Word
+    };
+    (region) => {
         $crate::__rt::Word
     };
     (token) => {
@@ -1517,7 +1524,7 @@ mod tests {
             );
             assert!(named.insert(row), "{row:?} has two entries");
         }
-        assert_eq!(named.len(), 342);
+        assert_eq!(named.len(), 345);
     }
 
     #[test]

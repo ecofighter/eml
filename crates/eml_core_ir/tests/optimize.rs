@@ -4169,43 +4169,44 @@ main () = match hide 0 Some with
 }
 
 /// 使わない`get`も消さない。`get`の行は`Stateful`で、消せる行ではないためである (docs/spec/lir.mdの「縮約」)。
-/// optimizeの後もLIRのパスの後も、本体は`get`を呼ぶ。LIRでは結果を持つ値として受け取り、すぐに手放す。
+/// optimizeの後もLIRのパスの後も、領域を作る行と手放す行の間で`get`を呼ぶ。LIRでは結果を持つ値として受け取り、すぐに
+/// 手放す。
 #[test]
 fn an_unused_get_is_kept() {
-    let text = "import std.Heap (run_heap, new, get)
+    let text = "import std.Arena (NewArena (..), finish, ref, get)
 
 main : Unit -> <IO, Panic> Unit
 main () =
-  let n = run_heap (fn () ->
-    let r = new 1
+  let New own = Arena.new ()
+  let n = finish own (fn rg ->
+    let r = ref rg 1
     let _ = get r
     2)
   println (show n)";
-    let body = "std.Heap.run_heap@[Unit, Int]$handle0{0=main$lambda0}";
-    insta::assert_snapshot!(function(&core_text(text, Pass::Optimize), body), @r#"
-    internal yields uniform from 0 fn "std.Heap.run_heap@[Unit, Int]$handle0{0=main$lambda0}"(p.0: unit) -> int {
-      let t.1: int = perform std.Heap.Heap.alloc(1)
-      let t.2: int = extern std.Heap.get(t.1)
-      return 2
+    insta::assert_snapshot!(function(&core_text(text, Pass::Optimize), "entry$main"), @r#"
+    fn entry$main() -> unit {
+      let t.0: obj lin = extern std.Arena.arenaNew(())
+      let t.1: int = extern std.Arena.arenaOpen(t.0)
+      let t.2: int = extern std.Arena.ref(t.1, 1)
+      let t.3: int = extern std.Arena.get(t.2)
+      let t.4: unit = extern std.Arena.close(t.0)
+      let t.5: obj = extern "core.Prelude.Show Int.show"(2)
+      let t.6: unit = extern std.Prelude.println(t.5)
+      return t.6
     }
     "#);
-    insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Reuse), body), @r#"
-    internal yields uniform from 0 fn "std.Heap.run_heap@[Unit, Int]$handle0{0=main$lambda0}"(p.0: unit) -> tobj {
-      let b.1: tobj = box 1
-      let t.2: int = clause std.Heap.Heap.alloc(b.1)
-      let y.3: int = prim yielding()
-      switch y.3 { 0 -> b2, _ -> b1 }
-    b1:
-      let k.4: tobj poly = prim yield_cont_take()
-      let k.5: tobj poly = closure compose$(k.4, &"std.Heap.run_heap@[Unit, Int]$handle0{0=main$lambda0}$k0")
-      let u.6: unit = prim yield_cont_set(k.5)
-      let b.7: tobj = box 0
-      return b.7
-    b2:
-      let t.8: tobj = extern std.Heap.get(t.2)
-      decref t.8
-      let b.9: tobj = box 2
-      return b.9
+    insta::assert_snapshot!(function(&lir_text(text, eml_lir::Pass::Reuse), "entry$main"), @r#"
+    fn entry$main() -> unit {
+      let t.0: obj lin = extern std.Arena.arenaNew(())
+      let t.1: int = extern std.Arena.arenaOpen(t.0)
+      let b.2: tobj = box 1
+      let t.3: int = extern std.Arena.ref(t.1, b.2)
+      let t.4: tobj = extern std.Arena.get(t.3)
+      decref t.4
+      let t.5: unit = extern std.Arena.close(t.0)
+      let t.6: obj = extern "core.Prelude.Show Int.show"(2)
+      let t.7: unit = extern std.Prelude.println(t.6)
+      return t.7
     }
     "#);
 }

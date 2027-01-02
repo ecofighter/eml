@@ -130,7 +130,8 @@ pub enum TypeKind {
     OpVar(String, Lin),
     /// 推論で解けなかった変数。`_` と表示する。
     Flexible(Lin),
-    /// 空の領域。この領域を持つ値はない。ソースには書けない (docs/spec/types.mdの「許しのラベルを決める」)。
+    /// 空の領域。どの`Arena`もこの領域を持たないので、セルもない。ソースには書けない
+    /// (docs/spec/types.mdの「許しのラベルを決める」)。
     EmptyRegion,
     Error,
 }
@@ -413,7 +414,7 @@ impl TypeStore {
     }
 
     /// 誤りのないプログラムの型では、領域の位置に型変数か、`Unit`に消した領域の定数だけがあることを確かめる
-    /// (docs/spec/types.mdの「許しのラベルを決める」)。
+    /// (docs/spec/types.mdの「領域の型引数」)。
     pub fn check_regions(&self, program: &Program) {
         let check = |regions: &[bool], args: &[TypeId], within: TypeId| {
             for (&region, &arg) in regions.iter().zip(args) {

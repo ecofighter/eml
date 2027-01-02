@@ -1,0 +1,20 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/linearity/classMethodOverCellValue.em
+---
+error[E2011]: `m` in the instance for `I` needs more than the signature of `m` allows
+  --> check-fail/linearity/classMethodOverCellValue.em:11:3
+   |
+11 |   m _ x = Arena.get x
+   |   ^ this definition
+   |
+   = note: the signature of a method leaves its own type variables free to be linear, and this definition copies, drops or keeps a value of such a type
+
+error[E2011]: `put` in the instance for `I` needs more than the signature of `put` allows
+  --> check-fail/linearity/classMethodOverCellValue.em:17:3
+   |
+17 |   put _ x v = Arena.set x v
+   |   ^^^ this definition
+   |
+   = note: the signature of a method leaves its own type variables free to be linear, and this definition copies, drops or keeps a value of such a type

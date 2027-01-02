@@ -210,6 +210,7 @@ ast_node! {
     Effect => EFFECT,
     RowArg => ROW_ARG,
     RowParam => ROW_PARAM,
+    HiddenVars => HIDDEN_VARS,
     KindAnnot => KIND_ANNOT,
 }
 
@@ -479,7 +480,13 @@ accessors! {
     }
 
     Alt {
+        /// コンストラクタが隠す領域 (docs/spec/types.mdの「隠した領域」)。
+        hidden: HiddenVars,
         record_fields: RecordFields,
+    }
+
+    HiddenVars {
+        names: [Name],
     }
 
     RecordFields {

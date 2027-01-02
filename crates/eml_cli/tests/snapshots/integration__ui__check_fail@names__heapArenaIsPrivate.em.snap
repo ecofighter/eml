@@ -1,0 +1,16 @@
+---
+source: crates/eml_cli/tests/ui.rs
+expression: rendered
+input_file: tests/ui/check-fail/names/heapArenaIsPrivate.em
+---
+error[E1001]: cannot find value `arena_new` in module `std.Arena`
+ --> check-fail/names/heapArenaIsPrivate.em:6:11
+  |
+6 |   let a = Arena.arena_new ()
+  |           ^^^^^^^^^^^^^^^ not found in this module
+
+error[E1001]: cannot find value `arena_close` in module `std.Arena`
+ --> check-fail/names/heapArenaIsPrivate.em:7:3
+  |
+7 |   Arena.arena_close a
+  |   ^^^^^^^^^^^^^^^^^ not found in this module
